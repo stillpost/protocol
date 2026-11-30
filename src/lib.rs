@@ -1,0 +1,19 @@
+//! Stillpost protocol core (SPT/1).
+//!
+//! The shared implementation of the wire format and cryptographic profile
+//! used by every Stillpost client (product plan §6.2). It is the second,
+//! independent implementation that the Go relay is cross-verified against
+//! (plan §10 Phase 0 exit gate). It has no I/O and no platform
+//! dependencies beyond a CSPRNG, so it builds for native targets and WASM.
+
+pub mod error;
+pub mod cbor;
+pub mod der;
+pub mod crypto;
+
+pub use error::{Error, Result};
+pub mod cose;
+pub mod cms;
+pub mod envelope;
+pub mod protocol;
+pub mod conformance;

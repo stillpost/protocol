@@ -1,0 +1,223 @@
+//! Inner (CMS-protected) payload schemas, mirroring the Go `protocol`
+//! package registry. Inner payloads are tolerant-decoded within a known
+//! type (unknown labels ignored, specification §30.3).
+
+use crate::cbor::{self, Value};
+use crate::{bail, Result};
+
+pub const PEER_CONTENT_TEXT: u64 = 1;
+
+fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
+    match m.map_get_uint(label) {
+        Some(v) => Ok(v),
+        None => bail!("protocol: missing label {label}"),
+    }
+}
+fn get_bytes(m: &Value, label: u64) -> Result<Vec<u8>> {
+    Ok(cbor::as_bytes(get(m, label)?)?.to_vec())
+}
+fn get_uint(m: &Value, label: u64) -> Result<u64> {
+    cbor::as_uint(get(m, label)?)
+}
+fn get_text(m: &Value, label: u64) -> Result<String> {
+    Ok(cbor::as_text(get(m, label)?)?.to_string())
+}
+fn decode_map(payload: &[u8]) -> Result<Value> {
+    let v = cbor::decode(payload)?;
+    cbor::as_map(&v)?;
+    Ok(v)
+}
+
+// ---------------------------------------------------------------------------
+// Control wrapper {0: op|status, 1: body}
+// ---------------------------------------------------------------------------
+
+pub fn encode_control(code: u64, body: Value) -> Result<Vec<u8>> {
+    cbor::encode(&Value::Map(vec![(Value::Uint(0), Value::Uint(code)), (Value::Uint(1), body)]))
+}
+
+pub fn parse_control(payload: &[u8]) -> Result<(u64, Value)> {
+    let m = decode_map(payload)?;
+    let code = get_uint(&m, 0)?;
+    let body = get(&m, 1)?.clone();
+    cbor::as_map(&body)?;
+    Ok((code, body))
+}
+
+// ---------------------------------------------------------------------------
+// Peer message (§12.1)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PeerMessage {
+    pub conversation_id: Vec<u8>,
+    pub content_type: u64,
+    pub created_at: u64,
+    pub text: Option<String>,
+    pub attachment_manifest: Option<Vec<u8>>,
+    pub reply_to: Option<Vec<u8>>,
+}
+
+pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
+    if p.conversation_id.len() != 48 {
+        bail!("protocol: conversation id must be 48 octets");
+    }
+    let mut pairs = vec![
+        (Value::Uint(0), Value::Bytes(p.conversation_id.clone())),
+        (Value::Uint(1), Value::Uint(p.content_type)),
+        (Value::Uint(2), Value::Uint(p.created_at)),
+    ];
+    if let Some(t) = &p.text {
+        if !t.is_empty() {
+            pairs.push((Value::Uint(3), Value::Text(t.clone())));
+        }
+    }
+    if let Some(a) = &p.attachment_manifest {
+        pairs.push((Value::Uint(4), Value::Bytes(a.clone())));
+    }
+    if let Some(r) = &p.reply_to {
+        pairs.push((Value::Uint(5), Value::Bytes(r.clone())));
+    }
+    cbor::encode(&Value::Map(pairs))
+}
+
+pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
+    let m = decode_map(payload)?;
+    Ok(PeerMessage {
+        conversation_id: get_bytes(&m, 0)?,
+        content_type: get_uint(&m, 1)?,
+        created_at: get_uint(&m, 2)?,
+        text: m.map_get_uint(3).map(|v| cbor::as_text(v).map(str::to_string)).transpose()?,
+        attachment_manifest: m.map_get_uint(4).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        reply_to: m.map_get_uint(5).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Device manifest (§5.7)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Manifest {
+    pub account_id: Vec<u8>,
+    pub device_id: Vec<u8>,
+    pub signing_fingerprint: Vec<u8>,
+    pub encryption_fingerprint: Vec<u8>,
+    pub created_at: u64,
+    pub epoch: u64,
+    pub status: u64,
+    pub valid_from: u64,
+    pub valid_until: u64,
+    pub label: Option<String>,
+}
+
+pub fn encode_manifest(mf: &Manifest) -> Result<Vec<u8>> {
+    let mut pairs = vec![
+        (Value::Uint(0), Value::Uint(1)),
+        (Value::Uint(1), Value::Bytes(mf.account_id.clone())),
+        (Value::Uint(2), Value::Bytes(mf.device_id.clone())),
+        (Value::Uint(3), Value::Bytes(mf.signing_fingerprint.clone())),
+        (Value::Uint(4), Value::Bytes(mf.encryption_fingerprint.clone())),
+        (Value::Uint(5), Value::Uint(mf.created_at)),
+        (Value::Uint(6), Value::Uint(mf.epoch)),
+        (Value::Uint(7), Value::Uint(mf.status)),
+        (Value::Uint(8), Value::Uint(mf.valid_from)),
+        (Value::Uint(9), Value::Uint(mf.valid_until)),
+    ];
+    if let Some(l) = &mf.label {
+        pairs.push((Value::Uint(10), Value::Text(l.clone())));
+    }
+    cbor::encode(&Value::Map(pairs))
+}
+
+pub fn parse_manifest(payload: &[u8]) -> Result<Manifest> {
+    let m = decode_map(payload)?;
+    if get_uint(&m, 0)? != 1 {
+        bail!("protocol: unsupported manifest version");
+    }
+    let mf = Manifest {
+        account_id: get_bytes(&m, 1)?,
+        device_id: get_bytes(&m, 2)?,
+        signing_fingerprint: get_bytes(&m, 3)?,
+        encryption_fingerprint: get_bytes(&m, 4)?,
+        created_at: get_uint(&m, 5)?,
+        epoch: get_uint(&m, 6)?,
+        status: get_uint(&m, 7)?,
+        valid_from: get_uint(&m, 8)?,
+        valid_until: get_uint(&m, 9)?,
+        label: m.map_get_uint(10).map(|v| cbor::as_text(v).map(str::to_string)).transpose()?,
+    };
+    if mf.account_id.len() != 48 || mf.status > 2 {
+        bail!("protocol: malformed manifest");
+    }
+    Ok(mf)
+}
+
+// ---------------------------------------------------------------------------
+// Prekey record (§13.1)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrekeyRecord {
+    pub account_id: Vec<u8>,
+    pub device_id: Vec<u8>,
+    pub prekey_id: Vec<u8>,
+    pub spki: Vec<u8>,
+    pub created_at: u64,
+    pub expires_at: u64,
+}
+
+pub fn encode_prekey_record(p: &PrekeyRecord) -> Result<Vec<u8>> {
+    if p.prekey_id.len() != 16 {
+        bail!("protocol: prekey id must be 16 octets");
+    }
+    cbor::encode(&Value::Map(vec![
+        (Value::Uint(0), Value::Bytes(p.account_id.clone())),
+        (Value::Uint(1), Value::Bytes(p.device_id.clone())),
+        (Value::Uint(2), Value::Bytes(p.prekey_id.clone())),
+        (Value::Uint(3), Value::Bytes(p.spki.clone())),
+        (Value::Uint(4), Value::Uint(p.created_at)),
+        (Value::Uint(5), Value::Uint(p.expires_at)),
+    ]))
+}
+
+// ---------------------------------------------------------------------------
+// Relay descriptor (§7.3)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Descriptor {
+    pub server_id: Vec<u8>,
+    pub root_spki: Vec<u8>,
+    pub service_signing_spki: Vec<u8>,
+    pub service_encryption_spki: Vec<u8>,
+    pub sequence: u64,
+    pub issued_at: u64,
+    pub expires_at: u64,
+    pub base_url: String,
+    pub extensions: Vec<u64>,
+}
+
+pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
+    let m = decode_map(payload)?;
+    if get_uint(&m, 0)? != 1 {
+        bail!("protocol: unsupported descriptor version");
+    }
+    let mut extensions = Vec::new();
+    if let Some(v) = m.map_get_uint(9) {
+        for e in cbor::as_array(v)? {
+            extensions.push(cbor::as_uint(e)?);
+        }
+    }
+    Ok(Descriptor {
+        server_id: get_bytes(&m, 1)?,
+        root_spki: get_bytes(&m, 2)?,
+        service_signing_spki: get_bytes(&m, 3)?,
+        service_encryption_spki: get_bytes(&m, 4)?,
+        sequence: get_uint(&m, 5)?,
+        issued_at: get_uint(&m, 6)?,
+        expires_at: get_uint(&m, 7)?,
+        base_url: get_text(&m, 8)?,
+        extensions,
+    })
+}
