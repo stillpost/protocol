@@ -56,6 +56,9 @@ pub struct PeerMessage {
     pub text: Option<String>,
     pub attachment_manifest: Option<Vec<u8>>,
     pub reply_to: Option<Vec<u8>>,
+    /// Extension payload (label 6): deterministic CBOR defined by the
+    /// content type's registered extension (§32.1).
+    pub body: Option<Vec<u8>>,
 }
 
 pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
@@ -78,6 +81,9 @@ pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
     if let Some(r) = &p.reply_to {
         pairs.push((Value::Uint(5), Value::Bytes(r.clone())));
     }
+    if let Some(b) = &p.body {
+        pairs.push((Value::Uint(6), Value::Bytes(b.clone())));
+    }
     cbor::encode(&Value::Map(pairs))
 }
 
@@ -90,6 +96,7 @@ pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
         text: m.map_get_uint(3).map(|v| cbor::as_text(v).map(str::to_string)).transpose()?,
         attachment_manifest: m.map_get_uint(4).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         reply_to: m.map_get_uint(5).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        body: m.map_get_uint(6).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
     })
 }
 

@@ -13,7 +13,7 @@ use crate::conformance::{hex, unhex};
 use crate::crypto::{self, SignKey};
 use crate::envelope::{self, Class, Envelope};
 use crate::protocol::{self, Manifest, PeerMessage};
-use crate::{bail, cms, cose, Error, Result};
+use crate::{bail, cms, cose, group, Error, Result};
 
 // Control operations (Go `protocol` registry).
 pub const OP_REGISTER: u64 = 1;
@@ -494,14 +494,36 @@ pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, 
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
     let conv = crypto::conversation_id(&id.account_id, &recipient)?;
-    let payload = protocol::encode_peer_message(&PeerMessage {
-        conversation_id: conv.clone(),
+    seal_inner(id_j, to, &PeerMessage {
+        conversation_id: conv,
         content_type: protocol::PEER_CONTENT_TEXT,
         created_at: now,
         text: Some(text.to_string()),
-        attachment_manifest: None,
         reply_to,
-    })?;
+        ..Default::default()
+    }, now, ttl)
+}
+
+/// Pairwise extension content (§32.1: group state 64, sender key 65),
+/// conversation ID = group ID, payload in label 6.
+pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id: &[u8], body: Vec<u8>, now: u64, ttl: u64) -> Result<Json> {
+    if !matches!(content_type, group::CT_GROUP_STATE | group::CT_SENDER_KEY) {
+        bail!("client: only pairwise extension content types may be sealed this way");
+    }
+    seal_inner(id_j, to, &PeerMessage {
+        conversation_id: conversation_id.to_vec(),
+        content_type,
+        created_at: now,
+        body: Some(body),
+        ..Default::default()
+    }, now, ttl)
+}
+
+fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let recipient = hx(to, "account_id")?;
+    let conv = pm.conversation_id.clone();
+    let payload = protocol::encode_peer_message(pm)?;
     let prekey = hx(to, "prekey_spki")?;
     let ek = crypto::parse_mlkem_spki(&prekey)?;
     let cms_der = cms::encrypt(&payload, &crypto::fingerprint(&prekey), &ek)?;
@@ -535,6 +557,60 @@ pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, 
 /// the caller must then delete (§13.2).
 pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
+    let (env, root_spki, sender_account) = verify_peer_outer(&id, item, now)?;
+    if cms::recipient_kind(&env.cms)? != "kem" {
+        bail!("client: not a prekey-encrypted message");
+    }
+    let ski = cms::recipient_ski(&env.cms)?;
+    let mut opened = None;
+    if let Json::Array(list) = prekeys {
+        for p in list {
+            let seed = hx(p, "seed")?;
+            let dk = crypto::mlkem_from_seed(&seed)?;
+            if crypto::fingerprint(&crypto::mlkem_spki(&dk)) == ski {
+                opened = Some(cms::decrypt(&env.cms, &ski, &dk)?);
+                break;
+            }
+        }
+    }
+    let Some(payload) = opened else {
+        bail!("client: no local one-time prekey matches this message");
+    };
+    let pm = protocol::parse_peer_message(&payload)?;
+    match pm.content_type {
+        protocol::PEER_CONTENT_TEXT => {
+            if pm.conversation_id != crypto::conversation_id(&id.account_id, &sender_account)? {
+                bail!("client: conversation ID does not match the participants");
+            }
+        }
+        group::CT_GROUP_STATE | group::CT_SENDER_KEY => {
+            if pm.body.is_none() {
+                bail!("client: extension content without a body");
+            }
+        }
+        // Group texts must never arrive under a prekey (§32.1.5).
+        group::CT_GROUP_TEXT => bail!("client: group text outside a sender chain"),
+        _ => {} // unknown types are surfaced as unsupported (§30.3)
+    }
+    Ok(json!({
+        "message_id": hex(&env.message_id),
+        "sender_account_id": hex(&sender_account),
+        "sender_device_id": hex(env.sender_device_id.as_deref().unwrap_or(&[])),
+        "sender_username": item.get("sender_username").cloned().unwrap_or(Json::Null),
+        "sender_root_spki": hex(&root_spki),
+        "conversation_id": hex(&pm.conversation_id),
+        "content_type": pm.content_type,
+        "text": pm.text,
+        "body": pm.body.map(|b| hex(&b)),
+        "reply_to": pm.reply_to.map(|r| hex(&r)),
+        "created_at": pm.created_at,
+        "prekey_ski": hex(&ski),
+    }))
+}
+
+/// Verifies a fetched peer envelope's sender chain and signature (§12.3):
+/// root -> account ID -> manifest -> device signing key -> envelope.
+fn verify_peer_outer(id: &Ident, item: &Json, now: u64) -> Result<(Envelope, Vec<u8>, Vec<u8>)> {
     let (env, s1) = envelope::open(&hx(item, "envelope")?)?;
     if env.class != Class::PeerMessage {
         bail!("client: not a peer message");
@@ -561,39 +637,99 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
         bail!("client: envelope kid is not the sender device key");
     }
     envelope::verify(&s1, &crypto::parse_mldsa_spki(&signing_spki)?)?;
+    Ok((env, root_spki, sender_account))
+}
 
-    let ski = cms::recipient_ski(&env.cms)?;
-    let mut opened = None;
-    if let Json::Array(list) = prekeys {
-        for p in list {
-            let seed = hx(p, "seed")?;
-            let dk = crypto::mlkem_from_seed(&seed)?;
-            if crypto::fingerprint(&crypto::mlkem_spki(&dk)) == ski {
-                opened = Some(cms::decrypt(&env.cms, &ski, &dk)?);
-                break;
-            }
-        }
+/// Opens a group text (§32.1.5) with the receiving chains held for the
+/// group. The chain must belong to the device that signed the envelope and
+/// the sender must be a member of `state`. Returns the message and the
+/// advanced chain, which the caller must store before acknowledging.
+pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let (env, _root, sender_account) = verify_peer_outer(&id, item, now)?;
+    let sender_device = hex(env.sender_device_id.as_deref().unwrap_or(&[]));
+    if cms::recipient_kind(&env.cms)? != "kek" {
+        bail!("client: not a group-encrypted message");
     }
-    let Some(payload) = opened else {
-        bail!("client: no local one-time prekey matches this message");
-    };
+    let kid = cms::kek_key_id(&env.cms)?;
+    if kid.len() != 20 {
+        bail!("client: malformed group key identifier");
+    }
+    let (chain_id, iter) = (hex(&kid[..16]), u32::from_be_bytes([kid[16], kid[17], kid[18], kid[19]]) as u64);
+    let sender_hex = hex(&sender_account);
+    let chain = chains
+        .as_array()
+        .and_then(|cs| cs.iter().find(|c| c["chain_id"] == chain_id.as_str()))
+        .ok_or_else(|| Error::new("client: WAITING_FOR_KEY"))?;
+    if chain["owner_account"] != sender_hex.as_str() || chain["owner_device"] != sender_device.as_str() {
+        bail!("client: chain does not belong to the signing device");
+    }
+    if chain["group_id"] != state["group_id"] || !group::is_member(state, &sender_hex) {
+        bail!("client: sender is not a member of this group");
+    }
+    let (mk, advanced) = group::receive_key(chain, iter)?;
+    let payload = cms::decrypt_kek(&env.cms, &mk)?;
     let pm = protocol::parse_peer_message(&payload)?;
-    if pm.conversation_id != crypto::conversation_id(&id.account_id, &sender_account)? {
-        bail!("client: conversation ID does not match the participants");
+    if pm.content_type != group::CT_GROUP_TEXT || hex(&pm.conversation_id) != chain["group_id"].as_str().unwrap_or("") {
+        bail!("client: group text does not belong to this chain's group");
     }
     Ok(json!({
         "message_id": hex(&env.message_id),
-        "sender_account_id": hex(&sender_account),
-        "sender_device_id": hex(env.sender_device_id.as_deref().unwrap_or(&[])),
-        "sender_username": item.get("sender_username").cloned().unwrap_or(Json::Null),
-        "sender_root_spki": hex(&root_spki),
-        "conversation_id": hex(&pm.conversation_id),
-        "content_type": pm.content_type,
+        "group_id": hex(&pm.conversation_id),
+        "sender_account_id": sender_hex,
+        "sender_device_id": sender_device,
         "text": pm.text,
-        "reply_to": pm.reply_to.map(|r| hex(&r)),
         "created_at": pm.created_at,
-        "prekey_ski": hex(&ski),
+        "reply_to": pm.reply_to.map(|r| hex(&r)),
+        "chain": advanced,
     }))
+}
+
+/// Encrypts one group text under the sending chain and builds one signed
+/// envelope per recipient device (§32.1.5). The returned chain is advanced;
+/// the caller must persist it before submitting, so no key is reused.
+pub fn seal_group(id_j: &Json, chain: &Json, text: &str, recipients: &Json, now: u64, ttl: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let gid = hx(chain, "group_id")?;
+    let ck = hx(chain, "chain_key")?;
+    let iter = u(chain, "iteration")?;
+    let mk = group::message_key(&ck)?;
+    let payload = protocol::encode_peer_message(&PeerMessage {
+        conversation_id: gid,
+        content_type: group::CT_GROUP_TEXT,
+        created_at: now,
+        text: Some(text.to_string()),
+        ..Default::default()
+    })?;
+    let cms_der = cms::encrypt_kek(&payload, &group::key_id(&hx(chain, "chain_id")?, iter)?, &mk)?;
+    let mut envelopes = vec![];
+    for r in recipients.as_array().ok_or_else(|| Error::new("client: recipients must be a list"))? {
+        let message_id = crypto::random_vec(16)?;
+        let env = Envelope {
+            class: Class::PeerMessage,
+            message_id: message_id.clone(),
+            request_id: None,
+            sender_account_id: Some(id.account_id.clone()),
+            sender_device_id: Some(id.device_id.clone()),
+            sender_server_id: None,
+            recipient_account_id: Some(hx(r, "account_id")?),
+            recipient_device_id: Some(hx(r, "device_id")?),
+            recipient_server_id: hx_opt(r, "server_id")?,
+            sequence: None,
+            created_at: now,
+            expires_at: now + ttl,
+            cms: cms_der.clone(),
+        };
+        envelopes.push(json!({
+            "envelope": hex(&envelope::build(&env, &id.sign)?),
+            "message_id": hex(&message_id),
+            "account_id": r["account_id"], "device_id": r["device_id"], "server_id": r["server_id"],
+        }));
+    }
+    let mut advanced = chain.clone();
+    advanced["chain_key"] = json!(hex(&group::next_chain_key(&ck)?));
+    advanced["iteration"] = json!(iter + 1);
+    Ok(json!({ "envelopes": envelopes, "chain": advanced }))
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +764,32 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         }
         "verify_profile" => crate::profile::verify(&hx(args, "root_spki")?, &hx(args, "record")?),
         "sha384" => Ok(json!(hex(&crypto::fingerprint(&hx(args, "data")?)))),
+        "random_id" => Ok(json!(hex(&crypto::random_vec(u(args, "len")? as usize)?))),
+        // Chain ID named by a group text, without decrypting (§32.1.5).
+        "group_chain_of" => {
+            let (env, _) = envelope::open(&hx(args, "envelope")?)?;
+            let kid = cms::kek_key_id(&env.cms)?;
+            if kid.len() != 20 {
+                bail!("client: malformed group key identifier");
+            }
+            Ok(json!(hex(&kid[..16])))
+        }
+        "cms_kind" => {
+            let (env, _) = envelope::open(&hx(args, "envelope")?)?;
+            Ok(json!(cms::recipient_kind(&env.cms)?))
+        }
+        "group_encode_state" => group::encode_state(&args["state"]),
+        "group_accept_state" => group::accept_state(
+            args["current"].as_str(), args["parent"].as_str(), s(args, "payload")?, s(args, "sender")?, s(args, "me")?,
+        ),
+        "group_new_chain" => group::new_chain(s(args, "group_id")?, u(args, "epoch")?),
+        "group_sender_key" => group::encode_sender_key(&args["chain"]),
+        "group_parse_sender_key" => group::parse_sender_key(s(args, "body")?, s(args, "owner_account")?, s(args, "owner_device")?),
+        "seal_extension" => seal_extension(
+            &args["identity"], &args["to"], u(args, "content_type")?, &hx(args, "conversation_id")?, hx(args, "body")?, now()?, u(args, "ttl")?,
+        ),
+        "open_group" => open_group(&args["identity"], &args["item"], &args["chains"], &args["state"], now()?),
+        "seal_group" => seal_group(&args["identity"], &args["chain"], s(args, "text")?, &args["recipients"], now()?, u(args, "ttl")?),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
         "control_request" => control_request(&args["identity"], &args["relay"], u(args, "op")?, &args["body"], now()?),
@@ -698,5 +860,79 @@ mod tests {
         let code = safety_code(&ida, &idb).unwrap();
         assert_eq!(code, safety_code(&idb, &ida).unwrap());
         assert_eq!(code.len(), 12 * 5 + 11);
+    }
+
+    /// Full groups extension flow through the client API (§32.1).
+    #[test]
+    fn group_end_to_end() {
+        let now = 1_796_040_000;
+        let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
+        let mfa = manifest(&a, now).unwrap();
+        let mfc = manifest(&c, now).unwrap();
+        let gid = hex(&crypto::random_vec(48).unwrap());
+        let mem = |x: &Json, role: u64| json!({ "account_id": x["account_id"], "server_id": hex(&[5; 48]), "host": "r.test", "username": "u", "role": role });
+        let st = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
+            "members": [mem(&a, 1), mem(&b, 0)] })).unwrap();
+        let item_from = |x: &Json, mf: &Json, env: &Json| json!({
+            "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
+        });
+
+        // A distributes its chain to B pairwise; B binds it to A's device.
+        let chain = group::new_chain(&gid, 0).unwrap();
+        let pk = new_prekey(&b, now, 3600).unwrap();
+        let to_b = json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk["spki"], "server_id": null });
+        let skm = seal_extension(&a, &to_b, group::CT_SENDER_KEY, &unhex(&gid).unwrap(),
+            unhex(group::encode_sender_key(&chain).unwrap().as_str().unwrap()).unwrap(), now, 600).unwrap();
+        let got = open_peer(&b, &item_from(&a, &mfa, &skm["envelope"]), &json!([{"seed": pk["seed"]}]), now).unwrap();
+        assert_eq!(got["content_type"], group::CT_SENDER_KEY);
+        let held = group::parse_sender_key(got["body"].as_str().unwrap(),
+            got["sender_account_id"].as_str().unwrap(), got["sender_device_id"].as_str().unwrap()).unwrap();
+
+        // Two texts; B reads them out of order.
+        let rb = json!([{ "account_id": b["account_id"], "device_id": b["device_id"], "server_id": null }]);
+        let m1 = seal_group(&a, &chain, "first", &rb, now, 600).unwrap();
+        let m2 = seal_group(&a, &m1["chain"], "second", &rb, now, 600).unwrap();
+        let state = &st["state"];
+        let o2 = open_group(&b, &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]), &json!([held]), state, now).unwrap();
+        assert_eq!(o2["text"], "second");
+        let o1 = open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([o2["chain"]]), state, now).unwrap();
+        assert_eq!(o1["text"], "first");
+        // Replay with the advanced chain fails.
+        assert!(open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([o1["chain"]]), state, now).is_err());
+
+        // Text before its key: reported as waiting.
+        let e = open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([]), state, now).unwrap_err();
+        assert!(e.to_string().contains("WAITING_FOR_KEY"));
+
+        // C (not a member) holds a copy of A's chain and seals with it under
+        // its own signature: refused, the chain belongs to A's device.
+        let mc = seal_group(&c, &chain, "forged", &rb, now, 600).unwrap();
+        assert!(open_group(&b, &item_from(&c, &mfc, &mc["envelopes"][0]["envelope"]), &json!([held]), state, now).is_err());
+
+        // D is a member, so it legitimately holds A's chain, and seals with it
+        // under its own signature. Only the chain-owner binding stops this.
+        let d = new_identity().unwrap();
+        let mfd = manifest(&d, now).unwrap();
+        let st_d = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
+            "members": [mem(&a, 1), mem(&b, 0), mem(&d, 0)] })).unwrap();
+        let md = seal_group(&d, &chain, "pretending to be A", &rb, now, 600).unwrap();
+        let err = open_group(&b, &item_from(&d, &mfd, &md["envelopes"][0]["envelope"]), &json!([held]), &st_d["state"], now).unwrap_err();
+        assert!(err.to_string().contains("signing device"), "{err}");
+
+        // A group text smuggled through the prekey path is refused on open.
+        let pk3 = new_prekey(&b, now, 3600).unwrap();
+        let smuggled = seal_inner(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk3["spki"], "server_id": null }),
+            &PeerMessage { conversation_id: unhex(&gid).unwrap(), content_type: group::CT_GROUP_TEXT, created_at: now, text: Some("x".into()), ..Default::default() }, now, 600).unwrap();
+        assert!(open_peer(&b, &item_from(&a, &mfa, &smuggled["envelope"]), &json!([{"seed": pk3["seed"]}]), now).is_err());
+
+        // A removed from the state: its texts are refused.
+        let st_no_a = group::encode_state(&json!({ "group_id": gid, "epoch": 1, "prev_hash": st["hash"], "name": "Engines",
+            "created_at": now, "members": [mem(&b, 1)] })).unwrap();
+        assert!(open_group(&b, &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]), &json!([held]), &st_no_a["state"], now).is_err());
+
+        // Group text is never accepted through the prekey path.
+        let pk2 = new_prekey(&b, now, 3600).unwrap();
+        assert!(seal_extension(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
+            group::CT_GROUP_TEXT, &unhex(&gid).unwrap(), vec![1], now, 600).is_err());
     }
 }
