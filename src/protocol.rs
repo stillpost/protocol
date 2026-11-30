@@ -6,6 +6,8 @@ use crate::cbor::{self, Value};
 use crate::{bail, Result};
 
 pub const PEER_CONTENT_TEXT: u64 = 1;
+/// Attachment letter (§14): manifest in label 4, optional caption in label 3.
+pub const PEER_CONTENT_ATTACHMENT: u64 = 2;
 
 fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
     match m.map_get_uint(label) {
