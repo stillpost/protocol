@@ -26,6 +26,7 @@ pub const OP_AUTH_CHALLENGE: u64 = 7;
 pub const OP_AUTH_ASSERT: u64 = 8;
 pub const OP_PROFILE_PUBLISH: u64 = 9;
 pub const OP_PROFILE_AVATAR: u64 = 10;
+pub const OP_SUBSCRIBE: u64 = 11;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -55,6 +56,7 @@ pub fn status_name(s: u64) -> &'static str {
         19 => "RATE_LIMITED",
         21 => "USERNAME_UNAVAILABLE",
         22 => "PROFILE_REJECTED",
+        23 => "QUEUE_FULL",
         _ => "INTERNAL_ERROR",
     }
 }
@@ -358,6 +360,7 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             map(p)
         }
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
+        OP_SUBSCRIBE => map(vec![]),
         _ => bail!("client: unknown operation {op}"),
     };
     let payload = protocol::encode_control(op, cbody)?;
@@ -460,7 +463,8 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
                 }
                 json!({ "results": results })
             }
-            OP_FETCH => {
+            // Subscription replies and pushes share the fetch body (§15.6).
+            OP_FETCH | OP_SUBSCRIBE => {
                 let mut items = vec![];
                 for it in cbor::as_array(mget(&body, 0)?)? {
                     items.push(json!({
@@ -773,6 +777,14 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
                 bail!("client: malformed group key identifier");
             }
             Ok(json!(hex(&kid[..16])))
+        }
+        "envelope_class" => {
+            let (env, _) = envelope::open(&hx(args, "envelope")?)?;
+            Ok(json!(match env.class {
+                Class::PeerMessage => "peer_message",
+                Class::CallSignal => "call_signal",
+                _ => "other",
+            }))
         }
         "cms_kind" => {
             let (env, _) = envelope::open(&hx(args, "envelope")?)?;
