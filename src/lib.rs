@@ -16,6 +16,7 @@ pub mod cose;
 pub mod cms;
 pub mod envelope;
 pub mod protocol;
+pub mod profile;
 pub mod conformance;
 pub mod client;
 

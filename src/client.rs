@@ -24,6 +24,8 @@ pub const OP_FETCH: u64 = 5;
 pub const OP_ACK: u64 = 6;
 pub const OP_AUTH_CHALLENGE: u64 = 7;
 pub const OP_AUTH_ASSERT: u64 = 8;
+pub const OP_PROFILE_PUBLISH: u64 = 9;
+pub const OP_PROFILE_AVATAR: u64 = 10;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -52,6 +54,7 @@ pub fn status_name(s: u64) -> &'static str {
         18 => "UNSUPPORTED_OPERATION",
         19 => "RATE_LIMITED",
         21 => "USERNAME_UNAVAILABLE",
+        22 => "PROFILE_REJECTED",
         _ => "INTERNAL_ERROR",
     }
 }
@@ -244,6 +247,10 @@ pub fn verify_descriptor(descriptor_hex: &str, now: u64) -> Result<Json> {
         "service_encryption_spki": hex(&d.service_encryption_spki),
         "base_url": d.base_url, "sequence": d.sequence,
         "issued_at": d.issued_at, "expires_at": d.expires_at, "extensions": d.extensions,
+        "profile_policy": match &d.profile {
+            Some((any, keys, max)) => json!({ "any_key": any, "keys": keys, "max_bytes": max }),
+            None => json!({ "any_key": false, "keys": [], "max_bytes": 4096 }),
+        },
         "descriptor": descriptor_hex,
     }))
 }
@@ -343,6 +350,14 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             (3, vbytes(hx(body, "authenticator_data")?)),
             (4, vbytes(hx(body, "signature")?)),
         ]),
+        OP_PROFILE_PUBLISH => {
+            let mut p = vec![(0, vbytes(hx(body, "record")?))];
+            if let Some(a) = hx_opt(body, "avatar")? {
+                p.push((1, vbytes(a)));
+            }
+            map(p)
+        }
+        OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
         _ => bail!("client: unknown operation {op}"),
     };
     let payload = protocol::encode_control(op, cbody)?;
@@ -392,7 +407,14 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
     envelope::verify(&s1, &signer)?;
     let payload = cms::decrypt(&env.cms, &crypto::fingerprint(&id.encryption_spki), &id.enc)?;
     let (status, body) = protocol::parse_control(&payload)?;
-    let out = if status != 0 {
+    let out = if status == 22 {
+        // PROFILE_REJECTED carries {0: reason, 1: [keys]} (§31.6).
+        let keys = match body.map_get_uint(1) {
+            Some(v) => cbor::as_array(v)?.iter().map(|k| cbor::as_text(k).map(String::from)).collect::<Result<Vec<_>>>()?,
+            None => vec![],
+        };
+        json!({ "reason": body.map_get_uint(0).map(cbor::as_text).transpose()?.unwrap_or(""), "keys": keys })
+    } else if status != 0 {
         Json::Null
     } else {
         match op {
@@ -423,6 +445,7 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
                     "manifest": mbytes(&body, 2)?,
                     "server_id": mbytes(&body, 4)?,
                     "descriptor": mbytes(&body, 7)?,
+                    "profile": body.map_get_uint(8).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                     "devices": devices,
                 })
             }
@@ -446,11 +469,14 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
                         "sender_root_spki": mbytes(it, 2)?,
                         "sender_manifest": mbytes(it, 3)?,
                         "sender_signing_spki": mbytes(it, 4)?,
+                        "sender_profile": it.map_get_uint(5).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                     }));
                 }
                 json!({ "items": items })
             }
             OP_ACK | OP_PREKEY_UPLOAD => json!({ "count": cbor::as_uint(mget(&body, 0)?)? }),
+            OP_PROFILE_PUBLISH => json!({ "sequence": cbor::as_uint(mget(&body, 0)?)? }),
+            OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
             _ => json!({}),
         }
     };
@@ -588,6 +614,20 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             now()?,
         ),
         "account_id" => Ok(json!(hex(&crypto::account_id(&hx(args, "root_spki")?)))),
+        "sign_profile" => {
+            let id = ident(&args["identity"])?;
+            crate::profile::sign(&id.root, &id.root_spki, &id.account_id, &args["records"], u(args, "sequence")?, now()?)
+        }
+        // Live form validation with the exact relay rules (NFC applied first,
+        // as sign_profile does).
+        "profile_value_ok" => {
+            use unicode_normalization::UnicodeNormalization;
+            let k = s(args, "key")?;
+            let v: String = s(args, "value")?.trim().nfc().collect();
+            Ok(json!(v.is_empty() || (crate::profile::valid_key(k) && crate::profile::valid_value(k, &v))))
+        }
+        "verify_profile" => crate::profile::verify(&hx(args, "root_spki")?, &hx(args, "record")?),
+        "sha384" => Ok(json!(hex(&crypto::fingerprint(&hx(args, "data")?)))),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
         "control_request" => control_request(&args["identity"], &args["relay"], u(args, "op")?, &args["body"], now()?),
