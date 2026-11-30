@@ -13,7 +13,7 @@ use crate::conformance::{hex, unhex};
 use crate::crypto::{self, SignKey};
 use crate::envelope::{self, Class, Envelope};
 use crate::protocol::{self, Manifest, PeerMessage};
-use crate::{bail, cms, cose, group, Error, Result};
+use crate::{attachment, bail, cms, cose, group, Error, Result};
 
 // Control operations (Go `protocol` registry).
 pub const OP_REGISTER: u64 = 1;
@@ -27,6 +27,8 @@ pub const OP_AUTH_ASSERT: u64 = 8;
 pub const OP_PROFILE_PUBLISH: u64 = 9;
 pub const OP_PROFILE_AVATAR: u64 = 10;
 pub const OP_SUBSCRIBE: u64 = 11;
+pub const OP_TRANSFER_PUT: u64 = 12;
+pub const OP_TRANSFER_GET: u64 = 13;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -57,6 +59,8 @@ pub fn status_name(s: u64) -> &'static str {
         21 => "USERNAME_UNAVAILABLE",
         22 => "PROFILE_REJECTED",
         23 => "QUEUE_FULL",
+        24 => "TRANSFER_INCOMPLETE",
+        25 => "TRANSFER_QUOTA",
         _ => "INTERNAL_ERROR",
     }
 }
@@ -361,8 +365,14 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         }
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
         OP_SUBSCRIBE => map(vec![]),
+        OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
         _ => bail!("client: unknown operation {op}"),
     };
+    let (blob, request_id) = build_control(&id, relay, op, cbody, now)?;
+    Ok(json!({ "blob": hex(&blob), "request_id": hex(&request_id) }))
+}
+
+fn build_control(id: &Ident, relay: &Json, op: u64, cbody: Value, now: u64) -> Result<(Vec<u8>, Vec<u8>)> {
     let payload = protocol::encode_control(op, cbody)?;
     let enc_spki = hx(relay, "service_encryption_spki")?;
     let ek = crypto::parse_mlkem_spki(&enc_spki)?;
@@ -383,7 +393,7 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         expires_at: now + CONTROL_TTL,
         cms: cms_der,
     };
-    Ok(json!({ "blob": hex(&envelope::build(&env, &id.sign)?), "request_id": hex(&request_id) }))
+    Ok((envelope::build(&env, &id.sign)?, request_id))
 }
 
 /// Verifies and decrypts a CONTROL_RESPONSE and decodes the op-specific
@@ -391,7 +401,14 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
 /// mismatched request ID, bad signature, or undecryptable content.
 pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, blob_hex: &str) -> Result<Json> {
     let id = ident(id_j)?;
-    let (env, s1) = envelope::open(&unhex(blob_hex)?)?;
+    let (status, body) = open_control(&id, relay, request_id, &unhex(blob_hex)?)?;
+    decode_response(op, status, body)
+}
+
+/// Verifies a CONTROL_RESPONSE from the pinned relay to this device for the
+/// given request, and returns (status, body).
+fn open_control(id: &Ident, relay: &Json, request_id: &str, blob: &[u8]) -> Result<(u64, Value)> {
+    let (env, s1) = envelope::open(blob)?;
     if env.class != Class::ControlResponse {
         bail!("client: not a control response");
     }
@@ -409,7 +426,10 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
     let signer = crypto::parse_mldsa_spki(&hx(relay, "service_signing_spki")?)?;
     envelope::verify(&s1, &signer)?;
     let payload = cms::decrypt(&env.cms, &crypto::fingerprint(&id.encryption_spki), &id.enc)?;
-    let (status, body) = protocol::parse_control(&payload)?;
+    protocol::parse_control(&payload)
+}
+
+fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
     let out = if status == 22 {
         // PROFILE_REJECTED carries {0: reason, 1: [keys]} (§31.6).
         let keys = match body.map_get_uint(1) {
@@ -481,6 +501,7 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
             OP_ACK | OP_PREKEY_UPLOAD => json!({ "count": cbor::as_uint(mget(&body, 0)?)? }),
             OP_PROFILE_PUBLISH => json!({ "sequence": cbor::as_uint(mget(&body, 0)?)? }),
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
+            OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
             _ => json!({}),
         }
     };
@@ -504,6 +525,20 @@ pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, 
         created_at: now,
         text: Some(text.to_string()),
         reply_to,
+        ..Default::default()
+    }, now, ttl)
+}
+
+/// A 1:1 attachment letter (§14): manifest + locations, optional caption.
+pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json, caption: &str, now: u64, ttl: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let recipient = hx(to, "account_id")?;
+    seal_inner(id_j, to, &PeerMessage {
+        conversation_id: crypto::conversation_id(&id.account_id, &recipient)?,
+        content_type: protocol::PEER_CONTENT_ATTACHMENT,
+        created_at: now,
+        text: (!caption.is_empty()).then(|| caption.to_string()),
+        attachment_manifest: Some(attachment::encode_payload(manifest, locations)?),
         ..Default::default()
     }, now, ttl)
 }
@@ -582,9 +617,12 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
     };
     let pm = protocol::parse_peer_message(&payload)?;
     match pm.content_type {
-        protocol::PEER_CONTENT_TEXT => {
+        protocol::PEER_CONTENT_TEXT | protocol::PEER_CONTENT_ATTACHMENT => {
             if pm.conversation_id != crypto::conversation_id(&id.account_id, &sender_account)? {
                 bail!("client: conversation ID does not match the participants");
+            }
+            if pm.content_type == protocol::PEER_CONTENT_ATTACHMENT && pm.attachment_manifest.is_none() {
+                bail!("client: attachment letter without a manifest");
             }
         }
         group::CT_GROUP_STATE | group::CT_SENDER_KEY => {
@@ -605,6 +643,7 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
         "conversation_id": hex(&pm.conversation_id),
         "content_type": pm.content_type,
         "text": pm.text,
+        "attachment": pm.attachment_manifest.as_deref().map(attachment::parse_payload).transpose()?,
         "body": pm.body.map(|b| hex(&b)),
         "reply_to": pm.reply_to.map(|r| hex(&r)),
         "created_at": pm.created_at,
@@ -683,6 +722,7 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
         "sender_account_id": sender_hex,
         "sender_device_id": sender_device,
         "text": pm.text,
+        "attachment": pm.attachment_manifest.as_deref().map(attachment::parse_payload).transpose()?,
         "created_at": pm.created_at,
         "reply_to": pm.reply_to.map(|r| hex(&r)),
         "chain": advanced,
@@ -693,6 +733,11 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
 /// envelope per recipient device (§32.1.5). The returned chain is advanced;
 /// the caller must persist it before submitting, so no key is reused.
 pub fn seal_group(id_j: &Json, chain: &Json, text: &str, recipients: &Json, now: u64, ttl: u64) -> Result<Json> {
+    seal_group_with(id_j, chain, text, None, recipients, now, ttl)
+}
+
+/// As [`seal_group`], optionally carrying an attachment (manifest, locations).
+pub fn seal_group_with(id_j: &Json, chain: &Json, text: &str, att: Option<(&Json, &Json)>, recipients: &Json, now: u64, ttl: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let gid = hx(chain, "group_id")?;
     let ck = hx(chain, "chain_key")?;
@@ -702,7 +747,8 @@ pub fn seal_group(id_j: &Json, chain: &Json, text: &str, recipients: &Json, now:
         conversation_id: gid,
         content_type: group::CT_GROUP_TEXT,
         created_at: now,
-        text: Some(text.to_string()),
+        text: (!text.is_empty()).then(|| text.to_string()),
+        attachment_manifest: att.map(|(m, l)| attachment::encode_payload(m, l)).transpose()?,
         ..Default::default()
     })?;
     let cms_der = cms::encrypt_kek(&payload, &group::key_id(&hx(chain, "chain_id")?, iter)?, &mk)?;
@@ -734,6 +780,54 @@ pub fn seal_group(id_j: &Json, chain: &Json, text: &str, recipients: &Json, now:
     advanced["chain_key"] = json!(hex(&group::next_chain_key(&ck)?));
     advanced["iteration"] = json!(iter + 1);
     Ok(json!({ "envelopes": envelopes, "chain": advanced }))
+}
+
+// ---------------------------------------------------------------------------
+// Binary dispatch for bulk data (attachments): avoids hex/JSON round trips
+// for 1 MiB chunks. Output framing: uint32be(json length) ‖ json ‖ bytes.
+// ---------------------------------------------------------------------------
+
+pub fn frame(j: &Json, bytes: &[u8]) -> Vec<u8> {
+    let js = j.to_string();
+    let mut out = (js.len() as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(js.as_bytes());
+    out.extend_from_slice(bytes);
+    out
+}
+
+pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
+    match method {
+        "seal_chunk" => Ok(frame(&json!({}), &attachment::seal_chunk(&args["manifest"], u(args, "index")?, data)?)),
+        "open_chunk" => Ok(frame(&json!({}), &attachment::open_chunk(&args["manifest"], u(args, "index")?, data)?)),
+        // Upload one sealed chunk: returns {request_id} and the envelope.
+        "transfer_put" => {
+            let id = ident(&args["identity"])?;
+            if data.len() as u64 > attachment::CHUNK_SIZE + 16 {
+                bail!("client: chunk too large");
+            }
+            let body = map(vec![
+                (0, vbytes(hx(args, "transfer_id")?)),
+                (1, Value::Uint(u(args, "index")?)),
+                (2, Value::Uint(u(args, "count")?)),
+                (3, vbytes(data.to_vec())),
+            ]);
+            let (blob, rid) = build_control(&id, &args["relay"], OP_TRANSFER_PUT, body, u(args, "now")?)?;
+            Ok(frame(&json!({ "request_id": hex(&rid) }), &blob))
+        }
+        // Verify a TRANSFER_GET response and open its chunk in one step:
+        // returns {status, status_name} and the plaintext chunk.
+        "transfer_get_open" => {
+            let id = ident(&args["identity"])?;
+            let (status, body) = open_control(&id, &args["relay"], s(args, "request_id")?, data)?;
+            if status != 0 {
+                return Ok(frame(&json!({ "status": status, "status_name": status_name(status) }), &[]));
+            }
+            let sealed = cbor::as_bytes(mget(&body, 0)?)?;
+            let plain = attachment::open_chunk(&args["manifest"], u(args, "index")?, sealed)?;
+            Ok(frame(&json!({ "status": 0, "status_name": "OK" }), &plain))
+        }
+        _ => bail!("client: unknown binary method {method}"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -801,7 +895,16 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             &args["identity"], &args["to"], u(args, "content_type")?, &hx(args, "conversation_id")?, hx(args, "body")?, now()?, u(args, "ttl")?,
         ),
         "open_group" => open_group(&args["identity"], &args["item"], &args["chains"], &args["state"], now()?),
-        "seal_group" => seal_group(&args["identity"], &args["chain"], s(args, "text")?, &args["recipients"], now()?, u(args, "ttl")?),
+        "seal_group" => {
+            let att = args.get("manifest").filter(|m| !m.is_null()).map(|m| (m, &args["locations"]));
+            seal_group_with(&args["identity"], &args["chain"], args["text"].as_str().unwrap_or(""), att, &args["recipients"], now()?, u(args, "ttl")?)
+        }
+        "attachment_new" => attachment::new_file(
+            u(args, "size")?, s(args, "digest")?, args["name"].as_str().unwrap_or(""), args["media_type"].as_str().unwrap_or(""), u(args, "expires_at")?,
+        ),
+        "seal_attachment" => seal_attachment(
+            &args["identity"], &args["to"], &args["manifest"], &args["locations"], args["caption"].as_str().unwrap_or(""), now()?, u(args, "ttl")?,
+        ),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
         "control_request" => control_request(&args["identity"], &args["relay"], u(args, "op")?, &args["body"], now()?),
