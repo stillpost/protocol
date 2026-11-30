@@ -17,3 +17,7 @@ pub mod cms;
 pub mod envelope;
 pub mod protocol;
 pub mod conformance;
+pub mod client;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+pub mod wasm;
