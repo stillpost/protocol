@@ -196,6 +196,8 @@ pub struct Descriptor {
     pub expires_at: u64,
     pub base_url: String,
     pub extensions: Vec<u64>,
+    /// Profile policy (§31.5): (any key, keys, max bytes). None = defaults.
+    pub profile: Option<(bool, Vec<String>, u64)>,
 }
 
 pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
@@ -209,7 +211,24 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
             extensions.push(cbor::as_uint(e)?);
         }
     }
+    let profile = match m.map_get_uint(10) {
+        None => None,
+        Some(p) => {
+            let keys = p.map_get_uint(0).ok_or_else(|| crate::Error::new("protocol: profile policy missing keys"))?;
+            let (any, list) = match keys {
+                Value::Text(t) if t == "*" => (true, vec![]),
+                Value::Array(a) => (false, a.iter().map(|k| cbor::as_text(k).map(String::from)).collect::<Result<Vec<_>>>()?),
+                _ => bail!("protocol: profile policy keys must be an array or \"*\""),
+            };
+            let max = get_uint(p, 1)?;
+            if max < 4096 {
+                bail!("protocol: profile size limit below the required floor");
+            }
+            Some((any, list, max))
+        }
+    };
     Ok(Descriptor {
+        profile,
         server_id: get_bytes(&m, 1)?,
         root_spki: get_bytes(&m, 2)?,
         service_signing_spki: get_bytes(&m, 3)?,

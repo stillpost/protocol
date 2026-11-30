@@ -169,11 +169,48 @@ pub fn generate() -> Result<Json> {
         "envelope_unknown_label": hex(&unknown),
         "envelope_wrong_aad": hex(&wrong_aad),
         "cbor_vector": hex(&cbor_vector()?),
+        "profile_a": profile_vectors(&ak.root, &root_spki, &a_id)?.0,
+        "profile_a_envelope_aad": profile_vectors(&ak.root, &root_spki, &a_id)?.1,
     }))
 }
 
 /// Verifies every positive and negative vector of a fixture file.
+pub const PROFILE_NAME: &str = "Zoë Ångström";
+
+fn profile_records() -> Json {
+    json!({
+        "name": PROFILE_NAME, "description": "Line one.\nLine two — ok.",
+        "url": "https://example.org/z", "com.x": "zoe_a", "org.mastodon": "zoe@example.social",
+        "avatar": {"media_type": "image/webp", "digest": hex(&crypto::fingerprint(b"avatar")), "length": 6},
+    })
+}
+
+/// Valid profile (sequence 3) and the same payload under the envelope AAD.
+fn profile_vectors(root: &crypto::SignKey, root_spki: &[u8], account: &[u8]) -> Result<(String, String)> {
+    let good = crate::profile::sign(root, root_spki, account, &profile_records(), 3, CREATED)?;
+    let rec = unhex(good["record"].as_str().unwrap_or(""))?;
+    let s1 = cose::parse(&rec)?;
+    let bad = cose::sign(root, &crypto::fingerprint(root_spki), &s1.payload, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+    Ok((hex(&rec), hex(&bad)))
+}
+
+fn verify_profile(j: &Json) -> Result<()> {
+    let root = hexfield(j, &["a", "root_spki"])?;
+    let p = crate::profile::verify(&root, &hexfield(j, &["profile_a"])?)?;
+    if p["sequence"] != 3 || p["records"]["name"] != PROFILE_NAME || p["records"]["avatar"]["length"] != 6 {
+        bail!("profile: contents differ");
+    }
+    if !p["ignored"].as_array().is_some_and(|a| a.is_empty()) {
+        bail!("profile: validator rejected keys: {}", p["ignored"]);
+    }
+    if crate::profile::verify(&root, &hexfield(j, &["profile_a_envelope_aad"])?).is_ok() {
+        bail!("profile: envelope-AAD signature verified as a profile");
+    }
+    Ok(())
+}
+
 pub fn verify(j: &Json) -> Result<()> {
+    verify_profile(j)?;
     // 1. Identity derivations from seeds.
     for who in ["a", "b"] {
         let k = party_keys(j, who)?;
