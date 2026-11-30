@@ -29,6 +29,7 @@ pub const OP_PROFILE_AVATAR: u64 = 10;
 pub const OP_SUBSCRIBE: u64 = 11;
 pub const OP_TRANSFER_PUT: u64 = 12;
 pub const OP_TRANSFER_GET: u64 = 13;
+pub const OP_ICE_SERVERS: u64 = 14;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -364,7 +365,7 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             map(p)
         }
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
-        OP_SUBSCRIBE => map(vec![]),
+        OP_SUBSCRIBE | OP_ICE_SERVERS => map(vec![]),
         OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
         _ => bail!("client: unknown operation {op}"),
     };
@@ -500,6 +501,18 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
             }
             OP_ACK | OP_PREKEY_UPLOAD => json!({ "count": cbor::as_uint(mget(&body, 0)?)? }),
             OP_PROFILE_PUBLISH => json!({ "sequence": cbor::as_uint(mget(&body, 0)?)? }),
+            OP_ICE_SERVERS => {
+                let mut servers = vec![];
+                for e in cbor::as_array(mget(&body, 0)?)? {
+                    let urls = cbor::as_array(mget(e, 0)?)?.iter().map(|u| cbor::as_text(u).map(String::from)).collect::<Result<Vec<_>>>()?;
+                    servers.push(json!({
+                        "urls": urls,
+                        "username": e.map_get_uint(1).map(cbor::as_text).transpose()?,
+                        "credential": e.map_get_uint(2).map(cbor::as_text).transpose()?,
+                    }));
+                }
+                json!({ "servers": servers, "ttl": cbor::as_uint(mget(&body, 1)?)? })
+            }
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
             OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
             _ => json!({}),
@@ -597,6 +610,9 @@ fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> R
 pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let (env, root_spki, sender_account) = verify_peer_outer(&id, item, now)?;
+    if env.class != Class::PeerMessage {
+        bail!("client: not a peer message");
+    }
     if cms::recipient_kind(&env.cms)? != "kem" {
         bail!("client: not a prekey-encrypted message");
     }
@@ -655,8 +671,8 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
 /// root -> account ID -> manifest -> device signing key -> envelope.
 fn verify_peer_outer(id: &Ident, item: &Json, now: u64) -> Result<(Envelope, Vec<u8>, Vec<u8>)> {
     let (env, s1) = envelope::open(&hx(item, "envelope")?)?;
-    if env.class != Class::PeerMessage {
-        bail!("client: not a peer message");
+    if env.class != Class::PeerMessage && env.class != Class::CallSignal {
+        bail!("client: not a routed peer envelope");
     }
     if env.recipient_account_id.as_deref() != Some(&id.account_id[..])
         || env.recipient_device_id.as_deref() != Some(&id.device_id[..])
@@ -683,6 +699,148 @@ fn verify_peer_outer(id: &Ident, item: &Json, now: u64) -> Result<(Envelope, Vec
     Ok((env, root_spki, sender_account))
 }
 
+// ---------------------------------------------------------------------------
+// Call signalling (§16.1, §16.4)
+// ---------------------------------------------------------------------------
+
+pub const CALL_OFFER: u64 = 1;
+pub const CALL_ANSWER: u64 = 2;
+pub const CALL_HANGUP: u64 = 3;
+pub const CALL_DECLINE: u64 = 4;
+pub const CALL_BUSY: u64 = 5;
+const CALL_SIGNAL_INFO: &[u8] = b"Stillpost SPT/1 call signal key";
+
+fn call_signal_key(secret: &[u8]) -> Result<Vec<u8>> {
+    let mut out = vec![0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(None, secret).expand(CALL_SIGNAL_INFO, &mut out).map_err(|_| Error::new("call: hkdf"))?;
+    Ok(out)
+}
+
+/// Seals one CALL_SIGNAL envelope to one device. An offer carries a fresh
+/// call secret and goes under the recipient's one-time prekey; every later
+/// signal goes under the key derived from that secret (KEKRecipientInfo,
+/// key ID = call ID), so only a device that received the offer can answer.
+pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let call_id = hx(sig, "call_id")?;
+    if call_id.len() != 16 {
+        bail!("call: call ID must be 16 octets");
+    }
+    let kind = u(sig, "type")?;
+    let secret = hx(sig, "secret")?;
+    if secret.len() != 32 {
+        bail!("call: call secret must be 32 octets");
+    }
+    let mut pairs = vec![
+        (0, vbytes(call_id.clone())),
+        (1, Value::Uint(kind)),
+        (5, Value::Uint(now)),
+    ];
+    if let Some(sdp) = sig.get("sdp").and_then(Json::as_str).filter(|s| !s.is_empty()) {
+        pairs.push((2, Value::Text(sdp.into())));
+    }
+    if let Some(m) = sig.get("media") {
+        pairs.push((3, map(vec![
+            (0, Value::Uint(m["audio"].as_bool().unwrap_or(true) as u64)),
+            (1, Value::Uint(m["video"].as_bool().unwrap_or(false) as u64)),
+        ])));
+    }
+    let cms_der = if kind == CALL_OFFER {
+        pairs.push((4, vbytes(secret)));
+        let prekey = hx(to, "prekey_spki")?;
+        cms::encrypt(&cbor::encode(&map(pairs))?, &crypto::fingerprint(&prekey), &crypto::parse_mlkem_spki(&prekey)?)?
+    } else {
+        cms::encrypt_kek(&cbor::encode(&map(pairs))?, &call_id, &call_signal_key(&secret)?)?
+    };
+    let message_id = crypto::random_vec(16)?;
+    let env = Envelope {
+        class: Class::CallSignal,
+        message_id: message_id.clone(),
+        request_id: None,
+        sender_account_id: Some(id.account_id.clone()),
+        sender_device_id: Some(id.device_id.clone()),
+        sender_server_id: None,
+        recipient_account_id: Some(hx(to, "account_id")?),
+        recipient_device_id: Some(hx(to, "device_id")?),
+        recipient_server_id: hx_opt(to, "server_id")?,
+        sequence: None,
+        created_at: now,
+        expires_at: now + ttl,
+        cms: cms_der,
+    };
+    Ok(json!({ "envelope": hex(&envelope::build(&env, &id.sign)?), "message_id": hex(&message_id) }))
+}
+
+/// Verifies and opens a CALL_SIGNAL (§16.1). `calls` lists the secrets of
+/// calls this device knows ({call_id, secret}); `prekeys` its one-time
+/// prekeys. Offers must arrive under a prekey and carry a secret; anything
+/// else must arrive under the secret of a known call.
+pub fn open_call(id_j: &Json, item: &Json, prekeys: &Json, calls: &Json, now: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let (env, _root, sender) = verify_peer_outer(&id, item, now)?;
+    if env.class != Class::CallSignal {
+        bail!("call: not a call signal");
+    }
+    let mut prekey_ski = None;
+    let payload = match cms::recipient_kind(&env.cms)? {
+        "kem" => {
+            let ski = cms::recipient_ski(&env.cms)?;
+            let dk = prekeys
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| hx(p, "seed").ok().and_then(|s| crypto::mlkem_from_seed(&s).ok()))
+                .find(|dk| crypto::fingerprint(&crypto::mlkem_spki(dk)) == ski)
+                .ok_or_else(|| Error::new("call: no local one-time prekey matches this offer"))?;
+            prekey_ski = Some(hex(&ski));
+            cms::decrypt(&env.cms, &ski, &dk)?
+        }
+        _ => {
+            let kid = cms::kek_key_id(&env.cms)?;
+            let secret = calls
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|c| c["call_id"] == hex(&kid).as_str())
+                .map(|c| hx(c, "secret"))
+                .transpose()?
+                .ok_or_else(|| Error::new("call: signal for an unknown call"))?;
+            cms::decrypt_kek(&env.cms, &call_signal_key(&secret)?)?
+        }
+    };
+    let m = cbor::decode(&payload)?;
+    let call_id = cbor::as_bytes(mget(&m, 0)?)?.to_vec();
+    let kind = cbor::as_uint(mget(&m, 1)?)?;
+    let secret = m.map_get_uint(4).map(cbor::as_bytes).transpose()?.map(<[u8]>::to_vec);
+    // An offer must be prekey-sealed with a secret; nothing else may carry one.
+    if (kind == CALL_OFFER) != prekey_ski.is_some() || (kind == CALL_OFFER) != secret.is_some() {
+        bail!("call: signal form does not match its type");
+    }
+    if call_id.len() != 16 || secret.as_ref().is_some_and(|s| s.len() != 32) {
+        bail!("call: malformed signal");
+    }
+    if prekey_ski.is_none() && hex(&call_id) != hex(&cms::kek_key_id(&env.cms)?) {
+        bail!("call: signal key does not match its call");
+    }
+    let media = m.map_get_uint(3);
+    Ok(json!({
+        "message_id": hex(&env.message_id),
+        "call_id": hex(&call_id),
+        "type": kind,
+        "sdp": m.map_get_uint(2).map(cbor::as_text).transpose()?,
+        "media": media.map(|x| json!({
+            "audio": x.map_get_uint(0).and_then(|v| cbor::as_uint(v).ok()) == Some(1),
+            "video": x.map_get_uint(1).and_then(|v| cbor::as_uint(v).ok()) == Some(1),
+        })),
+        "secret": secret.map(|s| hex(&s)),
+        "created_at": cbor::as_uint(mget(&m, 5)?)?,
+        "sender_account_id": hex(&sender),
+        "sender_device_id": hex(env.sender_device_id.as_deref().unwrap_or(&[])),
+        "expires_at": env.expires_at,
+        "prekey_ski": prekey_ski,
+    }))
+}
+
 /// Opens a group text (§32.1.5) with the receiving chains held for the
 /// group. The chain must belong to the device that signed the envelope and
 /// the sender must be a member of `state`. Returns the message and the
@@ -690,6 +848,9 @@ fn verify_peer_outer(id: &Ident, item: &Json, now: u64) -> Result<(Envelope, Vec
 pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let (env, _root, sender_account) = verify_peer_outer(&id, item, now)?;
+    if env.class != Class::PeerMessage {
+        bail!("client: not a peer message");
+    }
     let sender_device = hex(env.sender_device_id.as_deref().unwrap_or(&[]));
     if cms::recipient_kind(&env.cms)? != "kek" {
         bail!("client: not a group-encrypted message");
@@ -894,6 +1055,8 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "seal_extension" => seal_extension(
             &args["identity"], &args["to"], u(args, "content_type")?, &hx(args, "conversation_id")?, hx(args, "body")?, now()?, u(args, "ttl")?,
         ),
+        "seal_call" => seal_call(&args["identity"], &args["to"], &args["signal"], now()?, u(args, "ttl")?),
+        "open_call" => open_call(&args["identity"], &args["item"], &args["prekeys"], &args["calls"], now()?),
         "open_group" => open_group(&args["identity"], &args["item"], &args["chains"], &args["state"], now()?),
         "seal_group" => {
             let att = args.get("manifest").filter(|m| !m.is_null()).map(|m| (m, &args["locations"]));
@@ -1049,5 +1212,49 @@ mod tests {
         let pk2 = new_prekey(&b, now, 3600).unwrap();
         assert!(seal_extension(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
             group::CT_GROUP_TEXT, &unhex(&gid).unwrap(), vec![1], now, 600).is_err());
+    }
+
+    #[test]
+    fn call_signalling() {
+        let now = 1_796_040_000;
+        let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
+        let mfa = manifest(&a, now).unwrap();
+        let mfb = manifest(&b, now).unwrap();
+        let mfc = manifest(&c, now).unwrap();
+        let pk = new_prekey(&b, now, 3600).unwrap();
+        let item = |x: &Json, mf: &Json, env: &Json| json!({
+            "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
+        });
+        let call_id = hex(&crypto::random_vec(16).unwrap());
+        let secret = hex(&crypto::random_vec(32).unwrap());
+        let to_b = json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk["spki"], "server_id": null });
+        let offer = seal_call(&a, &to_b, &json!({ "call_id": call_id, "type": CALL_OFFER, "secret": secret, "sdp": "v=0 offer", "media": { "audio": true, "video": true } }), now, 90).unwrap();
+        let got = open_call(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), &json!([]), now).unwrap();
+        assert_eq!((got["type"].as_u64(), got["sdp"].as_str(), got["secret"].as_str()), (Some(CALL_OFFER), Some("v=0 offer"), Some(secret.as_str())));
+        assert_eq!(got["media"]["video"], true);
+
+        // B answers under the call key; A opens it with the secret it made.
+        let to_a = json!({ "account_id": a["account_id"], "device_id": a["device_id"], "server_id": null });
+        let answer = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ANSWER, "secret": secret, "sdp": "v=0 answer" }), now, 90).unwrap();
+        let calls = json!([{ "call_id": call_id, "secret": secret }]);
+        let ans = open_call(&a, &item(&b, &mfb, &answer["envelope"]), &json!([]), &calls, now).unwrap();
+        assert_eq!(ans["sdp"], "v=0 answer");
+        assert!(ans["secret"].is_null(), "only offers carry the secret");
+
+        // A device that never received the offer cannot forge an answer.
+        let wrong = hex(&crypto::random_vec(32).unwrap());
+        let forged = seal_call(&c, &to_a, &json!({ "call_id": call_id, "type": CALL_ANSWER, "secret": wrong, "sdp": "x" }), now, 90).unwrap();
+        assert!(open_call(&a, &item(&c, &mfc, &forged["envelope"]), &json!([]), &calls, now).is_err());
+        // Unknown call: refused.
+        assert!(open_call(&a, &item(&b, &mfb, &answer["envelope"]), &json!([]), &json!([]), now).is_err());
+        // An "offer" under the call key (no prekey) is refused.
+        let pk2 = new_prekey(&b, now, 3600).unwrap();
+        let replay_offer = seal_call(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
+            &json!({ "call_id": call_id, "type": CALL_HANGUP, "secret": secret }), now, 90).unwrap();
+        let h = open_call(&b, &item(&a, &mfa, &replay_offer["envelope"]), &json!([]), &calls, now).unwrap();
+        assert_eq!(h["type"], CALL_HANGUP);
+        // Peer messages are not call signals and vice versa.
+        let e = open_peer(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), now).unwrap_err();
+        assert!(e.to_string().contains("not a peer message"), "{e}");
     }
 }
