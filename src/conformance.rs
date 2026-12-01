@@ -9,7 +9,8 @@ use crate::cbor::{self, Value};
 use crate::crypto::{self, DecapKey, SignKey};
 use crate::envelope::{self, Class, Envelope};
 use crate::protocol::{self, Manifest, PeerMessage};
-use crate::{bail, cms, cose, Error, Result};
+use crate::{attachment, bail, client, cms, cose, Error, Result};
+use sha2::{Digest, Sha256};
 
 pub const PEER_TEXT: &str = "Stillpost SPT/1 conformance: the relay must never read this.";
 const CREATED: u64 = 1_796_040_000;
@@ -156,7 +157,9 @@ pub fn generate() -> Result<Json> {
     let unknown = cose::sign(&ak.sign, &kid, &cbor::encode(&outer)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
     let wrong_aad = cose::sign(&ak.sign, &kid, &s1.payload, b"Stillpost SPT/1 Wrong", crypto::CONTENT_TYPE)?;
 
+    let (att, kek, call) = extras_generate()?;
     Ok(json!({
+        "attachment": att, "kek_cms": kek, "call_signal": call,
         "generator": "rust",
         "a": a, "b": b,
         "b_prekey": {"seed": hex(&pk_seed), "spki": hex(&pk_spki), "ski": hex(&pk_ski)},
@@ -211,6 +214,7 @@ fn verify_profile(j: &Json) -> Result<()> {
 
 pub fn verify(j: &Json) -> Result<()> {
     verify_profile(j)?;
+    extras_verify(j)?;
     // 1. Identity derivations from seeds.
     for who in ["a", "b"] {
         let k = party_keys(j, who)?;
@@ -297,6 +301,170 @@ pub fn verify(j: &Json) -> Result<()> {
         if envelope::verify(&s, &sign_pub).is_ok() {
             bail!("negative: wrong-AAD signature verified");
         }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Attachments (§14), KEKRecipientInfo CMS (§32.1.6), group-call signals (§16)
+// ---------------------------------------------------------------------------
+
+const ATT_SIZES: [u64; 4] = [0, 100, attachment::CHUNK_SIZE, 2 * attachment::CHUNK_SIZE + 321];
+
+/// Plaintext is a rule, not data: byte j is (j*31 + 7) mod 251.
+fn pattern(size: u64) -> Vec<u8> {
+    (0..size).map(|j| ((j * 31 + 7) % 251) as u8).collect()
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    hex(&Sha256::digest(b))
+}
+
+fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
+    json!({
+        "file_id": file_id, "file_key": v["file_key"], "nonce_prefix": v["nonce_prefix"],
+        "chunk_size": attachment::CHUNK_SIZE, "chunk_count": attachment::chunks_for(size), "size": size,
+        "digest": digest, "name": v["name"], "media_type": v["media_type"], "expires_at": v["expires_at"],
+    })
+}
+
+fn extras_generate() -> Result<(Json, Json, Json)> {
+    let mut att = json!({
+        "file_key": hex(&crypto::random_vec(32)?), "nonce_prefix": hex(&crypto::random_vec(8)?),
+        "name": "grüße-ø.bin", "media_type": "application/octet-stream", "expires_at": CREATED + 7 * 86400,
+    });
+    let mut cases = vec![];
+    for size in ATT_SIZES {
+        let pt = pattern(size);
+        let digest = hex(&crypto::fingerprint(&pt));
+        let fid = hex(&crypto::random_vec(16)?);
+        let m = manifest_json(&att, &fid, size, &digest);
+        let mut sealed = vec![];
+        for i in 0..attachment::chunks_for(size) {
+            let lo = (i * attachment::CHUNK_SIZE) as usize;
+            let hi = ((i + 1) * attachment::CHUNK_SIZE).min(size) as usize;
+            sealed.push(sha256_hex(&attachment::seal_chunk(&m, i, &pt[lo..hi])?));
+        }
+        cases.push(json!({ "file_id": fid, "size": size, "digest": digest, "manifest_hash": hex(&attachment::manifest_hash(&m)?), "sealed_sha256": sealed }));
+    }
+    att["cases"] = Json::Array(cases);
+
+    let (k, kid) = (crypto::random_vec(32)?, crypto::random_vec(16)?);
+    let pt = b"Stillpost SPT/1 KEKRecipientInfo conformance";
+    let kek = json!({ "kek": hex(&k), "key_id": hex(&kid), "plaintext": hex(pt), "blob": hex(&cms::encrypt_kek(pt, &kid, &k)?) });
+
+    let (secret, call_id, gid, gcid) = (crypto::random_vec(32)?, crypto::random_vec(16)?, crypto::random_vec(48)?, crypto::random_vec(16)?);
+    let member = |a: Vec<u8>, d: Vec<u8>| Value::Map(vec![(Value::Uint(0), Value::Bytes(a)), (Value::Uint(1), Value::Bytes(d))]);
+    let body = cbor::encode(&Value::Map(vec![
+        (Value::Uint(0), Value::Bytes(call_id.clone())),
+        (Value::Uint(1), Value::Uint(client::CALL_ROSTER)),
+        (Value::Uint(3), Value::Map(vec![(Value::Uint(0), Value::Uint(1)), (Value::Uint(1), Value::Uint(1)), (Value::Uint(2), Value::Uint(1))])),
+        (Value::Uint(5), Value::Uint(CREATED)),
+        (Value::Uint(6), Value::Bytes(gid.clone())),
+        (Value::Uint(7), Value::Bytes(gcid.clone())),
+        (Value::Uint(8), Value::Array(vec![member(crypto::random_vec(48)?, crypto::random_vec(16)?), member(crypto::random_vec(48)?, crypto::random_vec(16)?)])),
+    ]))?;
+    let key = client::call_signal_key(&secret)?;
+    let call = json!({
+        "secret": hex(&secret), "call_id": hex(&call_id), "signal_key": hex(&key), "signal_cbor": hex(&body),
+        "group_id": hex(&gid), "group_call_id": hex(&gcid), "blob": hex(&cms::encrypt_kek(&body, &call_id, &key)?),
+    });
+    Ok((att, kek, call))
+}
+
+fn extras_verify(j: &Json) -> Result<()> {
+    let att = j.get("attachment").ok_or_else(|| Error::new("attachment: vectors missing"))?;
+    let cases = att["cases"].as_array().ok_or_else(|| Error::new("attachment: no cases"))?;
+    if cases.len() != ATT_SIZES.len() {
+        bail!("attachment: vectors missing");
+    }
+    for (n, c) in cases.iter().enumerate() {
+        let size = c["size"].as_u64().unwrap_or(u64::MAX);
+        if size != ATT_SIZES[n] {
+            bail!("attachment case {n}: unexpected size");
+        }
+        let pt = pattern(size);
+        let digest = hex(&crypto::fingerprint(&pt));
+        if c["digest"] != digest.as_str() {
+            bail!("attachment case {n}: plaintext digest differs");
+        }
+        let m = manifest_json(att, c["file_id"].as_str().unwrap_or(""), size, &digest);
+        if c["manifest_hash"] != hex(&attachment::manifest_hash(&m)?).as_str() {
+            bail!("attachment case {n}: manifest hash differs");
+        }
+        let want = c["sealed_sha256"].as_array().ok_or_else(|| Error::new("attachment: no chunks"))?;
+        if want.len() as u64 != attachment::chunks_for(size) {
+            bail!("attachment case {n}: chunk count differs");
+        }
+        for i in 0..attachment::chunks_for(size) {
+            let lo = (i * attachment::CHUNK_SIZE) as usize;
+            let hi = ((i + 1) * attachment::CHUNK_SIZE).min(size) as usize;
+            let sealed = attachment::seal_chunk(&m, i, &pt[lo..hi])?;
+            if want[i as usize] != sha256_hex(&sealed).as_str() {
+                bail!("attachment case {n} chunk {i}: sealed bytes differ (nonce, AAD or key construction)");
+            }
+            if attachment::open_chunk(&m, i, &sealed)? != pt[lo..hi] {
+                bail!("attachment case {n} chunk {i}: does not open");
+            }
+        }
+        let s0 = attachment::seal_chunk(&m, 0, &pt[..size.min(attachment::CHUNK_SIZE) as usize])?;
+        if size > attachment::CHUNK_SIZE && attachment::open_chunk(&m, 1, &s0).is_ok() {
+            bail!("attachment case {n}: chunk 0 opened as chunk 1");
+        }
+        let mut other = m.clone();
+        other["name"] = json!(format!("{}!", m["name"].as_str().unwrap_or("")));
+        if attachment::open_chunk(&other, 0, &s0).is_ok() {
+            bail!("attachment case {n}: chunk opened under another manifest");
+        }
+        let mut bad = s0.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        if attachment::open_chunk(&m, 0, &bad).is_ok() {
+            bail!("attachment case {n}: tampered chunk opened");
+        }
+    }
+
+    let k = j.get("kek_cms").ok_or_else(|| Error::new("kek: vector missing"))?;
+    let (blob, kek) = (unhex(k["blob"].as_str().unwrap_or(""))?, unhex(k["kek"].as_str().unwrap_or(""))?);
+    if hex(&cms::kek_key_id(&blob)?) != k["key_id"].as_str().unwrap_or("") {
+        bail!("kek: key identifier differs");
+    }
+    if hex(&cms::decrypt_kek(&blob, &kek)?) != k["plaintext"].as_str().unwrap_or("") {
+        bail!("kek: plaintext differs");
+    }
+    if cms::decrypt_kek(&blob, &crypto::random_vec(32)?).is_ok() {
+        bail!("kek: opened under the wrong key");
+    }
+    let mut bad = blob.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    if cms::decrypt_kek(&bad, &kek).is_ok() {
+        bail!("kek: tampered blob opened");
+    }
+
+    let c = j.get("call_signal").ok_or_else(|| Error::new("call: vector missing"))?;
+    let key = client::call_signal_key(&unhex(c["secret"].as_str().unwrap_or(""))?)?;
+    if hex(&key) != c["signal_key"].as_str().unwrap_or("") {
+        bail!("call: signal key derivation differs");
+    }
+    let blob = unhex(c["blob"].as_str().unwrap_or(""))?;
+    if hex(&cms::kek_key_id(&blob)?) != c["call_id"].as_str().unwrap_or("") {
+        bail!("call: key identifier is not the call ID");
+    }
+    let body = cms::decrypt_kek(&blob, &key)?;
+    if hex(&body) != c["signal_cbor"].as_str().unwrap_or("") {
+        bail!("call: signal differs");
+    }
+    let m = cbor::decode(&body)?;
+    for (label, name) in [(0u64, "call_id"), (6, "group_id"), (7, "group_call_id")] {
+        let got = hex(cbor::as_bytes(m.map_get_uint(label).ok_or_else(|| Error::new("call: label missing"))?)?);
+        if got != c[name].as_str().unwrap_or("") {
+            bail!("call: {name} differs");
+        }
+    }
+    if cbor::as_array(m.map_get_uint(8).ok_or_else(|| Error::new("call: roster missing"))?)?.len() != 2 {
+        bail!("call: roster must hold two devices");
+    }
+    if cms::decrypt_kek(&blob, &client::call_signal_key(&crypto::random_vec(32)?)?).is_ok() {
+        bail!("call: opened under another call's key");
     }
     Ok(())
 }

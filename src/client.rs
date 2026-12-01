@@ -714,7 +714,7 @@ pub const CALL_ROSTER: u64 = 6;
 pub const CALL_MEDIA: u64 = 7;
 const CALL_SIGNAL_INFO: &[u8] = b"Stillpost SPT/1 call signal key";
 
-fn call_signal_key(secret: &[u8]) -> Result<Vec<u8>> {
+pub fn call_signal_key(secret: &[u8]) -> Result<Vec<u8>> {
     let mut out = vec![0u8; 32];
     hkdf::Hkdf::<sha2::Sha256>::new(None, secret).expand(CALL_SIGNAL_INFO, &mut out).map_err(|_| Error::new("call: hkdf"))?;
     Ok(out)
