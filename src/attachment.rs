@@ -18,7 +18,10 @@ use crate::crypto;
 use crate::{bail, Error, Result};
 
 pub const CHUNK_SIZE: u64 = 1 << 20;
-pub const MAX_CHUNKS: u64 = 2048; // 2 GiB per file in this profile
+/// The chunk index is a 32-bit field of the nonce, so a file has at most
+/// 2^32 chunks (4 PiB). There is no smaller per-file limit; relays bound
+/// storage with per-account quotas instead (§14.5).
+pub const MAX_CHUNKS: u64 = 1 << 32;
 pub const VERSION: u64 = 1;
 pub const MAX_THUMB: usize = 48 * 1024;
 const AAD_LABEL: &str = "Stillpost SPT/1 attachment";
@@ -77,7 +80,7 @@ pub fn manifest_hash(m: &Json) -> Result<Vec<u8>> {
 pub fn new_file(size: u64, digest: &str, name: &str, media_type: &str, expires_at: u64) -> Result<Json> {
     let chunks = chunks_for(size);
     if chunks > MAX_CHUNKS {
-        bail!("attachment: file too large (limit {} MiB)", MAX_CHUNKS);
+        bail!("attachment: file too large (limit 4 PiB)");
     }
     let m = json!({
         "file_id": hex(&crypto::random_vec(16)?), "file_key": hex(&crypto::random_vec(32)?),
