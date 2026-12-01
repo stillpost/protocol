@@ -22,8 +22,9 @@ pub const OP_PREKEY_UPLOAD: u64 = 3;
 pub const OP_SEND: u64 = 4;
 pub const OP_FETCH: u64 = 5;
 pub const OP_ACK: u64 = 6;
-pub const OP_AUTH_CHALLENGE: u64 = 7;
-pub const OP_AUTH_ASSERT: u64 = 8;
+pub const OP_HANDLE_CHECK: u64 = 7;
+// 8 is retired: it was the passkey assertion operation (specification §8).
+// Wire codes are never reused, so 8 stays reserved.
 pub const OP_PROFILE_PUBLISH: u64 = 9;
 pub const OP_PROFILE_AVATAR: u64 = 10;
 pub const OP_SUBSCRIBE: u64 = 11;
@@ -49,7 +50,7 @@ pub fn status_name(s: u64) -> &'static str {
         9 => "PREKEY_ALREADY_RESERVED",
         10 => "DEVICE_REVOKED",
         11 => "ACCOUNT_NOT_FOUND",
-        12 => "PASSKEY_INVALID",
+        // 12 is retired: it was PASSKEY_INVALID (specification §8).
         13 => "AUTHORIZATION_FAILED",
         14 => "ATTACHMENT_INVALID",
         15 => "ATTACHMENT_EXPIRED",
@@ -323,12 +324,12 @@ pub fn safety_code(a: &[u8], b: &[u8]) -> Result<String> {
 pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let cbody = match op {
-        OP_AUTH_CHALLENGE => {
+        OP_HANDLE_CHECK => {
             let mut p = vec![];
             if body.get("unregistered").and_then(Json::as_bool) == Some(true) {
                 p.push((0, vbytes(id.encryption_spki.clone())));
             }
-            // Optional handle availability check before any passkey exists.
+            // Optional handle availability check before registration.
             if let Some(h) = body.get("handle").and_then(Json::as_str).filter(|h| !h.is_empty()) {
                 p.push((1, Value::Text(h.to_string())));
             }
@@ -341,8 +342,8 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             (3, vbytes(id.signing_spki.clone())),
             (4, vbytes(id.encryption_spki.clone())),
             (5, vbytes(hx(body, "manifest")?)),
-            (6, vbytes(hx(body, "attestation")?)),
-            (7, vbytes(hx(body, "client_data")?)),
+            // Labels 6 and 7 are reserved (they carried the retired
+            // WebAuthn attestation and client data, §8).
             (8, vbytes_list(hex_list(body, "prekeys")?)),
         ]),
         OP_LOOKUP => map(vec![(0, Value::Text(s(body, "address")?.into()))]),
@@ -350,13 +351,6 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         OP_SEND => map(vec![(0, vbytes_list(hex_list(body, "envelopes")?))]),
         OP_FETCH => map(vec![(0, Value::Uint(body.get("max").and_then(Json::as_u64).unwrap_or(0)))]),
         OP_ACK => map(vec![(0, vbytes_list(hex_list(body, "message_ids")?))]),
-        OP_AUTH_ASSERT => map(vec![
-            (0, Value::Text(s(body, "username")?.into())),
-            (1, vbytes(hx(body, "credential_id")?)),
-            (2, vbytes(hx(body, "client_data")?)),
-            (3, vbytes(hx(body, "authenticator_data")?)),
-            (4, vbytes(hx(body, "signature")?)),
-        ]),
         OP_PROFILE_PUBLISH => {
             let mut p = vec![(0, vbytes(hx(body, "record")?))];
             if let Some(a) = hx_opt(body, "avatar")? {
@@ -442,12 +436,7 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
         Json::Null
     } else {
         match op {
-            OP_AUTH_CHALLENGE => json!({
-                "challenge": mbytes(&body, 0)?,
-                "rp_id": cbor::as_text(mget(&body, 1)?)?,
-                "user_verification": cbor::as_uint(mget(&body, 2)?)?,
-                "timeout": cbor::as_uint(mget(&body, 3)?)?,
-            }),
+            OP_HANDLE_CHECK => json!({}), // empty map: the handle is free
             OP_REGISTER => json!({
                 "username": cbor::as_text(mget(&body, 0)?)?,
                 "account_id": mbytes(&body, 1)?,
