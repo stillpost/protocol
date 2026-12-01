@@ -708,6 +708,10 @@ pub const CALL_ANSWER: u64 = 2;
 pub const CALL_HANGUP: u64 = 3;
 pub const CALL_DECLINE: u64 = 4;
 pub const CALL_BUSY: u64 = 5;
+/// Group calls (§16.8): participants known to the sender, so the mesh closes.
+pub const CALL_ROSTER: u64 = 6;
+/// Media state change mid-call (§16.9): camera, microphone, presentation.
+pub const CALL_MEDIA: u64 = 7;
 const CALL_SIGNAL_INFO: &[u8] = b"Stillpost SPT/1 call signal key";
 
 fn call_signal_key(secret: &[u8]) -> Result<Vec<u8>> {
@@ -739,10 +743,33 @@ pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Resu
     if let Some(sdp) = sig.get("sdp").and_then(Json::as_str).filter(|s| !s.is_empty()) {
         pairs.push((2, Value::Text(sdp.into())));
     }
+    // Group-call fields (§16.8): the group, the group call, and the roster.
+    if let Some(g) = sig.get("group_id").and_then(Json::as_str).filter(|g| !g.is_empty()) {
+        let gid = unhex(g)?;
+        let gcid = hx(sig, "group_call_id")?;
+        if gid.len() != 48 || gcid.len() != 16 {
+            bail!("call: malformed group call fields");
+        }
+        pairs.push((6, vbytes(gid)));
+        pairs.push((7, vbytes(gcid)));
+        let mut roster = vec![];
+        for r in sig.get("roster").and_then(Json::as_array).into_iter().flatten() {
+            let (a, d) = (hx(r, "account_id")?, hx(r, "device_id")?);
+            if a.len() != 48 || d.len() != 16 {
+                bail!("call: malformed roster entry");
+            }
+            roster.push(map(vec![(0, vbytes(a)), (1, vbytes(d))]));
+        }
+        if roster.len() > 8 {
+            bail!("call: group calls are limited to 8 participants");
+        }
+        pairs.push((8, Value::Array(roster)));
+    }
     if let Some(m) = sig.get("media") {
         pairs.push((3, map(vec![
             (0, Value::Uint(m["audio"].as_bool().unwrap_or(true) as u64)),
             (1, Value::Uint(m["video"].as_bool().unwrap_or(false) as u64)),
+            (2, Value::Uint(m["presenting"].as_bool().unwrap_or(false) as u64)),
         ])));
     }
     let cms_der = if kind == CALL_OFFER {
@@ -823,7 +850,35 @@ pub fn open_call(id_j: &Json, item: &Json, prekeys: &Json, calls: &Json, now: u6
         bail!("call: signal key does not match its call");
     }
     let media = m.map_get_uint(3);
+    let group = match m.map_get_uint(6) {
+        None => Json::Null,
+        Some(g) => {
+            let gid = cbor::as_bytes(g)?;
+            let gcid = cbor::as_bytes(mget(&m, 7)?)?;
+            if gid.len() != 48 || gcid.len() != 16 {
+                bail!("call: malformed group call fields");
+            }
+            let mut roster = vec![];
+            for r in cbor::as_array(mget(&m, 8)?)? {
+                roster.push(json!({ "account_id": hex(cbor::as_bytes(mget(r, 0)?)?), "device_id": hex(cbor::as_bytes(mget(r, 1)?)?) }));
+            }
+            if roster.len() > 8 {
+                bail!("call: roster too large");
+            }
+            json!({ "group_id": hex(gid), "group_call_id": hex(gcid), "roster": roster })
+        }
+    };
+    if kind == CALL_ROSTER && group.is_null() {
+        bail!("call: roster signal outside a group call");
+    }
+    if kind == CALL_MEDIA && media.is_none() {
+        bail!("call: media signal without media state");
+    }
+    if kind == 0 || kind > CALL_MEDIA {
+        bail!("call: unknown signal type");
+    }
     Ok(json!({
+        "group": group,
         "message_id": hex(&env.message_id),
         "call_id": hex(&call_id),
         "type": kind,
@@ -831,6 +886,7 @@ pub fn open_call(id_j: &Json, item: &Json, prekeys: &Json, calls: &Json, now: u6
         "media": media.map(|x| json!({
             "audio": x.map_get_uint(0).and_then(|v| cbor::as_uint(v).ok()) == Some(1),
             "video": x.map_get_uint(1).and_then(|v| cbor::as_uint(v).ok()) == Some(1),
+            "presenting": x.map_get_uint(2).and_then(|v| cbor::as_uint(v).ok()) == Some(1),
         })),
         "secret": secret.map(|s| hex(&s)),
         "created_at": cbor::as_uint(mget(&m, 5)?)?,
@@ -1254,6 +1310,22 @@ mod tests {
         let h = open_call(&b, &item(&a, &mfa, &replay_offer["envelope"]), &json!([]), &calls, now).unwrap();
         assert_eq!(h["type"], CALL_HANGUP);
         // Peer messages are not call signals and vice versa.
+        // Group call fields round-trip; a roster signal outside a group call is refused.
+        let gid = hex(&crypto::random_vec(48).unwrap());
+        let gcid = hex(&crypto::random_vec(16).unwrap());
+        let roster = json!([{ "account_id": a["account_id"], "device_id": a["device_id"] }]);
+        let gr = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret, "group_id": gid, "group_call_id": gcid, "roster": roster }), now, 90).unwrap();
+        let got = open_call(&a, &item(&b, &mfb, &gr["envelope"]), &json!([]), &calls, now).unwrap();
+        assert_eq!(got["group"]["group_call_id"], gcid.as_str());
+        assert_eq!(got["group"]["roster"][0]["account_id"], a["account_id"]);
+        let bare = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret }), now, 90).unwrap();
+        assert!(open_call(&a, &item(&b, &mfb, &bare["envelope"]), &json!([]), &calls, now).is_err());
+        let nine: Vec<Json> = (0..9).map(|_| json!({ "account_id": hex(&[1; 48]), "device_id": hex(&[2; 16]) })).collect();
+        assert!(seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret, "group_id": gid, "group_call_id": gcid, "roster": nine }), now, 90).is_err());
+        // Media state (presentation) round-trips.
+        let ms = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_MEDIA, "secret": secret, "media": { "audio": true, "video": true, "presenting": true } }), now, 90).unwrap();
+        let got = open_call(&a, &item(&b, &mfb, &ms["envelope"]), &json!([]), &calls, now).unwrap();
+        assert_eq!(got["media"]["presenting"], true);
         let e = open_peer(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), now).unwrap_err();
         assert!(e.to_string().contains("not a peer message"), "{e}");
     }
