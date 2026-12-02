@@ -1,6 +1,6 @@
 //! Writes the Rust-generated SPT/1 fixture file (self-verified first).
 
-use stillpost_core::conformance;
+use stillpost_protocol::conformance;
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "../testvectors/rust_vectors.json".into());
