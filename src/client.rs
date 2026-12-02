@@ -1063,32 +1063,32 @@ pub fn manifest_info(manifest_cose_hex: &str) -> Result<Json> {
 /// Encrypts a text message to one recipient device's one-time prekey and
 /// signs the PEER_MESSAGE envelope (§12.2). `to` holds account_id,
 /// device_id, prekey_spki, and the recipient relay's server_id.
-pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, now: u64, ttl: u64) -> Result<Json> {
+pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
     let conv = crypto::conversation_id(&id.account_id, &recipient)?;
-    seal_inner(id_j, to, &PeerMessage {
+    seal_inner_id(id_j, to, &PeerMessage {
         conversation_id: conv,
         content_type: protocol::PEER_CONTENT_TEXT,
         created_at: now,
         text: Some(text.to_string()),
         reply_to,
         ..Default::default()
-    }, now, ttl)
+    }, now, ttl, fixed_id)
 }
 
 /// A 1:1 attachment letter (§14): manifest + locations, optional caption.
-pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json, caption: &str, now: u64, ttl: u64) -> Result<Json> {
+pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json, caption: &str, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
-    seal_inner(id_j, to, &PeerMessage {
+    seal_inner_id(id_j, to, &PeerMessage {
         conversation_id: crypto::conversation_id(&id.account_id, &recipient)?,
         content_type: protocol::PEER_CONTENT_ATTACHMENT,
         created_at: now,
         text: (!caption.is_empty()).then(|| caption.to_string()),
         attachment_manifest: Some(attachment::encode_payload(manifest, locations)?),
         ..Default::default()
-    }, now, ttl)
+    }, now, ttl, fixed_id)
 }
 
 /// Pairwise extension content (§32.1: group state 64, sender key 65),
@@ -1107,6 +1107,13 @@ pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id
 }
 
 fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> Result<Json> {
+    seal_inner_id(id_j, to, pm, now, ttl, None)
+}
+
+/// `fixed_id` lets one letter sent to several devices of an account carry
+/// the same message ID everywhere, so every copy dedupes against the others
+/// and against the sender's own outbox entry.
+fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
     let conv = pm.conversation_id.clone();
@@ -1114,7 +1121,10 @@ fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> R
     let prekey = hx(to, "prekey_spki")?;
     let ek = crypto::parse_mlkem_spki(&prekey)?;
     let cms_der = cms::encrypt(&payload, &crypto::fingerprint(&prekey), &ek)?;
-    let message_id = crypto::random_vec(16)?;
+    let message_id = match fixed_id {
+        Some(mid) => mid.to_vec(),
+        None => crypto::random_vec(16)?,
+    };
     let env = Envelope {
         class: Class::PeerMessage,
         message_id: message_id.clone(),
@@ -1658,6 +1668,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         ),
         "seal_attachment" => seal_attachment(
             &args["identity"], &args["to"], &args["manifest"], &args["locations"], args["caption"].as_str().unwrap_or(""), now()?, u(args, "ttl")?,
+            args.get("message_id").filter(|m| !m.is_null()).map(|m| hx(args, "message_id")).transpose()?.as_deref(),
         ),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
@@ -1706,7 +1717,11 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             hx_opt(args, "reply_to")?,
             now()?,
             u(args, "ttl")?,
+            args.get("message_id").filter(|m| !m.is_null()).map(|m| hx(args, "message_id")).transpose()?.as_deref(),
         ),
+        // One letter to many devices of an account: the caller picks the ID
+        // once and every seal reuses it, so all copies dedupe.
+        "new_message_id" => Ok(json!(hex(&crypto::random_vec(16)?))),
         // Parse-only: the message ID of an envelope, so a client can
         // acknowledge (discard) one that failed verification.
         "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?.0.message_id))),
@@ -1720,6 +1735,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_letter_one_id_across_devices() {
+        let now = 1_796_040_000;
+        let a = new_identity().unwrap();
+        let b = new_identity().unwrap();
+        let pk1 = new_prekey(&b, now, 3600).unwrap();
+        let pk2 = new_prekey(&b, now, 3601).unwrap();
+        let to1 = json!({
+            "account_id": b["account_id"], "device_id": b["device_id"],
+            "prekey_spki": pk1["spki"], "server_id": null,
+        });
+        let to2 = json!({
+            "account_id": b["account_id"], "device_id": b["device_id"],
+            "prekey_spki": pk2["spki"], "server_id": null,
+        });
+        let fixed = crypto::random_vec(16).unwrap();
+        let s1 = seal_text(&a, &to1, "same letter", None, now, 600, Some(&fixed)).unwrap();
+        let s2 = seal_text(&a, &to2, "same letter", None, now, 600, Some(&fixed)).unwrap();
+        assert_eq!(s1["message_id"], s2["message_id"]);
+        // Without a fixed ID each seal is its own letter.
+        let s3 = seal_text(&a, &to2, "same letter", None, now, 600, None).unwrap();
+        assert_ne!(s1["message_id"], s3["message_id"]);
+    }
+
+    #[test]
     fn seal_and_open_with_bundle() {
         let now = 1_796_040_000;
         let a = new_identity().unwrap();
@@ -1730,7 +1769,7 @@ mod tests {
             "account_id": b["account_id"], "device_id": b["device_id"],
             "prekey_spki": pk["spki"], "server_id": null,
         });
-        let sealed = seal_text(&a, &to, "hello there", None, now, 600).unwrap();
+        let sealed = seal_text(&a, &to, "hello there", None, now, 600, None).unwrap();
         let item = json!({
             "envelope": sealed["envelope"], "sender_username": "alice",
             "sender_root_spki": a["root_spki"], "sender_manifest": mfa["manifest"],
