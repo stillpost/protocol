@@ -353,6 +353,7 @@ pub fn verify_descriptor(descriptor_hex: &str, now: u64) -> Result<Json> {
             Some((any, keys, max)) => json!({ "any_key": any, "keys": keys, "max_bytes": max }),
             None => json!({ "any_key": false, "keys": [], "max_bytes": 4096 }),
         },
+        "vapid_public_key": d.vapid_public_key,
         "descriptor": descriptor_hex,
     }))
 }
@@ -1093,7 +1094,7 @@ pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json
 /// Pairwise extension content (§32.1: group state 64, sender key 65),
 /// conversation ID = group ID, payload in label 6.
 pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id: &[u8], body: Vec<u8>, now: u64, ttl: u64) -> Result<Json> {
-    if !matches!(content_type, group::CT_GROUP_STATE | group::CT_SENDER_KEY) {
+    if !matches!(content_type, group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR) {
         bail!("client: only pairwise extension content types may be sealed this way");
     }
     seal_inner(id_j, to, &PeerMessage {
@@ -1175,7 +1176,7 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
                 bail!("client: attachment letter without a manifest");
             }
         }
-        group::CT_GROUP_STATE | group::CT_SENDER_KEY => {
+        group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR => {
             if pm.body.is_none() {
                 bail!("client: extension content without a body");
             }

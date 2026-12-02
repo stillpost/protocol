@@ -8,6 +8,10 @@ use crate::{bail, Result};
 pub const PEER_CONTENT_TEXT: u64 = 1;
 /// Attachment letter (§14): manifest in label 4, optional caption in label 3.
 pub const PEER_CONTENT_ATTACHMENT: u64 = 2;
+/// Device mirror (§15.8): one device of an account shares its conversation
+/// state with the account's other devices. The body is opaque to the relay;
+/// the conversation ID is all zeroes, which no real conversation can have.
+pub const PEER_CONTENT_DEVICE_MIRROR: u64 = 5;
 
 fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
     match m.map_get_uint(label) {
@@ -207,6 +211,9 @@ pub struct Descriptor {
     pub extensions: Vec<u64>,
     /// Profile policy (§31.5): (any key, keys, max bytes). None = defaults.
     pub profile: Option<(bool, Vec<String>, u64)>,
+    /// Web-push VAPID public key (§15.7, base64url). Empty when the relay
+    /// does not send wake-up pings.
+    pub vapid_public_key: String,
 }
 
 pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
@@ -238,6 +245,8 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
     };
     Ok(Descriptor {
         profile,
+        // Web-push wake-ups (§15.7): absent on relays that do not ping.
+        vapid_public_key: m.map_get_uint(11).map(|v| cbor::as_text(v).map(String::from).unwrap_or_default()).unwrap_or_default(),
         server_id: get_bytes(&m, 1)?,
         root_spki: get_bytes(&m, 2)?,
         service_signing_spki: get_bytes(&m, 3)?,
