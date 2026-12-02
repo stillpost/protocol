@@ -31,6 +31,12 @@ pub const OP_SUBSCRIBE: u64 = 11;
 pub const OP_TRANSFER_PUT: u64 = 12;
 pub const OP_TRANSFER_GET: u64 = 13;
 pub const OP_ICE_SERVERS: u64 = 14;
+pub const OP_PUSH_REGISTER: u64 = 15;
+pub const OP_PAIRING_OPEN: u64 = 16;
+pub const OP_PAIRING_READ: u64 = 17;
+pub const OP_PAIRING_WRITE: u64 = 18;
+pub const OP_DEVICE_ADD: u64 = 19;
+pub const OP_PAIRING_RESPOND: u64 = 20;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -63,6 +69,7 @@ pub fn status_name(s: u64) -> &'static str {
         23 => "QUEUE_FULL",
         24 => "TRANSFER_INCOMPLETE",
         25 => "TRANSFER_QUOTA",
+        27 => "PAIRING_NOT_FOUND",
         _ => "INTERNAL_ERROR",
     }
 }
@@ -132,24 +139,120 @@ struct Ident {
 }
 
 fn ident(j: &Json) -> Result<Ident> {
+    let keys = device_keys(j)?;
     let root = crypto::mldsa_from_seed(&hx(j, "root_seed")?)?;
+    let root_spki = crypto::mldsa_spki(&root);
+    Ok(Ident {
+        account_id: crypto::account_id(&root_spki),
+        signing_spki: keys.signing_spki,
+        encryption_spki: keys.encryption_spki,
+        root,
+        sign: keys.sign,
+        enc: keys.enc,
+        device_id: keys.device_id,
+        root_spki,
+    })
+}
+
+/// The per-device half of an identity. A device that has not been paired yet
+/// holds these keys but not the account root, so the bootstrap step (§18.3)
+/// works on this shape alone.
+struct DeviceKeys {
+    sign: SignKey,
+    enc: crypto::DecapKey,
+    device_id: Vec<u8>,
+    signing_spki: Vec<u8>,
+    encryption_spki: Vec<u8>,
+}
+
+fn device_keys(j: &Json) -> Result<DeviceKeys> {
     let sign = crypto::mldsa_from_seed(&hx(j, "sign_seed")?)?;
     let enc = crypto::mlkem_from_seed(&hx(j, "enc_seed")?)?;
     let device_id = hx(j, "device_id")?;
     if device_id.len() != 16 {
         bail!("client: device id must be 16 octets");
     }
-    let root_spki = crypto::mldsa_spki(&root);
-    Ok(Ident {
-        account_id: crypto::account_id(&root_spki),
+    Ok(DeviceKeys {
         signing_spki: crypto::mldsa_spki(&sign),
         encryption_spki: crypto::mlkem_spki(&enc),
-        root,
         sign,
         enc,
         device_id,
-        root_spki,
     })
+}
+
+/// Accepts either a full identity object or a bare device-key object.
+fn device_keys_from(args: &Json) -> Result<DeviceKeys> {
+    device_keys(args.get("identity").unwrap_or(args))
+}
+
+/// The sending half of a control request. A device that has been paired has
+/// the account root and therefore its account ID; a device still waiting to be
+/// provisioned has only its own keys, so it presents a placeholder account
+/// (the relay does not check it for PAIRING_READ/PAIRING_WRITE, and seals the
+/// reply to whatever was presented) until it learns the real one (§18.3).
+struct Sender {
+    sign: SignKey,
+    enc: crypto::DecapKey,
+    account_id: Vec<u8>,
+    account_known: bool,
+    device_id: Vec<u8>,
+    signing_spki: Vec<u8>,
+    encryption_spki: Vec<u8>,
+}
+
+fn sender_from(j: &Json) -> Result<Sender> {
+    let j = j.get("identity").unwrap_or(j);
+    if j.get("root_seed").is_some() {
+        let id = ident(j)?;
+        return Ok(Sender {
+            sign: id.sign,
+            enc: id.enc,
+            account_id: id.account_id,
+            account_known: true,
+            device_id: id.device_id,
+            signing_spki: id.signing_spki,
+            encryption_spki: id.encryption_spki,
+        });
+    }
+    let keys = device_keys(j)?;
+    let account_id = match hx_opt(j, "account_id")? {
+        Some(a) => {
+            if a.len() != 48 {
+                bail!("client: account id must be 48 octets");
+            }
+            a
+        }
+        None => vec![0u8; 48],
+    };
+    let account_known = hx_opt(j, "account_id")?.is_some();
+    Ok(Sender {
+        sign: keys.sign,
+        enc: keys.enc,
+        account_id,
+        account_known,
+        device_id: keys.device_id,
+        signing_spki: keys.signing_spki,
+        encryption_spki: keys.encryption_spki,
+    })
+}
+
+fn identity_from_seeds(root_seed: Vec<u8>, sign_seed: Vec<u8>, enc_seed: Vec<u8>, device_id: Vec<u8>) -> Result<Json> {
+    if root_seed.len() != 32 {
+        bail!("client: root seed must be 32 octets");
+    }
+    let id = ident(&json!({
+        "root_seed": hex(&root_seed), "sign_seed": hex(&sign_seed),
+        "enc_seed": hex(&enc_seed), "device_id": hex(&device_id)
+    }))?;
+    Ok(json!({
+        "root_seed": hex(&root_seed),
+        "sign_seed": hex(&sign_seed), "enc_seed": hex(&enc_seed), "device_id": hex(&device_id),
+        "account_id": hex(&id.account_id),
+        "root_spki": hex(&id.root_spki),
+        "signing_spki": hex(&id.signing_spki),
+        "encryption_spki": hex(&id.encryption_spki),
+    }))
 }
 
 /// Generates a fresh account root and device keypairs (§5). The returned
@@ -161,16 +264,7 @@ pub fn new_identity() -> Result<Json> {
         crypto::random_vec(64)?,
         crypto::random_vec(16)?,
     );
-    let id = ident(&json!({
-        "root_seed": hex(&rs), "sign_seed": hex(&ss), "enc_seed": hex(&es), "device_id": hex(&dev)
-    }))?;
-    Ok(json!({
-        "root_seed": hex(&rs), "sign_seed": hex(&ss), "enc_seed": hex(&es), "device_id": hex(&dev),
-        "account_id": hex(&id.account_id),
-        "root_spki": hex(&id.root_spki),
-        "signing_spki": hex(&id.signing_spki),
-        "encryption_spki": hex(&id.encryption_spki),
-    }))
+    identity_from_seeds(rs, ss, es, dev)
 }
 
 /// Root-signed device manifest for this device (§5.7).
@@ -322,12 +416,15 @@ pub fn safety_code(a: &[u8], b: &[u8]) -> Result<String> {
 /// Builds a signed, relay-encrypted CONTROL_REQUEST. `relay` is the object
 /// returned by [`verify_descriptor`]. `body` is op-specific JSON.
 pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64) -> Result<Json> {
-    let id = ident(id_j)?;
+    let sender = sender_from(id_j)?;
+    if !sender.account_known && !matches!(op, OP_HANDLE_CHECK | OP_REGISTER | OP_PAIRING_READ | OP_PAIRING_WRITE) {
+        bail!("client: operation {op} needs the account identity");
+    }
     let cbody = match op {
         OP_HANDLE_CHECK => {
             let mut p = vec![];
             if body.get("unregistered").and_then(Json::as_bool) == Some(true) {
-                p.push((0, vbytes(id.encryption_spki.clone())));
+                p.push((0, vbytes(sender.encryption_spki.clone())));
             }
             // Optional handle availability check before registration.
             if let Some(h) = body.get("handle").and_then(Json::as_str).filter(|h| !h.is_empty()) {
@@ -337,10 +434,10 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         }
         OP_REGISTER => map(vec![
             (0, Value::Text(body.get("username").and_then(Json::as_str).unwrap_or("").into())),
-            (1, vbytes(id.root_spki.clone())),
-            (2, vbytes(id.device_id.clone())),
-            (3, vbytes(id.signing_spki.clone())),
-            (4, vbytes(id.encryption_spki.clone())),
+            (1, vbytes(ident(id_j)?.root_spki)),
+            (2, vbytes(sender.device_id.clone())),
+            (3, vbytes(sender.signing_spki.clone())),
+            (4, vbytes(sender.encryption_spki.clone())),
             (5, vbytes(hx(body, "manifest")?)),
             // Labels 6 and 7 are reserved (they carried the retired
             // WebAuthn attestation and client data, §8).
@@ -361,13 +458,45 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
         OP_SUBSCRIBE | OP_ICE_SERVERS => map(vec![]),
         OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
+        // §15.7: an absent subscription document removes it.
+        OP_PUSH_REGISTER => match body.get("subscription").and_then(Json::as_str) {
+            Some(sub) if !sub.trim().is_empty() => map(vec![(0, vbytes(sub.as_bytes().to_vec()))]),
+            _ => map(vec![]),
+        },
+        OP_PAIRING_OPEN => map(vec![
+            (0, vbytes(hx(body, "beacon_key")?)),
+            (1, vbytes(hx(body, "beacon")?)),
+        ]),
+        OP_PAIRING_READ => {
+            let mut p = vec![];
+            if body.get("unregistered").and_then(Json::as_bool) == Some(true) {
+                p.push((0, vbytes(sender.encryption_spki.clone())));
+            }
+            p.push((1, vbytes(hx(body, "beacon_key")?)));
+            map(p)
+        }
+        OP_PAIRING_WRITE => map(vec![
+            (0, vbytes(sender.encryption_spki.clone())),
+            (1, vbytes(hx(body, "beacon_key")?)),
+            (2, vbytes(hx(body, "request")?)),
+        ]),
+        OP_DEVICE_ADD => map(vec![
+            (0, vbytes(hx(body, "manifest")?)),
+            (1, vbytes(sender.signing_spki.clone())),
+            (2, vbytes(sender.encryption_spki.clone())),
+            (3, vbytes_list(hex_list(body, "prekeys")?)),
+        ]),
+        OP_PAIRING_RESPOND => map(vec![
+            (0, vbytes(hx(body, "beacon_key")?)),
+            (1, vbytes(hx(body, "response")?)),
+        ]),
         _ => bail!("client: unknown operation {op}"),
     };
-    let (blob, request_id) = build_control(&id, relay, op, cbody, now)?;
+    let (blob, request_id) = build_control(&sender, relay, op, cbody, now)?;
     Ok(json!({ "blob": hex(&blob), "request_id": hex(&request_id) }))
 }
 
-fn build_control(id: &Ident, relay: &Json, op: u64, cbody: Value, now: u64) -> Result<(Vec<u8>, Vec<u8>)> {
+fn build_control(sender: &Sender, relay: &Json, op: u64, cbody: Value, now: u64) -> Result<(Vec<u8>, Vec<u8>)> {
     let payload = protocol::encode_control(op, cbody)?;
     let enc_spki = hx(relay, "service_encryption_spki")?;
     let ek = crypto::parse_mlkem_spki(&enc_spki)?;
@@ -377,8 +506,8 @@ fn build_control(id: &Ident, relay: &Json, op: u64, cbody: Value, now: u64) -> R
         class: Class::ControlRequest,
         message_id: crypto::random_vec(16)?,
         request_id: Some(request_id.clone()),
-        sender_account_id: Some(id.account_id.clone()),
-        sender_device_id: Some(id.device_id.clone()),
+        sender_account_id: Some(sender.account_id.clone()),
+        sender_device_id: Some(sender.device_id.clone()),
         sender_server_id: None,
         recipient_account_id: None,
         recipient_device_id: None,
@@ -388,21 +517,21 @@ fn build_control(id: &Ident, relay: &Json, op: u64, cbody: Value, now: u64) -> R
         expires_at: now + CONTROL_TTL,
         cms: cms_der,
     };
-    Ok((envelope::build(&env, &id.sign)?, request_id))
+    Ok((envelope::build(&env, &sender.sign)?, request_id))
 }
 
 /// Verifies and decrypts a CONTROL_RESPONSE and decodes the op-specific
 /// body. Fails closed on any check (§9.7): wrong relay, wrong addressee,
 /// mismatched request ID, bad signature, or undecryptable content.
 pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, blob_hex: &str) -> Result<Json> {
-    let id = ident(id_j)?;
-    let (status, body) = open_control(&id, relay, request_id, &unhex(blob_hex)?)?;
+    let sender = sender_from(id_j)?;
+    let (status, body) = open_control(&sender, relay, request_id, &unhex(blob_hex)?)?;
     decode_response(op, status, body)
 }
 
 /// Verifies a CONTROL_RESPONSE from the pinned relay to this device for the
 /// given request, and returns (status, body).
-fn open_control(id: &Ident, relay: &Json, request_id: &str, blob: &[u8]) -> Result<(u64, Value)> {
+fn open_control(sender: &Sender, relay: &Json, request_id: &str, blob: &[u8]) -> Result<(u64, Value)> {
     let (env, s1) = envelope::open(blob)?;
     if env.class != Class::ControlResponse {
         bail!("client: not a control response");
@@ -410,8 +539,8 @@ fn open_control(id: &Ident, relay: &Json, request_id: &str, blob: &[u8]) -> Resu
     if env.sender_server_id.as_deref() != Some(&hx(relay, "server_id")?[..]) {
         bail!("client: response is not from the pinned relay");
     }
-    if env.recipient_account_id.as_deref() != Some(&id.account_id[..])
-        || env.recipient_device_id.as_deref() != Some(&id.device_id[..])
+    if env.recipient_account_id.as_deref() != Some(&sender.account_id[..])
+        || env.recipient_device_id.as_deref() != Some(&sender.device_id[..])
     {
         bail!("client: response is not addressed to this device");
     }
@@ -420,7 +549,7 @@ fn open_control(id: &Ident, relay: &Json, request_id: &str, blob: &[u8]) -> Resu
     }
     let signer = crypto::parse_mldsa_spki(&hx(relay, "service_signing_spki")?)?;
     envelope::verify(&s1, &signer)?;
-    let payload = cms::decrypt(&env.cms, &crypto::fingerprint(&id.encryption_spki), &id.enc)?;
+    let payload = cms::decrypt(&env.cms, &crypto::fingerprint(&sender.encryption_spki), &sender.enc)?;
     protocol::parse_control(&payload)
 }
 
@@ -450,6 +579,9 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                         "encryption_spki": mbytes(d, 2)?,
                         "prekey_id": d.map_get_uint(3).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                         "prekey_spki": d.map_get_uint(4).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
+                        // This device's own root-signed manifest (§10.4), so a
+                        // pairing device can read the account's current epoch.
+                        "manifest": d.map_get_uint(5).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                     }));
                 }
                 json!({
@@ -504,10 +636,423 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
             }
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
             OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
+            OP_PUSH_REGISTER | OP_PAIRING_OPEN | OP_PAIRING_WRITE | OP_PAIRING_RESPOND | OP_DEVICE_ADD => {
+                json!({})
+            }
+            OP_PAIRING_READ => {
+                let grab = |l: u64| -> Result<Option<String>> {
+                    body.map_get_uint(l).map(|v| cbor::as_bytes(v).map(hex)).transpose()
+                };
+                json!({
+                    "beacon": grab(0)?,
+                    "request": grab(1)?,
+                    "response": grab(2)?,
+                })
+            }
             _ => json!({}),
         }
     };
     Ok(json!({ "status": status, "status_name": status_name(status), "body": out }))
+}
+
+// ---------------------------------------------------------------------------
+// Device pairing and provisioning (§18.3, §10.4)
+//
+// The pairing secret (160 random bits) travels out of band as a QR code or
+// a typed code. The relay only ever sees H(secret) as a lookup key and
+// E2E-sealed blobs; the beacon blob is encrypted under HKDF(secret), which
+// the relay cannot derive. The account root seed is transferred sealed to
+// the new device's ML-KEM key, never to the relay.
+// ---------------------------------------------------------------------------
+
+const PAIRING_VERSION: u64 = 1;
+const PAIRING_DOMAIN: &[u8] = b"Stillpost SPT/1 pairing";
+// The sealed documents embed an ML-DSA-87 public key and signature plus an
+// ML-KEM-1024 public key, so several kilobytes are expected (§18.3).
+const PAIRING_MAX_BLOB: usize = 16384;
+
+const B32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+fn b32_encode(data: &[u8]) -> String {
+    let mut out = String::new();
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    for &b in data {
+        acc = (acc << 8) | b as u32;
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(B32[((acc >> bits) & 31) as usize] as char);
+        }
+    }
+    if bits > 0 {
+        out.push(B32[((acc << (5 - bits)) & 31) as usize] as char);
+    }
+    out
+}
+
+fn b32_decode(code: &str) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    let mut n = 0usize;
+    for ch in code.chars() {
+        if ch == '-' || ch.is_whitespace() {
+            continue;
+        }
+        let c = ch.to_ascii_uppercase();
+        let v = match c {
+            '0' | 'O' => 0,
+            '1' | 'I' | 'L' => 1,
+            _ => B32
+                .iter()
+                .position(|&x| x as char == c)
+                .ok_or_else(|| Error::new("client: pairing code has an invalid character"))? as u32,
+        };
+        acc = (acc << 5) | v;
+        bits += 5;
+        n += 1;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((acc >> bits) & 0xff) as u8);
+        }
+    }
+    if n != 32 {
+        bail!("client: pairing code must be 32 symbols");
+    }
+    if bits > 0 && (acc & ((1 << bits) - 1)) != 0 {
+        bail!("client: pairing code has non-zero padding");
+    }
+    if out.len() != 20 {
+        bail!("client: pairing code did not decode to 160 bits");
+    }
+    Ok(out)
+}
+
+fn pairing_format_code(secret: &[u8]) -> String {
+    let s = b32_encode(secret);
+    s.as_bytes()
+        .chunks(4)
+        .map(|c| std::str::from_utf8(c).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+fn pairing_secret_bytes(args: &Json) -> Result<Vec<u8>> {
+    let secret = if let Some(code) = args.get("code").and_then(Json::as_str) {
+        b32_decode(code)?
+    } else {
+        hx(args, "secret")?
+    };
+    if secret.len() != 20 {
+        bail!("client: pairing secret must be 20 octets");
+    }
+    Ok(secret)
+}
+
+fn pairing_seal_key(secret: &[u8]) -> Result<Vec<u8>> {
+    crypto::derive_kek(secret, b"Stillpost SPT/1 pairing beacon encryption", 32)
+}
+
+fn pairing_seal(secret: &[u8], plaintext: &[u8]) -> Result<Vec<u8>> {
+    let key = pairing_seal_key(secret)?;
+    let nonce = crypto::random_vec(12)?;
+    let (ct, tag) = crypto::aes_gcm_encrypt(&key, &nonce, plaintext, b"")?;
+    let mut out = nonce;
+    out.extend_from_slice(&ct);
+    out.extend_from_slice(&tag);
+    Ok(out)
+}
+
+fn pairing_unseal(secret: &[u8], blob: &[u8]) -> Result<Vec<u8>> {
+    if blob.len() < 28 {
+        bail!("client: pairing beacon too short");
+    }
+    let key = pairing_seal_key(secret)?;
+    let nonce = &blob[..12];
+    let tag = &blob[blob.len() - 16..];
+    let ct = &blob[12..blob.len() - 16];
+    crypto::aes_gcm_decrypt(&key, nonce, ct, tag, b"")
+}
+
+fn pairing_signed_payload(label: &[u8], pairs: &[(u64, Value)]) -> Result<Vec<u8>> {
+    let mut pairs = pairs.to_vec();
+    pairs.sort_by_key(|(k, _)| *k);
+    let body = cbor::encode(&map(pairs))?;
+    let mut msg = PAIRING_DOMAIN.to_vec();
+    msg.push(0);
+    msg.extend_from_slice(label);
+    msg.push(0);
+    msg.extend_from_slice(&body);
+    Ok(msg)
+}
+
+fn pairing_sign_map(id: &Ident, label: &[u8], pairs: Vec<(u64, Value)>, sig_label: u64) -> Result<Vec<u8>> {
+    pairing_sign_map_with(&id.sign, label, pairs, sig_label)
+}
+
+fn pairing_sign_map_with(sign: &SignKey, label: &[u8], pairs: Vec<(u64, Value)>, sig_label: u64) -> Result<Vec<u8>> {
+    let msg = pairing_signed_payload(label, &pairs)?;
+    let sig = crypto::sign(sign, &msg);
+    let mut all = pairs;
+    all.push((sig_label, Value::Bytes(sig)));
+    cbor::encode(&map(all))
+}
+
+fn pairing_verify_map(blob: &[u8], label: &[u8], sig_label: u64, signer_spki: &[u8]) -> Result<Value> {
+    if blob.len() > PAIRING_MAX_BLOB {
+        bail!("client: pairing blob too large");
+    }
+    let m = cbor::decode(blob)?;
+    let sig = cbor::as_bytes(mget(&m, sig_label)?)?.to_vec();
+    let pairs = match &m {
+        Value::Map(p) => p
+            .iter()
+            .filter(|(k, _)| k != &Value::Uint(sig_label))
+            .map(|(k, v)| Ok((cbor::as_uint(k)?, v.clone())))
+            .collect::<Result<Vec<_>>>()?,
+        _ => bail!("client: pairing blob is not a map"),
+    };
+    let msg = pairing_signed_payload(label, &pairs)?;
+    let vk = crypto::parse_mldsa_spki(signer_spki)?;
+    crypto::verify(&vk, &msg, &sig)?;
+    Ok(m)
+}
+
+/// Generates a fresh pairing secret for an existing device. The displayed
+/// code is 32 Crockford symbols in eight groups of four.
+pub fn pairing_new() -> Result<Json> {
+    let secret = crypto::random_vec(20)?;
+    Ok(json!({
+        "secret": hex(&secret),
+        "code": pairing_format_code(&secret),
+        "beacon_key": hex(&crypto::sha256(&secret)),
+    }))
+}
+
+/// Recovers the beacon lookup key from a secret or typed code on the new
+/// device.
+pub fn pairing_key(args: &Json) -> Result<Json> {
+    let secret = pairing_secret_bytes(args)?;
+    Ok(json!({
+        "secret": hex(&secret),
+        "code": pairing_format_code(&secret),
+        "beacon_key": hex(&crypto::sha256(&secret)),
+    }))
+}
+
+/// Fresh per-device keys for a device that is not paired yet. The account
+/// root arrives later, sealed inside the pairing response; until then these
+/// keys sign the request and receive that response (§18.3).
+pub fn pairing_identity_new() -> Result<Json> {
+    let (ss, es, dev) = (
+        crypto::random_vec(32)?,
+        crypto::random_vec(64)?,
+        crypto::random_vec(16)?,
+    );
+    let keys = device_keys(&json!({
+        "sign_seed": hex(&ss), "enc_seed": hex(&es), "device_id": hex(&dev)
+    }))?;
+    Ok(json!({
+        "sign_seed": hex(&ss), "enc_seed": hex(&es), "device_id": hex(&dev),
+        "signing_spki": hex(&keys.signing_spki),
+        "encryption_spki": hex(&keys.encryption_spki),
+    }))
+}
+
+/// Builds the sealed beacon the existing device publishes. The new device
+/// needs the account identity and the existing device's signing key so it
+/// can authenticate the sealed provision response later.
+pub fn pairing_beacon_new(id_j: &Json, username: &str, secret: &[u8], now: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let pairs = vec![
+        (0, Value::Uint(PAIRING_VERSION)),
+        (1, vbytes(id.account_id.clone())),
+        (2, Value::Text(username.to_string())),
+        (3, vbytes(id.signing_spki.clone())),
+        (4, vbytes(id.encryption_spki.clone())),
+        (5, vbytes(id.device_id.clone())),
+        (6, Value::Uint(now)),
+    ];
+    let signed = pairing_sign_map(&id, b"beacon", pairs, 7)?;
+    Ok(json!({ "beacon": hex(&pairing_seal(secret, &signed)?) }))
+}
+
+/// Opens and verifies a beacon on the new device.
+pub fn pairing_beacon_read(blob: &[u8], secret: &[u8]) -> Result<Json> {
+    let plain = pairing_unseal(secret, blob)?;
+    // The signing key is inside the signed map, so parse it first and
+    // verify the map against it; the caller pins the result.
+    let m = cbor::decode(&plain)?;
+    let signing_spki = cbor::as_bytes(mget(&m, 3)?)?.to_vec();
+    let m = pairing_verify_map(&plain, b"beacon", 7, &signing_spki)?;
+    if cbor::as_uint(mget(&m, 0)?)? != PAIRING_VERSION {
+        bail!("client: unsupported pairing beacon version");
+    }
+    Ok(json!({
+        "account_id": mbytes(&m, 1)?,
+        "username": cbor::as_text(mget(&m, 2)?)?,
+        "signing_spki": hex(&signing_spki),
+        "encryption_spki": mbytes(&m, 4)?,
+        "device_id": mbytes(&m, 5)?,
+        "created_at": cbor::as_uint(mget(&m, 6)?)?,
+    }))
+}
+
+/// Builds the new device's signed pairing request for the beacon. Accepts a
+/// bare device-key object (the unpaired case) or a full identity.
+pub fn pairing_request_new(args: &Json, now: u64) -> Result<Json> {
+    let keys = device_keys_from(args)?;
+    let pairs = vec![
+        (0, Value::Uint(PAIRING_VERSION)),
+        (1, vbytes(keys.signing_spki.clone())),
+        (2, vbytes(keys.encryption_spki.clone())),
+        (3, vbytes(keys.device_id.clone())),
+        (4, Value::Uint(now)),
+    ];
+    let blob = pairing_sign_map_with(&keys.sign, b"request", pairs, 5)?;
+    Ok(json!({ "request": hex(&blob) }))
+}
+
+/// Verifies the new device's request on the existing device.
+pub fn pairing_request_read(blob: &[u8]) -> Result<Json> {
+    let m = cbor::decode(blob)?;
+    let signing_spki = cbor::as_bytes(mget(&m, 1)?)?.to_vec();
+    let m = pairing_verify_map(blob, b"request", 5, &signing_spki)?;
+    if cbor::as_uint(mget(&m, 0)?)? != PAIRING_VERSION {
+        bail!("client: unsupported pairing request version");
+    }
+    Ok(json!({
+        "signing_spki": hex(&signing_spki),
+        "encryption_spki": mbytes(&m, 2)?,
+        "device_id": mbytes(&m, 3)?,
+        "created_at": cbor::as_uint(mget(&m, 4)?)?,
+    }))
+}
+
+/// Seals the provision response (root seed + account facts) to the new
+/// device and signs it under the existing device key.
+pub fn pairing_response_new(id_j: &Json, username: &str, epoch: u64, new_encryption_spki: &[u8], now: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let pairs = vec![
+        (0, Value::Uint(PAIRING_VERSION)),
+        (1, vbytes(hx(id_j, "root_seed")?)),
+        (2, vbytes(id.account_id.clone())),
+        (3, Value::Text(username.to_string())),
+        (4, Value::Uint(epoch)),
+        (5, vbytes(id.signing_spki.clone())),
+        (6, Value::Uint(now)),
+    ];
+    let inner = pairing_sign_map(&id, b"response", pairs, 7)?;
+    let ek = crypto::parse_mlkem_spki(new_encryption_spki)?;
+    let sealed = cms::encrypt(&inner, &crypto::fingerprint(new_encryption_spki), &ek)?;
+    Ok(json!({ "response": hex(&sealed) }))
+}
+
+/// Opens and verifies the provision response on the new device. The caller
+/// passes the signing key and account ID it pinned from the beacon; the
+/// root seed must derive the same account.
+pub fn pairing_response_read(
+    args: &Json,
+    blob: &[u8],
+    beacon_signing_spki: &[u8],
+    expected_account_id: &[u8],
+) -> Result<Json> {
+    let keys = device_keys_from(args)?;
+    let plain = cms::decrypt(blob, &crypto::fingerprint(&keys.encryption_spki), &keys.enc)?;
+    let m = pairing_verify_map(&plain, b"response", 7, beacon_signing_spki)?;
+    if cbor::as_uint(mget(&m, 0)?)? != PAIRING_VERSION {
+        bail!("client: unsupported pairing response version");
+    }
+    let root_seed = cbor::as_bytes(mget(&m, 1)?)?;
+    if root_seed.len() != 32 {
+        bail!("client: pairing root seed must be 32 octets");
+    }
+    if cbor::as_bytes(mget(&m, 5)?)? != beacon_signing_spki {
+        bail!("client: pairing response signer does not match the beacon");
+    }
+    let root = crypto::mldsa_from_seed(root_seed)?;
+    let account_id = crypto::account_id(&crypto::mldsa_spki(&root));
+    if account_id != cbor::as_bytes(mget(&m, 2)?)? {
+        bail!("client: pairing response root seed does not match the account");
+    }
+    if !expected_account_id.is_empty() && account_id != expected_account_id {
+        bail!("client: pairing response is for a different account");
+    }
+    Ok(json!({
+        "root_seed": hex(root_seed),
+        "account_id": hex(&account_id),
+        "username": cbor::as_text(mget(&m, 3)?)?,
+        "epoch": cbor::as_uint(mget(&m, 4)?)?,
+        "signing_spki": hex(beacon_signing_spki),
+    }))
+}
+
+/// Creates a fresh device identity that inherits an existing account root.
+/// Private seeds never leave the caller; the root seed is the only shared
+/// secret, transferred through the sealed pairing response.
+pub fn device_identity(root_seed: &[u8]) -> Result<Json> {
+    if root_seed.len() != 32 {
+        bail!("client: root seed must be 32 octets");
+    }
+    let (ss, es, dev) = (
+        crypto::random_vec(32)?,
+        crypto::random_vec(64)?,
+        crypto::random_vec(16)?,
+    );
+    identity_from_seeds(root_seed.to_vec(), ss, es, dev)
+}
+
+/// Completes an unpaired device by binding the account root received through
+/// pairing to the keys it already generated.
+pub fn device_identity_seeded(args: &Json) -> Result<Json> {
+    identity_from_seeds(
+        hx(args, "root_seed")?,
+        hx(args, "sign_seed")?,
+        hx(args, "enc_seed")?,
+        hx(args, "device_id")?,
+    )
+}
+
+/// Root-signed manifest at an explicit epoch; the new device uses the
+/// account's current epoch + 1 (§10.4).
+pub fn manifest_at(id_j: &Json, epoch: u64, now: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let payload = protocol::encode_manifest(&Manifest {
+        account_id: id.account_id.clone(),
+        device_id: id.device_id.clone(),
+        signing_fingerprint: crypto::fingerprint(&id.signing_spki),
+        encryption_fingerprint: crypto::fingerprint(&id.encryption_spki),
+        created_at: now,
+        epoch,
+        status: 0,
+        valid_from: now,
+        valid_until: now + MANIFEST_VALIDITY,
+        label: None,
+    })?;
+    let c = cose::sign(
+        &id.root,
+        &crypto::fingerprint(&id.root_spki),
+        &payload,
+        crypto::EXTERNAL_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )?;
+    Ok(json!({ "manifest": hex(&c) }))
+}
+
+/// Reads the facts out of a manifest without trusting it (used to find the
+/// account epoch for the next DEVICE_ADD).
+pub fn manifest_info(manifest_cose_hex: &str) -> Result<Json> {
+    let ms = cose::parse(&unhex(manifest_cose_hex)?)?;
+    let mf = protocol::parse_manifest(&ms.payload)?;
+    Ok(json!({
+        "account_id": hex(&mf.account_id),
+        "device_id": hex(&mf.device_id),
+        "epoch": mf.epoch,
+        "status": mf.status,
+        "valid_from": mf.valid_from,
+        "valid_until": mf.valid_until,
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -1007,7 +1552,7 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
         "open_chunk" => Ok(frame(&json!({}), &attachment::open_chunk(&args["manifest"], u(args, "index")?, data)?)),
         // Upload one sealed chunk: returns {request_id} and the envelope.
         "transfer_put" => {
-            let id = ident(&args["identity"])?;
+            let id = sender_from(&args["identity"])?;
             if data.len() as u64 > attachment::CHUNK_SIZE + 16 {
                 bail!("client: chunk too large");
             }
@@ -1023,7 +1568,7 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
         // Verify a TRANSFER_GET response and open its chunk in one step:
         // returns {status, status_name} and the plaintext chunk.
         "transfer_get_open" => {
-            let id = ident(&args["identity"])?;
+            let id = sender_from(&args["identity"])?;
             let (status, body) = open_control(&id, &args["relay"], s(args, "request_id")?, data)?;
             if status != 0 {
                 return Ok(frame(&json!({ "status": status, "status_name": status_name(status) }), &[]));
@@ -1123,6 +1668,36 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             s(args, "request_id")?,
             s(args, "blob")?,
         ),
+        // Device pairing and provisioning (§18.3, §10.4).
+        "pairing_new" => pairing_new(),
+        "pairing_key" => pairing_key(args),
+        "pairing_beacon_new" => pairing_beacon_new(
+            &args["identity"],
+            s(args, "username")?,
+            &pairing_secret_bytes(args)?,
+            now()?,
+        ),
+        "pairing_beacon_read" => pairing_beacon_read(&hx(args, "beacon")?, &pairing_secret_bytes(args)?),
+        "pairing_identity_new" => pairing_identity_new(),
+        "pairing_request_new" => pairing_request_new(args, now()?),
+        "pairing_request_read" => pairing_request_read(&hx(args, "request")?),
+        "pairing_response_new" => pairing_response_new(
+            &args["identity"],
+            s(args, "username")?,
+            u(args, "epoch")?,
+            &hx(args, "encryption_spki")?,
+            now()?,
+        ),
+        "pairing_response_read" => pairing_response_read(
+            args,
+            &hx(args, "response")?,
+            &hx(args, "signing_spki")?,
+            &hx_opt(args, "account_id")?.unwrap_or_default(),
+        ),
+        "device_identity" => device_identity(&hx(args, "root_seed")?),
+        "device_identity_seeded" => device_identity_seeded(args),
+        "manifest_at" => manifest_at(&args["identity"], u(args, "epoch")?, now()?),
+        "manifest_info" => manifest_info(s(args, "manifest")?),
         "seal_text" => seal_text(
             &args["identity"],
             &args["to"],
@@ -1317,5 +1892,125 @@ mod tests {
         assert_eq!(got["media"]["presenting"], true);
         let e = open_peer(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), now).unwrap_err();
         assert!(e.to_string().contains("not a peer message"), "{e}");
+    }
+
+    #[test]
+    fn pairing_provisions_a_new_device() {
+        let now = 1_796_040_000;
+        let a = new_identity().unwrap();
+
+        // The existing device makes a secret, shown as a code, and seals a beacon.
+        let p = pairing_new().unwrap();
+        let code = p["code"].as_str().unwrap();
+        let beacon = pairing_beacon_new(&a, "alice", &hx(&p, "secret").unwrap(), now).unwrap();
+
+        // The new device types the code, reads and verifies the beacon.
+        let key = pairing_key(&json!({ "code": code })).unwrap();
+        assert_eq!(key["beacon_key"], p["beacon_key"]);
+        let b = pairing_beacon_read(&hx(&beacon, "beacon").unwrap(), &hx(&key, "secret").unwrap()).unwrap();
+        assert_eq!(b["account_id"], a["account_id"]);
+        assert_eq!(b["username"], "alice");
+        assert_eq!(b["signing_spki"], a["signing_spki"]);
+
+        // A tampered beacon or wrong code fails closed.
+        let mut bad = hx(&beacon, "beacon").unwrap();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(pairing_beacon_read(&bad, &hx(&key, "secret").unwrap()).is_err());
+        let other = pairing_new().unwrap();
+        assert!(pairing_beacon_read(&hx(&beacon, "beacon").unwrap(), &hx(&other, "secret").unwrap()).is_err());
+
+        // The new device makes fresh keys (without the root, which arrives
+        // later) and a signed request.
+        let fresh = pairing_identity_new().unwrap();
+        let req = pairing_request_new(&fresh, now).unwrap();
+        let seen = pairing_request_read(&hx(&req, "request").unwrap()).unwrap();
+        assert_eq!(seen["signing_spki"], fresh["signing_spki"]);
+        assert_eq!(seen["encryption_spki"], fresh["encryption_spki"]);
+
+        // The existing device seals the root seed to the new device.
+        let resp = pairing_response_new(&a, "alice", 1, &hx(&fresh, "encryption_spki").unwrap(), now).unwrap();
+        let got = pairing_response_read(
+            &fresh,
+            &hx(&resp, "response").unwrap(),
+            &hx(&b, "signing_spki").unwrap(),
+            &hx(&b, "account_id").unwrap(),
+        ).unwrap();
+        assert_eq!(got["root_seed"], a["root_seed"]);
+        assert_eq!(got["epoch"].as_u64(), Some(1));
+
+        // With the root recovered, the same device keys complete the identity.
+        let paired = device_identity_seeded(&json!({
+            "root_seed": got["root_seed"],
+            "sign_seed": fresh["sign_seed"],
+            "enc_seed": fresh["enc_seed"],
+            "device_id": fresh["device_id"],
+        })).unwrap();
+        assert_eq!(paired["account_id"], a["account_id"]);
+        assert_eq!(paired["signing_spki"], fresh["signing_spki"]);
+        assert_eq!(paired["encryption_spki"], fresh["encryption_spki"]);
+
+        // The new device claims epoch + 1 under the shared root.
+        let mf = manifest_at(&paired, 2, now).unwrap();
+        let info = manifest_info(mf["manifest"].as_str().unwrap()).unwrap();
+        assert_eq!(info["epoch"].as_u64(), Some(2));
+        assert_eq!(info["device_id"], fresh["device_id"]);
+        assert_eq!(info["account_id"], a["account_id"]);
+
+        // Sealing to the wrong device, or a response citing another account, fails.
+        let outsider = new_identity().unwrap();
+        assert!(pairing_response_read(
+            &outsider,
+            &hx(&resp, "response").unwrap(),
+            &hx(&b, "signing_spki").unwrap(),
+            &hx(&b, "account_id").unwrap(),
+        ).is_err());
+        assert!(pairing_response_read(
+            &fresh,
+            &hx(&resp, "response").unwrap(),
+            &hx(&b, "signing_spki").unwrap(),
+            &hx(&outsider, "account_id").unwrap(),
+        ).is_err());
+    }
+
+    #[test]
+    fn unpaired_device_builds_pairing_controls() {
+        let now = 1_796_040_000;
+        let relay_enc = crypto::mlkem_from_seed(&[7u8; 64]).unwrap();
+        let relay = json!({
+            "server_id": hex(&[9u8; 48]),
+            "service_encryption_spki": hex(&crypto::mlkem_spki(&relay_enc)),
+        });
+        let fresh = pairing_identity_new().unwrap();
+        let beacon_key = hex(&crypto::random_vec(32).unwrap());
+
+        // Before pairing, read and write work with a placeholder account.
+        let read = control_request(
+            &fresh, &relay, OP_PAIRING_READ,
+            &json!({ "unregistered": true, "beacon_key": beacon_key }), now,
+        ).unwrap();
+        assert!(!read["blob"].as_str().unwrap().is_empty());
+        let write = control_request(
+            &fresh, &relay, OP_PAIRING_WRITE,
+            &json!({ "beacon_key": beacon_key, "request": hex(&[2u8; 8]) }), now,
+        ).unwrap();
+        assert!(!write["blob"].as_str().unwrap().is_empty());
+
+        // Everything else, including DEVICE_ADD, needs the real account.
+        assert!(control_request(
+            &fresh, &relay, OP_DEVICE_ADD,
+            &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }), now,
+        ).is_err());
+        let mut claiming = fresh.clone();
+        claiming["account_id"] = json!(hex(&[4u8; 48]));
+        assert!(control_request(
+            &claiming, &relay, OP_DEVICE_ADD,
+            &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }), now,
+        ).is_ok());
+
+        // A full identity still supplies its own account.
+        let a = new_identity().unwrap();
+        assert!(control_request(
+            &a, &relay, OP_FETCH, &json!({ "max": 10 }), now,
+        ).is_ok());
     }
 }
