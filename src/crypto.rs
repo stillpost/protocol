@@ -188,6 +188,12 @@ pub fn fingerprint(data: &[u8]) -> Vec<u8> {
     Sha384::digest(data).to_vec()
 }
 
+/// Raw SHA-256. Used for the pairing beacon lookup key (§18.3): the relay
+/// learns H(secret) but never the secret itself.
+pub fn sha256(data: &[u8]) -> Vec<u8> {
+    Sha256::digest(data).to_vec()
+}
+
 pub fn account_id(root_spki: &[u8]) -> Vec<u8> {
     fingerprint(root_spki)
 }
