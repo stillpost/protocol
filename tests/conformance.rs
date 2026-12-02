@@ -1,4 +1,4 @@
-use stillpost_core::conformance;
+use stillpost_protocol::conformance;
 
 #[test]
 fn rust_self_conformance() {
