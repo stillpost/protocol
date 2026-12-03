@@ -12,6 +12,14 @@ pub const PEER_CONTENT_ATTACHMENT: u64 = 2;
 /// state with the account's other devices. The body is opaque to the relay;
 /// the conversation ID is all zeroes, which no real conversation can have.
 pub const PEER_CONTENT_DEVICE_MIRROR: u64 = 5;
+/// Typing notice: ephemeral, never stored, short-lived (minutes at most).
+/// The body is the empty CBOR map. Older clients ignore it (§30.3).
+pub const PEER_CONTENT_TYPING: u64 = 6;
+/// Read receipt: the body is `{0: message id}`, the highest letter the
+/// sender has read. Advisory; receivers ignore unknown ids. Optional and
+/// always sent (the specification leaves receipts off by default; the
+/// client's choice is UI policy, not wire state).
+pub const PEER_CONTENT_READ: u64 = 7;
 
 fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
     match m.map_get_uint(label) {

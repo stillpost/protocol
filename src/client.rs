@@ -1094,7 +1094,11 @@ pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json
 /// Pairwise extension content (§32.1: group state 64, sender key 65),
 /// conversation ID = group ID, payload in label 6.
 pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id: &[u8], body: Vec<u8>, now: u64, ttl: u64) -> Result<Json> {
-    if !matches!(content_type, group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR) {
+    if !matches!(
+        content_type,
+        group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR
+            | protocol::PEER_CONTENT_TYPING | protocol::PEER_CONTENT_READ
+    ) {
         bail!("client: only pairwise extension content types may be sealed this way");
     }
     seal_inner(id_j, to, &PeerMessage {
