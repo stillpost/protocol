@@ -20,6 +20,14 @@ pub const PEER_CONTENT_TYPING: u64 = 6;
 /// always sent (the specification leaves receipts off by default; the
 /// client's choice is UI policy, not wire state).
 pub const PEER_CONTENT_READ: u64 = 7;
+/// Edit: the body is `{0: message id, 1: text}`. Only the letter's own
+/// author may edit it; receivers verify the editor before applying.
+/// Older clients render it as an unsupported letter (§30.3).
+pub const PEER_CONTENT_EDIT: u64 = 8;
+/// Retract: the body is `{0: message id}`. Only the letter's own author
+/// may withdraw it; receivers verify before applying. Withdrawal hides
+/// the content everywhere it was delivered, subject to delivery.
+pub const PEER_CONTENT_RETRACT: u64 = 9;
 
 fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
     match m.map_get_uint(label) {
