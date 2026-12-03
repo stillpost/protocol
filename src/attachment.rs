@@ -157,6 +157,9 @@ pub fn encode_payload(m: &Json, locations: &Json) -> Result<Vec<u8>> {
     if let Some(true) = m.get("sticker").and_then(Json::as_bool) {
         pairs.push((Value::Uint(17), Value::Uint(1)));
     }
+    if let Some(k) = m.get("comp").and_then(Json::as_str).filter(|k| !k.is_empty()) {
+        pairs.push((Value::Uint(18), Value::Text(k.into())));
+    }
     let mut locs = vec![];
     for l in locations.as_array().ok_or_else(|| Error::new("attachment: locations must be a list"))? {
         let sid = jhex(l, "server_id")?;
@@ -206,6 +209,16 @@ pub fn parse_payload(b: &[u8]) -> Result<Json> {
     if let Some(v) = m.map_get_uint(17) {
         if cbor::as_uint(v)? == 1 {
             out["sticker"] = json!(true);
+        }
+    }
+    // Label 18: the stored byte stream is gzip-compressed (§14.2). The
+    // digest and chunk contents describe the compressed bytes; the name
+    // and media type describe the file after decompression. Presentation
+    // area - it travels in the signed peer message, never in the hash.
+    if let Some(k) = m.map_get_uint(18) {
+        let k = cbor::as_text(k)?;
+        if !k.is_empty() {
+            out["comp"] = json!(k);
         }
     }
     let mut locs = vec![];
