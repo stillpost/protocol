@@ -1098,6 +1098,7 @@ pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id
         content_type,
         group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR
             | protocol::PEER_CONTENT_TYPING | protocol::PEER_CONTENT_READ
+            | protocol::PEER_CONTENT_EDIT | protocol::PEER_CONTENT_RETRACT
     ) {
         bail!("client: only pairwise extension content types may be sealed this way");
     }
