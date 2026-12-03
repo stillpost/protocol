@@ -651,6 +651,9 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                 json!({ "results": results })
             }
             // Subscription replies and pushes share the fetch body (§15.6).
+            // Label 1 (optional, additive): this device's remaining unreserved
+            // prekey count, so the client can reconcile its local pool against
+            // what the relay has actually not yet consumed.
             OP_FETCH | OP_SUBSCRIBE => {
                 let mut items = vec![];
                 for it in cbor::as_array(mget(&body, 0)?)? {
@@ -663,7 +666,11 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                         "sender_profile": it.map_get_uint(5).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                     }));
                 }
-                json!({ "items": items })
+                let mut out = json!({ "items": items });
+                if let Some(n) = body.map_get_uint(1) {
+                    out["prekeys_left"] = json!(cbor::as_uint(n)?);
+                }
+                out
             }
             OP_ACK | OP_PREKEY_UPLOAD => json!({ "count": cbor::as_uint(mget(&body, 0)?)? }),
             OP_PROFILE_PUBLISH => json!({ "sequence": cbor::as_uint(mget(&body, 0)?)? }),
