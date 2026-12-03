@@ -1679,6 +1679,8 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             now()?,
         ),
         "account_id" => Ok(json!(hex(&crypto::account_id(&hx(args, "root_spki")?)))),
+        // The fingerprint a contact compares over a trusted channel (§7.4).
+        "fingerprint" => Ok(json!({ "fingerprint": crypto::fingerprint(&hx(args, "spki")?) })),
         "sign_profile" => {
             let id = ident(&args["identity"])?;
             crate::profile::sign(&id.root, &id.root_spki, &id.account_id, &args["records"], u(args, "sequence")?, now()?)

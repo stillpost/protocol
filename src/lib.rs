@@ -24,3 +24,11 @@ pub mod client;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod wasm;
+
+/// C ABI for the native clients (macOS first). One dispatch entry point
+/// over [`client::call`], mirroring the wasm binding's shape: JSON in,
+/// JSON out, bulk bytes beside the arguments. Versioned by
+/// [`ffi::sp_abi_version`] so a Swift client can refuse a core it does
+/// not understand.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod ffi;

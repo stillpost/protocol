@@ -6,7 +6,7 @@ license = "Apache-2.0"
 rust-version = "1.85"
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib", "cdylib", "staticlib"]
 
 [dependencies]
 aes-gcm = "0.11.1"
