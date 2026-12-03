@@ -116,6 +116,50 @@ fn vbytes_list(items: Vec<Vec<u8>>) -> Value {
 fn map(pairs: Vec<(u64, Value)>) -> Value {
     Value::Map(pairs.into_iter().map(|(k, v)| (Value::Uint(k), v)).collect())
 }
+
+/// JSON → CBOR Value: objects become text-keyed maps, numbers must be
+/// unsigned integers (the profile has no floats), nulls are dropped so
+/// optional fields stay absent rather than becoming null bytes.
+fn json_to_value(j: &Json) -> Result<Value> {
+    Ok(match j {
+        Json::Null => return Err(Error::new("cbor: null is not encodable")),
+        Json::Bool(b) => {
+            if *b { Value::Uint(1) } else { Value::Uint(0) }
+        }
+        Json::Number(n) => {
+            let u = n.as_u64().ok_or_else(|| Error::new("cbor: numbers must be unsigned integers"))?;
+            Value::Uint(u)
+        }
+        Json::String(s) => Value::Text(s.clone()),
+        Json::Array(a) => Value::Array(a.iter().map(json_to_value).collect::<Result<Vec<_>>>()?),
+        Json::Object(o) => Value::Map(
+            o.iter().map(|(k, v)| Ok((Value::Text(k.clone()), json_to_value(v)?))).collect::<Result<Vec<_>>>()?,
+        ),
+    })
+}
+
+/// CBOR Value → JSON: the inverse, for decoding extension payloads.
+fn value_to_json(v: &Value) -> Json {
+    match v {
+        Value::Uint(u) => json!(u),
+        Value::NInt(n) => json!(n),
+        Value::Bytes(b) => json!(hex(b)),
+        Value::Text(s) => json!(s),
+        Value::Array(a) => Json::Array(a.iter().map(value_to_json).collect()),
+        Value::Map(m) => {
+            let mut o = serde_json::Map::new();
+            for (k, val) in m {
+                let key = match k {
+                    Value::Text(s) => s.clone(),
+                    Value::Uint(u) => u.to_string(),
+                    _ => continue,
+                };
+                o.insert(key, value_to_json(val));
+            }
+            Json::Object(o)
+        }
+    }
+}
 fn mget<'a>(m: &'a Value, k: u64) -> Result<&'a Value> {
     m.map_get_uint(k).ok_or_else(|| Error::new(format!("client: response missing label {k}")))
 }
@@ -1099,6 +1143,7 @@ pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id
         group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR
             | protocol::PEER_CONTENT_TYPING | protocol::PEER_CONTENT_READ
             | protocol::PEER_CONTENT_EDIT | protocol::PEER_CONTENT_RETRACT
+            | protocol::PEER_CONTENT_REACTION | protocol::PEER_CONTENT_PACK
     ) {
         bail!("client: only pairwise extension content types may be sealed this way");
     }
@@ -1572,12 +1617,20 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
             if data.len() as u64 > attachment::CHUNK_SIZE + 16 {
                 bail!("client: chunk too large");
             }
-            let body = map(vec![
-                (0, vbytes(hx(args, "transfer_id")?)),
+            let mut pairs = vec![
+                (0u64, vbytes(hx(args, "transfer_id")?)),
                 (1, Value::Uint(u(args, "index")?)),
                 (2, Value::Uint(u(args, "count")?)),
                 (3, vbytes(data.to_vec())),
-            ]);
+            ];
+            // Optional longer retention for durable collections (packs):
+            // label 4, seconds. The relay caps it; absent means the default.
+            if let Some(t) = args.get("ttl") {
+                if !t.is_null() {
+                    pairs.push((4, Value::Uint(u(args, "ttl")?)));
+                }
+            }
+            let body = map(pairs);
             let (blob, rid) = build_control(&id, &args["relay"], OP_TRANSFER_PUT, body, u(args, "now")?)?;
             Ok(frame(&json!({ "request_id": hex(&rid) }), &blob))
         }
@@ -1677,6 +1730,10 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         ),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
+        // Generic deterministic-CBOR codec: hex in, JSON out and back. Lets
+        // callers build extension payloads without hand-rolling encoders.
+        "cbor_encode" => Ok(json!(hex(&cbor::encode(&json_to_value(&args["value"])?)?))),
+        "cbor_decode" => Ok(value_to_json(&cbor::decode(&unhex(s(args, "hex")?)?)?)),
         "control_request" => control_request(&args["identity"], &args["relay"], u(args, "op")?, &args["body"], now()?),
         "control_response" => control_response(
             &args["identity"],

@@ -28,6 +28,14 @@ pub const PEER_CONTENT_EDIT: u64 = 8;
 /// may withdraw it; receivers verify before applying. Withdrawal hides
 /// the content everywhere it was delivered, subject to delivery.
 pub const PEER_CONTENT_RETRACT: u64 = 9;
+/// Reaction: the body is `{0: message id, 1: emoji, 2: op}` with op 1 add
+/// and 2 remove. Anyone may react to a letter they hold; a removal is
+/// honoured only from the account that added the same reaction.
+pub const PEER_CONTENT_REACTION: u64 = 10;
+/// Pack share: the body is `{0: pack name, 1: items}`, item
+/// `{0: name, 1: role (0 sticker, 1 emoji), 2: manifest (JSON text)}`.
+/// Anyone may share a pack; receivers import it into their own collection.
+pub const PEER_CONTENT_PACK: u64 = 11;
 
 fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
     match m.map_get_uint(label) {
