@@ -37,6 +37,9 @@ pub const OP_PAIRING_READ: u64 = 17;
 pub const OP_PAIRING_WRITE: u64 = 18;
 pub const OP_DEVICE_ADD: u64 = 19;
 pub const OP_PAIRING_RESPOND: u64 = 20;
+/// Authenticated: erase the account from the serving relay (§21.4). The
+/// empty body carries nothing; the device session is the authority.
+pub const OP_ACCOUNT_DELETE: u64 = 21;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -535,6 +538,7 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             (0, vbytes(hx(body, "beacon_key")?)),
             (1, vbytes(hx(body, "response")?)),
         ]),
+        OP_ACCOUNT_DELETE => map(vec![]),
         _ => bail!("client: unknown operation {op}"),
     };
     let (blob, request_id) = build_control(&sender, relay, op, cbody, now)?;
