@@ -87,9 +87,34 @@ pub fn valid_value(k: &str, v: &str) -> bool {
                     Some((u, h)) => charset(u, 1, 64, b"_.-") && dns_name(h),
                     None => false,
                 },
+                // The relay this account prefers (§15.1): <96-hex server id>@<host>[:port].
+                // Advisory only — a relay outage must never make an account unreachable.
+                "relay.primary" => match v.split_once('@') {
+                    Some((id, host)) => {
+                        id.len() == 96
+                            && id.bytes().all(|c| c.is_ascii_hexdigit())
+                            && host_with_port(host)
+                    }
+                    None => false,
+                },
                 _ => k.contains('.'),
             }
         }
+    }
+}
+
+/// A host name, optionally with a port: what an address suffix looks like.
+/// DNS rules where the name is a DNS name; loopback and port-suffixed forms
+/// are accepted because development relays address themselves that way.
+fn host_with_port(v: &str) -> bool {
+    match v.rsplit_once(':') {
+        Some((h, p)) => {
+            !p.is_empty()
+                && p.len() <= 5
+                && p.bytes().all(|c| c.is_ascii_digit())
+                && (dns_name(h) || h.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')))
+        }
+        None => dns_name(v),
     }
 }
 
