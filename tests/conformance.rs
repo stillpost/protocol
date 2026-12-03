@@ -1,4 +1,4 @@
-use stillpost_protocol::conformance;
+use stillpost_core::conformance;
 
 #[test]
 fn rust_self_conformance() {
@@ -10,7 +10,7 @@ fn rust_self_conformance() {
 #[test]
 fn committed_vectors() {
     for name in ["go_vectors.json", "rust_vectors.json"] {
-        let path = format!("{}/testvectors/{name}", env!("CARGO_MANIFEST_DIR"));
+        let path = format!("{}/../testvectors/{name}", env!("CARGO_MANIFEST_DIR"));
         let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
         let j: serde_json::Value = serde_json::from_str(&raw).unwrap();
         conformance::verify(&j).unwrap_or_else(|e| panic!("{name}: {e}"));
