@@ -1,5 +1,5 @@
 Stillpost
-Copyright 2026 The Stillpost Foundation
+Copyright 2026 The Stillpost Authors
 
 This repository holds the SPT/1 protocol core, its specification and the
 cross-implementation conformance vectors. It is licensed under the Apache
