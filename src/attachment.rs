@@ -154,6 +154,9 @@ pub fn encode_payload(m: &Json, locations: &Json) -> Result<Vec<u8>> {
     if let Some(k) = m.get("kind").and_then(Json::as_str).filter(|k| !k.is_empty()) {
         pairs.push((Value::Uint(16), Value::Text(k.into())));
     }
+    if let Some(true) = m.get("sticker").and_then(Json::as_bool) {
+        pairs.push((Value::Uint(17), Value::Uint(1)));
+    }
     let mut locs = vec![];
     for l in locations.as_array().ok_or_else(|| Error::new("attachment: locations must be a list"))? {
         let sid = jhex(l, "server_id")?;
@@ -199,6 +202,11 @@ pub fn parse_payload(b: &[u8]) -> Result<Json> {
     }
     if let Some(k) = m.map_get_uint(16) {
         out["kind"] = json!(cbor::as_text(k)?);
+    }
+    if let Some(v) = m.map_get_uint(17) {
+        if cbor::as_uint(v)? == 1 {
+            out["sticker"] = json!(true);
+        }
     }
     let mut locs = vec![];
     for l in cbor::as_array(v.map_get_uint(1).ok_or_else(|| Error::new("attachment: missing locations"))?)? {
