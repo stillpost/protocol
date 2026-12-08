@@ -352,26 +352,238 @@ script:
 
 ## 5. Device revocation
 
-Reserved for Slice 2. Agreed design (recorded in the discussion ledger): a
-new operation `MANIFEST_UPDATE` (op 22) carrying the complete root-signed
-manifest; relay-side epoch tombstone surviving account deletion; queued
-letters to a revoked device are dropped; pull-based contact propagation.
+Status: Draft (Slice 2). This section activates the revocation flows the
+frozen §17.2 reserved; it changes no frozen wire value. The `DEVICE_ADD`
+operation (frozen C.2 op 19) already carries the manifest and prekeys a new
+device needs; revocation is the other half of the same authority.
+
+### 5.1 The `MANIFEST_UPDATE` operation
+
+Operation 22 `MANIFEST_UPDATE` (additive in Appendix A.5) publishes a
+complete root-signed device manifest:
+
+| Part | Value |
+|---|---|
+| Auth | live device of the account on the receiving relay |
+| Request | `0` manifest COSE — the complete manifest, every device listed |
+| Response | empty |
+
+The manifest is the frozen §5.7 structure at a new epoch: the account root
+signs the full device list with statuses. A relay MUST verify the root
+signature, MUST require the epoch to be strictly greater than its stored
+value for the account (§5.3), and MUST reject a manifest whose status
+changes are not legal transitions (active → revoked; active → expired;
+revoked/expired devices never return to active without re-pairing through
+§17.1). A relay MUST NOT create, edit, or merge manifests itself, and MUST
+NOT accept a partial device list: the operation carries the whole manifest
+or none of it. Delta updates are out of scope for this version.
+
+A manifest update may combine refresh (§6) with revocation in one epoch: an
+epoch that changes only validity values is a refresh; an epoch that changes
+statuses is a revocation or expiry; both are the same operation.
+
+### 5.2 Relay-side effects at revocation
+
+When a relay stores a manifest in which a device's status is `revoked`, it
+immediately:
+
+- rejects every new routing request that targets that device (frozen §17.2);
+- **drops every queued letter addressed to that device.** Queued letters are
+  sealed to the compromised device's keys; delivering them would hand the
+  attacker plaintext. The drop is acknowledged to the revoking client: the
+  `MANIFEST_UPDATE` response returns `0` dropped (uint), the number of
+  queued envelopes discarded on that relay, and the revoking client shows it
+  in the confirmation dialog ("N queued messages were discarded"). Other
+  relays holding the account drop their own queues independently;
+- leaves every other device, the account identity, and the directory entry
+  untouched (frozen §17.2);
+- keeps the device's public keys and manifest history for historical
+  signature verification.
+
+### 5.3 The re-registration tombstone
+
+A relay persists, per account-root fingerprint, the highest manifest epoch
+it has ever accepted — and that tombstone survives account deletion. A
+re-registration of the same root (frozen §8.3 returning-device flow) MUST
+present a manifest whose epoch is strictly greater than the tombstone.
+
+This closes the bypass the frozen text allows: delete the account, then
+re-register it with the root's old manifest (epoch unchanged, all devices
+active, any revoked device silently restored). Under this section, a
+deleted account whose tombstone records epoch *n* can only come back at
+epoch *n + 1* or higher, signed by the same root — so a device that was
+revoked stays revoked across deletion, and an attacker holding only the
+root's private key cannot resurrect a revoked device without producing a
+new, higher epoch that every contact will fetch and honour.
+
+The tombstone is per account-root fingerprint, not per account id or
+username: usernames may rotate and accounts may be deleted, but the root
+fingerprint is the identity a manifest signature vouches for.
+
+### 5.4 Contact propagation
+
+Propagation is pull-based in this version. Contacts learn a new epoch when
+
+- an envelope arrives whose sender manifest epoch is newer than the stored
+  bundle's — the receiver refreshes that contact's bundle (frozen §9.4
+  stale-epoch rejection already forces this path), or
+- the client reconnects: it SHOULD refresh bundles for conversations that
+  are currently active in the UI.
+
+There is no push channel for manifest changes in this version. A sender
+that keeps sending to a revoked device between its own refreshes is wasting
+one envelope per message, not leaking anything: the relay refuses the
+route and reports it in the `SEND` result.
+
+### 5.5 Client behaviour
+
+- A client observing a manifest that marks one of its own devices revoked
+  MUST surface that state (the device is compromised or replaced); it MUST
+  NOT attempt to send under that device's keys.
+- A sender selects only `active` recipient devices (frozen §12.4) and MUST
+  refresh a contact's bundle on the stale-epoch path rather than continue
+  encrypting to a device a newer manifest has revoked.
+- A receiver MUST reject envelopes signed by a revoked device for current
+  actions, and MUST keep historical display of previously accepted
+  messages (frozen §17.2).
+- Both clients ship a device-management view: the account's devices with
+  their statuses and last-seen, a revoke action per other device, and the
+  queue-drop disclosure of §5.2 before confirmation.
+
+A relay that implements this section advertises capability code 2
+(`DEVICE_REVOCATION`, §2); clients match it against the device-revocation
+support they require from a relay.
 
 ## 6. Manifest refresh
 
-Reserved for Slice 2. Agreed design: refresh rides `MANIFEST_UPDATE`
-(epoch+1, no status changes); the relay accepts refresh regardless of the
-current manifest's expiry; a new status `MANIFEST_EXPIRED` gates everything
-else on a lapsed manifest; clients refresh at <50% remaining validity or
-≥24 h before expiry; the frozen "7 d RECOMMENDED" value is untouched.
+Status: Draft (Slice 2). Refresh re-extends the validity interval of an
+account's manifest before it lapses; it rides the same operation as
+revocation (§5.1) and reuses the same root signature.
+
+### 6.1 Refresh is a manifest update
+
+A refresh is a `MANIFEST_UPDATE` whose manifest keeps every device list and
+status unchanged, increments the epoch by at least one, and carries a new
+validity interval. No other difference is permitted: a client that needs to
+change a status uses the same operation with the status change, and a
+relay treats the result identically.
+
+### 6.2 Expiry gating
+
+When a relay's stored manifest for the acting device's account is expired:
+
+- the relay MUST still accept `MANIFEST_UPDATE` (the refresh itself),
+  regardless of how long the account has lapsed;
+- the relay MAY reject every other authenticated operation with the new
+  status `MANIFEST_EXPIRED` (Appendix A.5, code 21; additive to the frozen
+  C.3, codes never reused).
+
+This makes the frozen validity model self-healing. A client that returns
+after any lapse — hours or months — can always publish a fresh manifest and
+resume; nothing strands an account that let its validity run out. A relay
+SHOULD accept `LOOKUP` on an expired manifest (public data, and contacts
+need to see that the account exists), and MUST NOT accept `SEND`, prekey
+uploads, or stream subscriptions on one: an expired manifest means no
+device's certificate is currently trusted for new traffic.
+
+### 6.3 Client cadence
+
+- On every successful connect, a client checks its own manifest's remaining
+  validity: if less than half of the published interval remains, it
+  refreshes (epoch + 1, new validity interval) before other traffic.
+- A client that is online MUST refresh no later than 24 hours before
+  expiry. Connection-driven only: no background timers, no push.
+- A client whose manifest has already expired refreshes first, then
+  proceeds; relays gate per §6.2.
+
+### 6.4 Validity values
+
+The frozen text's "seven days RECOMMENDED" (§5.7) is untouched. This
+version adds one bound: a relay MUST reject a `MANIFEST_UPDATE` whose
+self-declared validity interval exceeds 30 days. Together with §6.3's
+cadence this formally retires the 1.0 client's practical drift, in which a
+client published 30-day manifests while the frozen text recommended 7.
 
 ## 7. Last-resort delivery
 
-Reserved for Slice 2. Agreed design: a separate flagged reusable ML-KEM-1024
-prekey per device, relay-gated to pool-empty only, rate-capped per target,
-disclosed by an additive peer label, rotated at 24 h or 100 reuses; the
-frozen no-static-fallback rule is amended in this document's text to name
-the flagged rotating prekey as the sole disclosed exception.
+Status: Draft (Slice 2). This section activates the reserved mode of the
+frozen §13.3: a device whose one-time prekey pool is empty can still
+receive, under a disclosed, bounded, relay-enforced reuse of a separate
+flagged prekey. It is the sole and narrow exception to the frozen rule
+that exhaustion fails closed; the frozen text (§13.3, §12.4, Appendix B
+invariant 6) is amended by this document to name that exception.
+
+### 7.1 The last-resort prekey
+
+Each device MAY publish, alongside its one-time prekey pool, one additional
+ML-KEM-1024 prekey:
+
+- it is a separate keypair, generated and rotated like a prekey pool entry,
+  never the device's long-term encryption key (this document restates the
+  frozen Appendix B invariant 6 with the flagged rotating prekey as the
+  sole disclosed exception);
+- its prekey record carries the last-resort flag (label 6, Appendix A.6);
+  an absent flag or value 0 marks an ordinary one-time prekey;
+- it is published and looked up through the ordinary mechanisms; a client
+  that does not understand the flag treats the record as an ordinary
+  prekey, which is harmless — see §7.2's gating.
+
+### 7.2 Relay-enforced gating
+
+The relay, not the sender, decides when last-resort delivery happens:
+
+1. A `SEND` targeting a device with unreserved one-time prekeys behaves
+   exactly as before: the relay reserves one, no flag involved.
+2. When zero unreserved one-time prekeys exist for the target device, the
+   relay atomically reserves the device's last-resort prekey instead. A
+   letter sealed to it is delivered like any other, marked by the sender
+   with the disclosure label (§7.3).
+3. The sender's client flow is unchanged in the normal case. A sender that
+   still fails with `PREKEYS_EXHAUSTED` (a relay without this section, or
+   a device that published no last-resort key) retries once with the
+   last-resort flag set; the relay re-checks the pool server-side before
+   honouring it, so a sender cannot force the reduced-secrecy path while a
+   one-time prekey exists.
+4. Last-resort deliveries are rate-capped per target device: at most 30
+   letters per hour per target (Appendix A.6). The cap protects the
+   recipient's forward secrecy from becoming a permanent mode of operation.
+
+### 7.3 Disclosure
+
+A sender that seals a letter to a flagged last-resort prekey sets peer label
+12 (Appendix A.6) on the inner payload. A receiver MUST show that letter
+with a reduced-forward-secrecy notice — the sender had no one-time prekey
+of ours to burn; this letter is readable by whoever holds this device's
+last-resort key for its validity window. There is no silent path to this
+state: no flag, no notice, no exception.
+
+Appendix A's honesty table gains the row: last-resort delivery trades one
+bounded window of forward secrecy for guaranteed delivery, disclosed per
+letter, capped, and rotated.
+
+### 7.4 Rotation and lifecycle
+
+- A device rotates its last-resort prekey after 24 hours or 100 reuses,
+  whichever comes first. The relay tracks reuse counts.
+- An old last-resort private key is retained on the device until the
+  retention window of letters sealed to it closes, then destroyed exactly
+  like a consumed one-time prekey's key.
+- A device that observes its own last-resort prekey being used MUST
+  replenish its one-time pool; the notice the receiver shows is the same
+  signal the device itself acts on.
+- A new device publishes its own last-resort prekey. It is never
+  transferred between devices and is excluded from the SPT-012 container
+  (§4.5), like all prekey private material.
+
+### 7.5 Security statement
+
+During a reuse window, every letter sealed to the current last-resort
+prekey is decryptable by whoever captures the device and its keys — bounded
+at 24 hours and 100 letters, and disclosed on every such letter. This is a
+strict improvement over the frozen outcome, in which those letters are not
+delivered at all; it is strictly weaker than the normal path, which is why
+it is gated, capped, flagged, and rotated. The frozen §13.4 statement is
+unchanged: this mechanism does not add post-compromise security.
 
 ## 8. Note-to-Self sync
 
@@ -444,7 +656,23 @@ status of their section.
 
 ### A.4 Reserved registries
 
-Operations (22 `MANIFEST_UPDATE`, 23 `QUOTA_GET`), status code
-`MANIFEST_EXPIRED`, the last-resort disclosure label, the last-resort
-prekey-record flag, and the stream-resume labels register here as their
-sections freeze. Codes are never reused.
+The stream-resume labels and `QUOTA_GET` (op 23) register here as §12
+freezes. Codes are never reused.
+
+### A.5 Revocation and refresh registries (§5, §6)
+
+| Registry | Entry | Value |
+|---|---|---|
+| Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` manifest COSE (complete, root-signed); response `0` dropped (uint, queued envelopes discarded on this relay) |
+| Status code (additive to frozen C.3) | 21 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
+| Rate constant (§7.2) | — | 30 last-resort letters per hour per target device |
+
+### A.6 Last-resort labels (§7)
+
+| Registry | Label | Meaning |
+|---|---|---|
+| Prekey record (additive to the frozen prekey-record COSE labels 0–5) | 6 | last-resort flag (uint; absent/0 = ordinary one-time prekey, 1 = last-resort prekey) |
+| Peer message (additive to frozen C.5, labels 0–11) | 12 | last-resort disclosure (uint 1 = sealed to the recipient's flagged last-resort prekey) |
+
+Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
+(§7.4).
