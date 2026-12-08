@@ -68,7 +68,8 @@ pub extern "C" fn sp_last_error() -> *const c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sp_string_free(s: *mut c_char) {
     if !s.is_null() {
-        drop(CString::from_raw(s));
+        // SAFETY: caller promised this pointer came from this ABI.
+        unsafe { drop(CString::from_raw(s)) };
     }
 }
 
@@ -79,7 +80,8 @@ pub unsafe extern "C" fn sp_string_free(s: *mut c_char) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sp_buf_free(p: *mut u8, len: usize) {
     if !p.is_null() && len > 0 {
-        drop(Vec::from_raw_parts(p, len, len));
+        // SAFETY: caller promised this pointer came from this ABI.
+        unsafe { drop(Vec::from_raw_parts(p, len, len)) };
     }
 }
 
@@ -109,7 +111,9 @@ pub unsafe extern "C" fn sp_call(
     args_json: *const c_char,
     out_json: *mut *mut c_char,
 ) -> i32 {
-    *out_json = ptr::null_mut();
+    // SAFETY: caller promised out_json is a valid pointer; the rest of this
+    // body only writes through it.
+    unsafe { *out_json = ptr::null_mut() };
     let Some(method) = method_of(method) else {
         set_error("ffi: method is not valid UTF-8");
         return 1;
@@ -135,7 +139,8 @@ pub unsafe extern "C" fn sp_call(
     match outcome {
         Ok(v) => match CString::new(v.to_string()) {
             Ok(s) => {
-                *out_json = s.into_raw();
+                // SAFETY: as above.
+                unsafe { *out_json = s.into_raw() };
                 0
             }
             Err(e) => {
@@ -165,8 +170,9 @@ pub unsafe extern "C" fn sp_call_bin(
     out_bin: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    *out_bin = ptr::null_mut();
-    *out_len = 0;
+    // SAFETY: caller promised out_bin/out_len are valid pointers.
+    unsafe { *out_bin = ptr::null_mut() };
+    unsafe { *out_len = 0 };
     let Some(method) = method_of(method) else {
         set_error("ffi: method is not valid UTF-8");
         return 1;
@@ -185,7 +191,8 @@ pub unsafe extern "C" fn sp_call_bin(
     let slice = if data.is_null() || data_len == 0 {
         &[][..]
     } else {
-        std::slice::from_raw_parts(data, data_len)
+        // SAFETY: caller promised data/data_len describe a readable buffer.
+        unsafe { std::slice::from_raw_parts(data, data_len) }
     };
     let result = catch_unwind(AssertUnwindSafe(|| {
         crate::client::call_bin(&method, &parsed, slice)
@@ -200,8 +207,9 @@ pub unsafe extern "C" fn sp_call_bin(
             let ptr = boxed.as_mut_ptr();
             let len = boxed.len();
             std::mem::forget(boxed);
-            *out_bin = ptr;
-            *out_len = len;
+            // SAFETY: as above.
+            unsafe { *out_bin = ptr };
+            unsafe { *out_len = len };
             0
         }
         Err(e) => {

@@ -40,6 +40,12 @@ pub const OP_PAIRING_RESPOND: u64 = 20;
 /// Authenticated: erase the account from the serving relay (§21.4). The
 /// empty body carries nothing; the device session is the authority.
 pub const OP_ACCOUNT_DELETE: u64 = 21;
+/// SPT/1.1 §5.1: publishes the complete root-signed manifest set (one
+/// manifest per device, same epoch); revocation and refresh ride it.
+pub const OP_MANIFEST_UPDATE: u64 = 22;
+/// SPT/1.1 §6.2: the account's manifest has lapsed; only MANIFEST_UPDATE
+/// (and LOOKUP) are accepted.
+pub const STATUS_MANIFEST_EXPIRED: u64 = 28;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -342,7 +348,7 @@ pub fn manifest(id_j: &Json, now: u64) -> Result<Json> {
 
 /// One-time prekey (§13.1): private seed for local storage plus the
 /// device-signed public record for upload.
-pub fn new_prekey(id_j: &Json, now: u64, ttl: u64) -> Result<Json> {
+pub fn new_prekey(id_j: &Json, now: u64, ttl: u64, last_resort: bool) -> Result<Json> {
     let id = ident(id_j)?;
     let seed = crypto::random_vec(64)?;
     let dk = crypto::mlkem_from_seed(&seed)?;
@@ -355,6 +361,7 @@ pub fn new_prekey(id_j: &Json, now: u64, ttl: u64) -> Result<Json> {
         spki: spki.clone(),
         created_at: now,
         expires_at: now + ttl,
+        last_resort: u64::from(last_resort),
     })?;
     let record = cose::sign(
         &id.sign,
@@ -634,6 +641,8 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                         // This device's own root-signed manifest (§5.7), so a
                         // pairing device can read the account's current epoch.
                         "manifest": d.map_get_uint(5).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
+                        // SPT/1.1 §7.1: the flagged last-resort prekey marker.
+                        "last_resort": d.map_get_uint(6).map(cbor::as_uint).transpose()?.unwrap_or(0) == 1,
                     }));
                 }
                 json!({
@@ -1122,6 +1131,55 @@ pub fn manifest_info(manifest_cose_hex: &str) -> Result<Json> {
     }))
 }
 
+/// SPT/1.1 §5.1/§6.1: builds the complete manifest set for
+/// `MANIFEST_UPDATE` — one root-signed manifest per device, all at the same
+/// epoch. `entries` lists every device of the account: device_id, status
+/// (0 active, 1 revoked, 2 expired), signing_fingerprint,
+/// encryption_fingerprint, created_at. `validity` is the new validity
+/// interval in seconds (refresh and revocation may share one epoch).
+/// Signature-legal transitions are the relay's check (§5.1); this builder
+/// only refuses statuses it could not have produced.
+pub fn manifest_update(id_j: &Json, entries: &Json, epoch: u64, now: u64, validity: u64) -> Result<Json> {
+    let id = ident(id_j)?;
+    let list = entries.as_array().ok_or_else(|| Error::new("client: entries must be an array"))?;
+    if list.is_empty() {
+        bail!("client: a manifest update must cover at least one device");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut manifests = vec![];
+    for e in list {
+        let device = hx(e, "device_id")?;
+        if !seen.insert(device.clone()) {
+            bail!("client: duplicate device in the manifest set");
+        }
+        let status = u(e, "status")?;
+        if status > 2 {
+            bail!("client: unknown device status");
+        }
+        let mf = protocol::Manifest {
+            account_id: id.account_id.clone(),
+            device_id: device,
+            signing_fingerprint: unhex(&s(e, "signing_fingerprint")?)?,
+            encryption_fingerprint: unhex(&s(e, "encryption_fingerprint")?)?,
+            created_at: u(e, "created_at")?,
+            epoch,
+            status,
+            valid_from: now,
+            valid_until: now + validity,
+            label: None,
+        };
+        let c = cose::sign(
+            &id.root,
+            &crypto::fingerprint(&id.root_spki),
+            &protocol::encode_manifest(&mf)?,
+            crypto::EXTERNAL_AAD.as_bytes(),
+            crypto::CONTENT_TYPE,
+        )?;
+        manifests.push(hex(&c));
+    }
+    Ok(json!({ "manifests": manifests, "epoch": epoch }))
+}
+
 // ---------------------------------------------------------------------------
 // Peer messages
 // ---------------------------------------------------------------------------
@@ -1202,6 +1260,9 @@ fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, f
     pm.recipient_account_id = Some(recipient.clone());
     pm.recipient_device_id = Some(device.clone());
     pm.message_id = Some(message_id.clone());
+    if to.get("last_resort").map(|v| v == true).unwrap_or(false) {
+        pm.last_resort = Some(1);
+    }
     let payload = protocol::encode_peer_message(&pm)?;
     let prekey = hx(to, "prekey_spki")?;
     let ek = crypto::parse_mlkem_spki(&prekey)?;
@@ -1298,6 +1359,7 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
         "reply_to": pm.reply_to.map(|r| hex(&r)),
         "created_at": pm.created_at,
         "prekey_ski": hex(&ski),
+        "last_resort": pm.last_resort.unwrap_or(0) == 1,
     }))
 }
 
@@ -1700,7 +1762,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
     match method {
         "new_identity" => new_identity(),
         "manifest" => manifest(&args["identity"], now()?),
-        "new_prekey" => new_prekey(&args["identity"], now()?, u(args, "ttl")?),
+        "new_prekey" => new_prekey(&args["identity"], now()?, u(args, "ttl")?, args.get("last_resort").map(|v| v == true).unwrap_or(false)),
         "verify_descriptor" => verify_descriptor(s(args, "descriptor")?, now()?),
         "verify_contact" => verify_contact(
             &hx(args, "root_spki")?,
@@ -1769,7 +1831,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         ),
         "seal_attachment" => seal_attachment(
             &args["identity"], &args["to"], &args["manifest"], &args["locations"], args["caption"].as_str().unwrap_or(""), now()?, u(args, "ttl")?,
-            args.get("message_id").filter(|m| !m.is_null()).map(|m| hx(args, "message_id")).transpose()?.as_deref(),
+            args.get("message_id").filter(|v| !v.is_null()).map(|_| hx(args, "message_id")).transpose()?.as_deref(),
         ),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
         "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
@@ -1815,6 +1877,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "device_identity_seeded" => device_identity_seeded(args),
         "manifest_at" => manifest_at(&args["identity"], u(args, "epoch")?, now()?),
         "manifest_info" => manifest_info(s(args, "manifest")?),
+        "manifest_update" => manifest_update(&args["identity"], &args["entries"], u(args, "epoch")?, now()?, u(args, "validity")?),
         "seal_text" => seal_text(
             &args["identity"],
             &args["to"],
@@ -1822,7 +1885,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             hx_opt(args, "reply_to")?,
             now()?,
             u(args, "ttl")?,
-            args.get("message_id").filter(|m| !m.is_null()).map(|m| hx(args, "message_id")).transpose()?.as_deref(),
+            args.get("message_id").filter(|v| !v.is_null()).map(|_| hx(args, "message_id")).transpose()?.as_deref(),
         ),
         // One letter to many devices of an account: the caller picks the ID
         // once and every seal reuses it, so all copies dedupe.
@@ -1881,8 +1944,8 @@ mod tests {
         let now = 1_796_040_000;
         let a = new_identity().unwrap();
         let b = new_identity().unwrap();
-        let pk1 = new_prekey(&b, now, 3600).unwrap();
-        let pk2 = new_prekey(&b, now, 3601).unwrap();
+        let pk1 = new_prekey(&b, now, 3600, false).unwrap();
+        let pk2 = new_prekey(&b, now, 3601, false).unwrap();
         let to1 = json!({
             "account_id": b["account_id"], "device_id": b["device_id"],
             "prekey_spki": pk1["spki"], "server_id": null,
@@ -1906,7 +1969,7 @@ mod tests {
         let a = new_identity().unwrap();
         let b = new_identity().unwrap();
         let mfa = manifest(&a, now).unwrap();
-        let pk = new_prekey(&b, now, 3600).unwrap();
+        let pk = new_prekey(&b, now, 3600, false).unwrap();
         let to = json!({
             "account_id": b["account_id"], "device_id": b["device_id"],
             "prekey_spki": pk["spki"], "server_id": null,
@@ -1959,7 +2022,7 @@ mod tests {
 
         // A distributes its chain to B pairwise; B binds it to A's device.
         let chain = group::new_chain(&gid, 0).unwrap();
-        let pk = new_prekey(&b, now, 3600).unwrap();
+        let pk = new_prekey(&b, now, 3600, false).unwrap();
         let to_b = json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk["spki"], "server_id": null });
         let skm = seal_extension(&a, &to_b, group::CT_SENDER_KEY, &unhex(&gid).unwrap(),
             unhex(group::encode_sender_key(&chain).unwrap().as_str().unwrap()).unwrap(), now, 600).unwrap();
@@ -2000,7 +2063,7 @@ mod tests {
         assert!(err.to_string().contains("signing device"), "{err}");
 
         // A group text smuggled through the prekey path is refused on open.
-        let pk3 = new_prekey(&b, now, 3600).unwrap();
+        let pk3 = new_prekey(&b, now, 3600, false).unwrap();
         let smuggled = seal_inner(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk3["spki"], "server_id": null }),
             &PeerMessage { conversation_id: unhex(&gid).unwrap(), content_type: group::CT_GROUP_TEXT, created_at: now, text: Some("x".into()), ..Default::default() }, now, 600).unwrap();
         assert!(open_peer(&b, &item_from(&a, &mfa, &smuggled["envelope"]), &json!([{"seed": pk3["seed"]}]), now).is_err());
@@ -2011,7 +2074,7 @@ mod tests {
         assert!(open_group(&b, &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]), &json!([held]), &st_no_a["state"], now).is_err());
 
         // Group text is never accepted through the prekey path.
-        let pk2 = new_prekey(&b, now, 3600).unwrap();
+        let pk2 = new_prekey(&b, now, 3600, false).unwrap();
         assert!(seal_extension(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
             group::CT_GROUP_TEXT, &unhex(&gid).unwrap(), vec![1], now, 600).is_err());
     }
@@ -2023,7 +2086,7 @@ mod tests {
         let mfa = manifest(&a, now).unwrap();
         let mfb = manifest(&b, now).unwrap();
         let mfc = manifest(&c, now).unwrap();
-        let pk = new_prekey(&b, now, 3600).unwrap();
+        let pk = new_prekey(&b, now, 3600, false).unwrap();
         let item = |x: &Json, mf: &Json, env: &Json| json!({
             "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
         });
@@ -2050,7 +2113,7 @@ mod tests {
         // Unknown call: refused.
         assert!(open_call(&a, &item(&b, &mfb, &answer["envelope"]), &json!([]), &json!([]), now).is_err());
         // An "offer" under the call key (no prekey) is refused.
-        let pk2 = new_prekey(&b, now, 3600).unwrap();
+        let pk2 = new_prekey(&b, now, 3600, false).unwrap();
         let replay_offer = seal_call(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
             &json!({ "call_id": call_id, "type": CALL_HANGUP, "secret": secret }), now, 90).unwrap();
         let h = open_call(&b, &item(&a, &mfa, &replay_offer["envelope"]), &json!([]), &calls, now).unwrap();

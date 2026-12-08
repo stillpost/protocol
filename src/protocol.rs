@@ -96,6 +96,10 @@ pub struct PeerMessage {
     pub recipient_account_id: Option<Vec<u8>>,
     pub recipient_device_id: Option<Vec<u8>>,
     pub message_id: Option<Vec<u8>>,
+    /// SPT/1.1 §7.3 (additive label 12): 1 = sealed to the recipient's
+    /// flagged last-resort prekey. Receivers show the reduced-secrecy
+    /// notice; senders that predate the section omit it.
+    pub last_resort: Option<u64>,
 }
 
 pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
@@ -134,6 +138,10 @@ pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
             pairs.push((Value::Uint(label), Value::Bytes(b.clone())));
         }
     }
+    // SPT/1.1 §7.3: the last-resort disclosure is a uint flag, not bytes.
+    if p.last_resort.unwrap_or(0) == 1 {
+        pairs.push((Value::Uint(12), Value::Uint(1)));
+    }
     cbor::encode(&Value::Map(pairs))
 }
 
@@ -152,6 +160,7 @@ pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
         recipient_account_id: m.map_get_uint(9).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         recipient_device_id: m.map_get_uint(10).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         message_id: m.map_get_uint(11).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        last_resort: m.map_get_uint(12).map(cbor::as_uint).transpose()?.or(None),
     })
 }
 
@@ -267,20 +276,67 @@ pub struct PrekeyRecord {
     pub spki: Vec<u8>,
     pub created_at: u64,
     pub expires_at: u64,
+    /// SPT/1.1 §7.1 (additive label 6): 1 = the flagged reusable
+    /// last-resort prekey; 0/absent = an ordinary one-time prekey.
+    pub last_resort: u64,
 }
 
 pub fn encode_prekey_record(p: &PrekeyRecord) -> Result<Vec<u8>> {
     if p.prekey_id.len() != 16 {
         bail!("protocol: prekey id must be 16 octets");
     }
-    cbor::encode(&Value::Map(vec![
+    let mut pairs = vec![
         (Value::Uint(0), Value::Bytes(p.account_id.clone())),
         (Value::Uint(1), Value::Bytes(p.device_id.clone())),
         (Value::Uint(2), Value::Bytes(p.prekey_id.clone())),
         (Value::Uint(3), Value::Bytes(p.spki.clone())),
         (Value::Uint(4), Value::Uint(p.created_at)),
         (Value::Uint(5), Value::Uint(p.expires_at)),
-    ]))
+    ];
+    // Label 6 is absent on ordinary prekeys, so 1.0 bytes are unchanged.
+    if p.last_resort == 1 {
+        pairs.push((Value::Uint(6), Value::Uint(1)));
+    }
+    cbor::encode(&Value::Map(pairs))
+}
+
+/// Decodes a prekey-record payload; tolerant of the label-6 absence
+/// (SPT/1.1 §7.1) and of unknown trailing labels (§30.3).
+pub fn parse_prekey_record(payload: &[u8]) -> Result<PrekeyRecord> {
+    let v = cbor::decode(payload)?;
+    let pairs = cbor::as_map(&v)?;
+    let get = |label: u64| -> Option<&Value> {
+        pairs.iter().find_map(|(k, v)| match k {
+            Value::Uint(l) if *l == label => Some(v),
+            _ => None,
+        })
+    };
+    let bytes = |label: u64| -> Result<Vec<u8>> {
+        let v = match get(label) {
+            Some(v) => v,
+            None => bail!("protocol: prekey record missing label {label}"),
+        };
+        cbor::as_bytes(v).map(|b| b.to_vec())
+    };
+    let uint = |label: u64| -> Result<u64> {
+        let v = match get(label) {
+            Some(v) => v,
+            None => bail!("protocol: prekey record missing label {label}"),
+        };
+        cbor::as_uint(v)
+    };
+    Ok(PrekeyRecord {
+        account_id: bytes(0)?,
+        device_id: bytes(1)?,
+        prekey_id: bytes(2)?,
+        spki: bytes(3)?,
+        created_at: uint(4)?,
+        expires_at: uint(5)?,
+        last_resort: match get(6) {
+            Some(v) => cbor::as_uint(v)?,
+            None => 0,
+        },
+    })
 }
 
 // ---------------------------------------------------------------------------
