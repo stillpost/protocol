@@ -71,9 +71,9 @@ in the frozen text changes meaning; the mapping is:
 | 2 | Capability framework | Draft |
 | 3 | Client upgrade and migration contract | Draft |
 | 4 | SPT-012 backup and recovery | Draft |
-| 5 | Device revocation | Reserved |
-| 6 | Manifest refresh | Reserved |
-| 7 | Last-resort delivery | Reserved |
+| 5 | Device revocation | Draft |
+| 6 | Manifest refresh | Draft |
+| 7 | Last-resort delivery | Draft |
 | 8 | Note-to-Self sync | Reserved |
 | 9 | Primary relay | Reserved |
 | 10 | Metadata padding | Reserved |
@@ -365,18 +365,22 @@ complete root-signed device manifest:
 | Part | Value |
 |---|---|
 | Auth | live device of the account on the receiving relay |
-| Request | `0` manifest COSE — the complete manifest, every device listed |
-| Response | empty |
+| Request | `0` array of manifest COSE — the complete set, one manifest per device, all at the same new epoch |
+| Response | `0` dropped (uint) — queued envelopes discarded on this relay |
 
-The manifest is the frozen §5.7 structure at a new epoch: the account root
-signs the full device list with statuses. A relay MUST verify the root
-signature, MUST require the epoch to be strictly greater than its stored
-value for the account (§5.3), and MUST reject a manifest whose status
-changes are not legal transitions (active → revoked; active → expired;
-revoked/expired devices never return to active without re-pairing through
-§17.1). A relay MUST NOT create, edit, or merge manifests itself, and MUST
-NOT accept a partial device list: the operation carries the whole manifest
-or none of it. Delta updates are out of scope for this version.
+The manifests are the frozen §5.7 structures, one per device, re-signed by
+the account root at a shared new epoch: "complete" means every device the
+relay knows of is represented, not that a new list format exists. A relay
+MUST verify each manifest's root signature, MUST require every manifest in
+the set to carry the same account ID and the same epoch, MUST require that
+epoch to be strictly greater than its stored value for the account (§5.3),
+MUST require that the set covers every device it currently holds for the
+account, and MUST reject a set whose status changes are not legal
+transitions (active → revoked; active → expired; revoked/expired devices
+never return to active without re-pairing through §17.1). A relay MUST NOT
+create, edit, or merge manifests itself, and MUST NOT accept a partial set:
+the operation carries every device's manifest or none of them. Delta
+updates are out of scope for this version.
 
 A manifest update may combine refresh (§6) with revocation in one epoch: an
 epoch that changes only validity values is a refresh; an epoch that changes
@@ -663,7 +667,7 @@ freezes. Codes are never reused.
 
 | Registry | Entry | Value |
 |---|---|---|
-| Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` manifest COSE (complete, root-signed); response `0` dropped (uint, queued envelopes discarded on this relay) |
+| Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` array of manifest COSE (one per device, same epoch); response `0` dropped (uint, queued envelopes discarded on this relay) |
 | Status code (additive to frozen C.3) | 21 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
 | Rate constant (§7.2) | — | 30 last-resort letters per hour per target device |
 
