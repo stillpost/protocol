@@ -386,17 +386,20 @@ complete root-signed device manifest:
 
 The manifests are the frozen §5.7 structures, one per device, re-signed by
 the account root at a shared new epoch: "complete" means every device the
-relay knows of is represented, not that a new list format exists. A relay
-MUST verify each manifest's root signature, MUST require every manifest in
-the set to carry the same account ID and the same epoch, MUST require that
-epoch to be strictly greater than its stored value for the account (§5.3),
-MUST require that the set covers every device it currently holds for the
-account, and MUST reject a set whose status changes are not legal
-transitions (active → revoked; active → expired; revoked/expired devices
-never return to active without re-pairing through §17.1). A relay MUST NOT
-create, edit, or merge manifests itself, and MUST NOT accept a partial set:
-the operation carries every device's manifest or none of them. Delta
-updates are out of scope for this version.
+relay currently holds as active is represented, not that a new list format
+exists. A relay MUST verify each manifest's root signature, MUST require
+every manifest in the set to carry the same account ID and the same epoch,
+MUST require that epoch to be strictly greater than its stored value for
+the account (§5.3), MUST require that the set covers every device it
+currently holds as active, and MUST reject a set whose status changes are
+not legal transitions (active → revoked; active → expired; revoked/expired
+devices never return to active without re-pairing through §17.1). A device
+the relay holds as revoked or expired MAY be absent from the set: the relay
+carries its stored status and manifest forward unchanged, so a client never
+needs to enumerate devices it can no longer see. A relay MUST NOT create,
+edit, or merge manifests itself, and MUST NOT accept a partial set of
+active devices: the operation carries every active device's manifest or
+none of them. Delta updates are out of scope for this version.
 
 A manifest update may combine refresh (§6) with revocation in one epoch: an
 epoch that changes only validity values is a refresh; an epoch that changes
