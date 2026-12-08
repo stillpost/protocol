@@ -106,6 +106,12 @@ pub fn parse_state(payload: &[u8]) -> Result<Json> {
         if acct.len() != 48 || sid.len() != 48 || host.is_empty() || user.is_empty() || role > ROLE_ADMIN {
             bail!("group: malformed member");
         }
+        // Member host/username are rendered to the user, so they must not
+        // carry control characters or bidi-override directives (a spoofing
+        // vector, not a display nicety). Mirrors profile::clean_text's rule.
+        if !member_text(host, 253) || !member_text(user, 64) {
+            bail!("group: malformed member");
+        }
         if !seen.insert(acct.to_vec()) {
             bail!("group: duplicate member");
         }
@@ -119,6 +125,15 @@ pub fn parse_state(payload: &[u8]) -> Result<Json> {
         "group_id": hex(&gid), "epoch": epoch, "prev_hash": prev.map(|p| hex(&p)),
         "name": name, "members": members, "created_at": cbor::as_uint(mget(&m, 5)?)?,
     }))
+}
+
+/// True when a member-supplied text field is short enough and free of
+/// control characters and bidi-override directives.
+fn member_text(v: &str, max: usize) -> bool {
+    !v.is_empty()
+        && v.len() <= max
+        && v.chars()
+            .all(|c| !(c.is_control() || ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)))
 }
 
 fn is_admin(state: &Json, account: &str) -> bool {
@@ -318,6 +333,16 @@ mod tests {
         assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "x", "created_at": 1, "members": [member(&a, 0)] })).is_err(), "needs an admin");
         assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "x", "created_at": 1, "members": [member(&a, 1), member(&a, 0)] })).is_err(), "duplicates");
         assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "evil\u{202E}", "created_at": 1, "members": [member(&a, 1)] })).is_err());
+        // Member host/username must reject control chars and bidi overrides.
+        let mut hostile = member(&a, 1);
+        hostile["host"] = json!("relay\u{1F}.test");
+        assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "x", "created_at": 1, "members": [hostile] })).is_err(), "control char in host");
+        let mut bidi = member(&a, 1);
+        bidi["username"] = json!("\u{202E}user");
+        assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "x", "created_at": 1, "members": [bidi] })).is_err(), "bidi override in username");
+        let mut long = member(&a, 1);
+        long["host"] = json!("a".repeat(254));
+        assert!(encode_state(&json!({ "group_id": g, "epoch": 0, "name": "x", "created_at": 1, "members": [long] })).is_err(), "overlong host");
     }
 
     #[test]
