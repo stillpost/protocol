@@ -72,6 +72,7 @@ pub fn status_name(s: u64) -> &'static str {
         23 => "QUEUE_FULL",
         24 => "TRANSFER_INCOMPLETE",
         25 => "TRANSFER_QUOTA",
+        26 => "TRANSFER_NOT_FOUND",
         27 => "PAIRING_NOT_FOUND",
         _ => "INTERNAL_ERROR",
     }
@@ -957,10 +958,15 @@ pub fn pairing_beacon_read(blob: &[u8], secret: &[u8]) -> Result<Json> {
     }))
 }
 
-/// Builds the new device's signed pairing request for the beacon. Accepts a
-/// bare device-key object (the unpaired case) or a full identity.
+/// Builds the new device's signed pairing request for the beacon. Accepts
+/// a bare device-key object (the unpaired case) or a full identity. The
+/// request is sealed under the pairing secret like the beacon itself: the
+/// relay knows only the beacon key (a hash of the secret), so without the
+/// seal it could deposit its own request and receive the account's root
+/// seed from an approving existing device.
 pub fn pairing_request_new(args: &Json, now: u64) -> Result<Json> {
     let keys = device_keys_from(args)?;
+    let secret = pairing_secret_bytes(args)?;
     let pairs = vec![
         (0, Value::Uint(PAIRING_VERSION)),
         (1, vbytes(keys.signing_spki.clone())),
@@ -969,14 +975,17 @@ pub fn pairing_request_new(args: &Json, now: u64) -> Result<Json> {
         (4, Value::Uint(now)),
     ];
     let blob = pairing_sign_map_with(&keys.sign, b"request", pairs, 5)?;
-    Ok(json!({ "request": hex(&blob) }))
+    Ok(json!({ "request": hex(&pairing_seal(&secret, &blob)?) }))
 }
 
-/// Verifies the new device's request on the existing device.
-pub fn pairing_request_read(blob: &[u8]) -> Result<Json> {
-    let m = cbor::decode(blob)?;
+/// Verifies the new device's request on the existing device. The seal is
+/// checked before anything is displayed: an unsealed or wrongly sealed
+/// blob is a relay-injected request, never a real one.
+pub fn pairing_request_read(blob: &[u8], secret: &[u8]) -> Result<Json> {
+    let plain = pairing_unseal(secret, blob)?;
+    let m = cbor::decode(&plain)?;
     let signing_spki = cbor::as_bytes(mget(&m, 1)?)?.to_vec();
-    let m = pairing_verify_map(blob, b"request", 5, &signing_spki)?;
+    let m = pairing_verify_map(&plain, b"request", 5, &signing_spki)?;
     if cbor::as_uint(mget(&m, 0)?)? != PAIRING_VERSION {
         bail!("client: unsupported pairing request version");
     }
@@ -1788,7 +1797,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "pairing_beacon_read" => pairing_beacon_read(&hx(args, "beacon")?, &pairing_secret_bytes(args)?),
         "pairing_identity_new" => pairing_identity_new(),
         "pairing_request_new" => pairing_request_new(args, now()?),
-        "pairing_request_read" => pairing_request_read(&hx(args, "request")?),
+        "pairing_request_read" => pairing_request_read(&hx(args, "request")?, &pairing_secret_bytes(args)?),
         "pairing_response_new" => pairing_response_new(
             &args["identity"],
             s(args, "username")?,
@@ -2058,10 +2067,15 @@ mod tests {
         // The new device makes fresh keys (without the root, which arrives
         // later) and a signed request.
         let fresh = pairing_identity_new().unwrap();
-        let req = pairing_request_new(&fresh, now).unwrap();
-        let seen = pairing_request_read(&hx(&req, "request").unwrap()).unwrap();
+        let req = pairing_request_new(&json!({ "identity": &fresh, "code": code }), now).unwrap();
+        let seen = pairing_request_read(&hx(&req, "request").unwrap(), &hx(&p, "secret").unwrap()).unwrap();
         assert_eq!(seen["signing_spki"], fresh["signing_spki"]);
         assert_eq!(seen["encryption_spki"], fresh["encryption_spki"]);
+        // A relay that knows only the beacon key cannot forge a request:
+        // an unsealed or differently sealed blob is refused outright.
+        let hostile = pairing_request_new(&json!({ "identity": &fresh, "code": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA" }), now).unwrap();
+        assert!(pairing_request_read(&hx(&hostile, "request").unwrap(), &hx(&p, "secret").unwrap()).is_err());
+        assert!(pairing_request_read(&hx(&req, "request").unwrap(), &hx(&other, "secret").unwrap()).is_err());
 
         // The existing device seals the root seed to the new device.
         let resp = pairing_response_new(&a, "alice", 1, &hx(&fresh, "encryption_spki").unwrap(), now).unwrap();

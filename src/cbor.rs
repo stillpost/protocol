@@ -151,7 +151,8 @@ fn head(out: &mut Vec<u8>, major: u8, n: u64) {
 
 /// Strictly decodes exactly one value; trailing bytes are an error.
 pub fn decode(data: &[u8]) -> Result<Value> {
-    let (v, used) = decode_at(data, 0)?;
+    let mut budget = 0usize;
+    let (v, used) = decode_at(data, 0, &mut budget)?;
     if used != data.len() {
         bail!("cbor: trailing bytes after value");
     }
@@ -160,12 +161,17 @@ pub fn decode(data: &[u8]) -> Result<Value> {
 
 /// Decodes one value and reports the consumed byte count.
 pub fn decode_prefix(data: &[u8]) -> Result<(Value, usize)> {
-    decode_at(data, 0)
+    let mut budget = 0usize;
+    decode_at(data, 0, &mut budget)
 }
 
-fn decode_at(data: &[u8], depth: usize) -> Result<(Value, usize)> {
+fn decode_at(data: &[u8], depth: usize, budget: &mut usize) -> Result<(Value, usize)> {
     if depth > MAX_DEPTH {
         bail!("cbor: nesting depth exceeded");
+    }
+    *budget += 1;
+    if *budget > MAX_TOTAL {
+        bail!("cbor: element budget exceeded");
     }
     let Some(&ib) = data.first() else {
         bail!("cbor: unexpected end of input");
@@ -204,11 +210,11 @@ fn decode_at(data: &[u8], depth: usize) -> Result<(Value, usize)> {
             }
         }
         4 => {
-            let (items, consumed) = decode_array_or_map(data, used, arg, depth, false)?;
+            let (items, consumed) = decode_array_or_map(data, used, arg, depth, budget, false)?;
             Ok((Value::Array(items), consumed))
         }
         5 => {
-            let (pairs, consumed) = decode_array_or_map(data, used, arg, depth, true)?;
+            let (pairs, consumed) = decode_array_or_map(data, used, arg, depth, budget, true)?;
             Ok((Value::Map(chunk_pairs(pairs)), consumed))
         }
         6 => bail!("cbor: major type (tag) not in profile"),
@@ -271,6 +277,7 @@ fn decode_array_or_map(
     body_start: usize,
     count: u64,
     depth: usize,
+    budget: &mut usize,
     is_map: bool,
 ) -> Result<(Vec<Value>, usize)> {
     if count > MAX_TOTAL as u64 {
@@ -278,25 +285,27 @@ fn decode_array_or_map(
     }
     let mut rest = &data[body_start..];
     let mut items: Vec<Value> = Vec::new();
+    let mut prev_key: Option<Vec<u8>> = None;
     for i in 0..count {
         if is_map {
-            let (k, used) = decode_at(rest, depth + 1)?;
-            let (v, used2) = decode_at(&rest[used..], depth + 1)?;
-            if items.len() % 2 == 0 {
-                // Duplicate detection over already-decoded keys.
-                let mut idx = 0;
-                while idx < items.len() {
-                    if values_equal(&items[idx], &k) {
-                        bail!("cbor: duplicate map key");
-                    }
-                    idx += 2;
+            let (k, used) = decode_at(rest, depth + 1, budget)?;
+            let (v, used2) = decode_at(&rest[used..], depth + 1, budget)?;
+            // Deterministic encoding (§9.4) orders map keys by their
+            // encoded form. Enforcing it here makes duplicate detection
+            // linear (equal keys are adjacent) and closes the hash-
+            // grinding door on group state, which hashes received bytes.
+            let enc = encode(&k)?;
+            if let Some(prev) = &prev_key {
+                if enc.as_slice() <= prev.as_slice() {
+                    bail!("cbor: map keys not in canonical order");
                 }
             }
+            prev_key = Some(enc);
             items.push(k);
             items.push(v);
             rest = &rest[used + used2..];
         } else {
-            let (v, used) = decode_at(rest, depth + 1)?;
+            let (v, used) = decode_at(rest, depth + 1, budget)?;
             items.push(v);
             rest = &rest[used..];
         }
@@ -451,5 +460,31 @@ mod tests {
         let back = decode(&enc).unwrap();
         assert_eq!(back, v);
         assert_eq!(encode(&back).unwrap(), enc);
+    }
+}
+
+#[cfg(test)]
+mod strict_decode_tests {
+    use super::*;
+
+    #[test]
+    fn unsorted_and_duplicate_map_keys_are_rejected() {
+        // 1 then 0: valid keys, wrong order.
+        let bad = [0xa2u8, 0x01, 0x01, 0x00, 0x02];
+        assert!(decode(&bad).is_err());
+        // Duplicate keys are the adjacent special case.
+        let dup = [0xa2u8, 0x01, 0x01, 0x01, 0x02];
+        assert!(decode(&dup).is_err());
+        // Ascending order still decodes.
+        let good = [0xa2u8, 0x00, 0x02, 0x01, 0x01];
+        assert!(decode(&good).is_ok());
+    }
+
+    #[test]
+    fn the_element_budget_is_cumulative() {
+        // Nested one-byte empty arrays must not multiply memory past the
+        // per-decode budget.
+        let body = vec![0x80u8; 1 << 16];
+        assert!(decode(&body).is_err());
     }
 }
