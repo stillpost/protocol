@@ -127,7 +127,23 @@ reused; a retired code remains reserved forever.
   the client MUST stop using the corresponding service and treat its local
   state for that service as dormant, not deleted.
 
-### 2.4 Conformance vectors
+### 2.4 Display in registry terms
+
+A client that shows a relay's protocol posture to the user — during
+relay trust, in relay details, or in an About screen — MUST render it in
+the registry's formal terms: the wire identifier `SPT/1` (§2 of the frozen
+specification), followed by one badge per advertised capability code using
+the code's registry name from A.6 (`NOTE_TO_SELF_SYNC`,
+`DEVICE_REVOCATION`, `PRIMARY_RELAY`). Unrecognised codes are rendered as
+`capability <n>` or omitted, never as an invented feature name. Where the
+client also states what it will use on this relay, that line is the
+intersection of the capabilities the client implements and the set the
+descriptor advertises, in the same formal terms; when the intersection is
+empty the client states `SPT/1` alone. Informal feature names, marketing
+labels, and version strings other than `SPT/1` MUST NOT appear in these
+badges.
+
+### 2.5 Conformance vectors
 
 Registered in both reference repositories and synced by the conformance
 script: (a) a descriptor carrying label 12 with codes `[1, 2, 3]`, decoded
@@ -479,8 +495,8 @@ When a relay's stored manifest for the acting device's account is expired:
 - the relay MUST still accept `MANIFEST_UPDATE` (the refresh itself),
   regardless of how long the account has lapsed;
 - the relay MAY reject every other authenticated operation with the new
-  status `MANIFEST_EXPIRED` (Appendix A.5, code 27; additive to the frozen
-  C.3, which ends at 26; codes never reused).
+  status `MANIFEST_EXPIRED` (Appendix A.5, code 28; additive to the frozen
+  C.3, which ends at 27; codes never reused).
 
 This makes the frozen validity model self-healing. A client that returns
 after any lapse — hours or months — can always publish a fresh manifest and
@@ -668,7 +684,7 @@ freezes. Codes are never reused.
 | Registry | Entry | Value |
 |---|---|---|
 | Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` array of manifest COSE (one per device, same epoch); response `0` dropped (uint, queued envelopes discarded on this relay) |
-| Status code (additive to frozen C.3, which ends at 26) | 27 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
+| Status code (additive to frozen C.3, which ends at 27) | 28 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
 | Rate constant (§7.2) | — | 30 last-resort letters per hour per target device |
 
 ### A.6 Last-resort labels (§7)
