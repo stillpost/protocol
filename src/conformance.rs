@@ -336,15 +336,23 @@ fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
 /// implementation must verify and decode.
 fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
     let server_id = crypto::fingerprint(root_spki);
-    let d = protocol::Descriptor {
-        version: 1, server_id: server_id.clone(), root_spki: root_spki.to_vec(),
-        service_signing_spki: sign_spki.to_vec(), service_encryption_spki: enc_spki.to_vec(),
-        sequence: 1, issued_at: CREATED, expires_at: CREATED + 7 * 86400,
-        base_url: "https://relay.example.test".into(), extensions: vec![],
-        profile: None, vapid_public_key: String::new(), capabilities: vec![],
+    // SPECIFICATION-1.1 §1.4: the frozen vector (capabilities absent) plus two
+    // 1.1 vectors: codes [1,2,3] and codes with values a client must ignore.
+    let mk = |caps: &[u64]| -> Result<Vec<u8>> {
+        let d = protocol::Descriptor {
+            version: 1, server_id: server_id.clone(), root_spki: root_spki.to_vec(),
+            service_signing_spki: sign_spki.to_vec(), service_encryption_spki: enc_spki.to_vec(),
+            sequence: 1, issued_at: CREATED, expires_at: CREATED + 7 * 86400,
+            base_url: "https://relay.example.test".into(), extensions: vec![],
+            profile: None, vapid_public_key: String::new(), capabilities: caps.to_vec(),
+        };
+        Ok(cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?)
     };
-    let cose = cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
-    Ok(json!({ "descriptor_cose": hex(&cose), "server_id": hex(&server_id), "base_url": "https://relay.example.test" }))
+    Ok(json!({
+        "descriptor_cose": hex(&mk(&[])?), "server_id": hex(&server_id), "base_url": "https://relay.example.test",
+        "capabilities_cose": hex(&mk(&[1, 2, 3])?), "capabilities": [1, 2, 3],
+        "capabilities_unknown_cose": hex(&mk(&[1, 2, 3, 99, 200])?), "capabilities_unknown": [1, 2, 3, 99, 200],
+    }))
 }
 
 /// Control-framing vector (Appendix C.1/C.2): the control wrapper around a
@@ -545,6 +553,25 @@ fn verify_descriptor_vector(j: &Json) -> Result<()> {
         || desc.base_url != d["base_url"].as_str().unwrap_or("x")
         || desc.expires_at <= CREATED {
         bail!("descriptor: fields do not match the vector");
+    }
+    // SPECIFICATION-1.1 §1.4: capability vectors, when present.
+    let verify_caps = |cc: &str, want: &[u64]| -> Result<()> {
+        let s1 = cose::parse(&unhex(cc)?)?;
+        let desc = protocol::parse_descriptor(&s1.payload)?;
+        let root = crypto::parse_mldsa_spki(&desc.root_spki)?;
+        s1.verify(&root, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+        if desc.capabilities != want {
+            bail!("descriptor: capability codes do not match the vector");
+        }
+        Ok(())
+    };
+    if let Some(cc) = d["capabilities_cose"].as_str() {
+        verify_caps(cc, &[1, 2, 3])?;
+    }
+    if let Some(cu) = d["capabilities_unknown_cose"].as_str() {
+        // Unknown codes decode fine and are carried; consuming them is the
+        // client's job (§1.3: ignore what you do not implement).
+        verify_caps(cu, &[1, 2, 3, 99, 200])?;
     }
     Ok(())
 }
