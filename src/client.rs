@@ -392,6 +392,7 @@ pub fn verify_descriptor(descriptor_hex: &str, now: u64) -> Result<Json> {
     Ok(json!({
         "server_id": hex(&d.server_id),
         "root_fingerprint": hex(&d.server_id),
+        "version": d.version,
         "service_signing_spki": hex(&d.service_signing_spki),
         "service_encryption_spki": hex(&d.service_encryption_spki),
         "base_url": d.base_url, "sequence": d.sequence,

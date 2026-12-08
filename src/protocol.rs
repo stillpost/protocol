@@ -224,6 +224,9 @@ pub fn encode_prekey_record(p: &PrekeyRecord) -> Result<Vec<u8>> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Descriptor {
+    /// Major protocol version (label 0). Minor versions never live here:
+    /// they negotiate through capabilities (label 12).
+    pub version: u64,
     pub server_id: Vec<u8>,
     pub root_spki: Vec<u8>,
     pub service_signing_spki: Vec<u8>,
@@ -246,7 +249,8 @@ pub struct Descriptor {
 
 pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
     let m = decode_map(payload)?;
-    if get_uint(&m, 0)? != 1 {
+    let version = get_uint(&m, 0)?;
+    if version != 1 {
         bail!("protocol: unsupported descriptor version");
     }
     let mut extensions = Vec::new();
@@ -278,6 +282,7 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
         }
     }
     Ok(Descriptor {
+        version,
         profile,
         // Web-push wake-ups (§15.7): absent on relays that do not ping.
         vapid_public_key: m.map_get_uint(11).map(|v| cbor::as_text(v).map(String::from).unwrap_or_default()).unwrap_or_default(),
