@@ -5,6 +5,10 @@ cryptographic core that seals and opens letters, verifies device manifests
 and profiles, derives safety codes, and runs the conformance vectors that
 keep every implementation of the protocol honest.
 
+The rendered, versioned specification is published at
+[stillpost.dev/spec/v1/](https://stillpost.dev/spec/v1/) — this repository
+is its single source of truth.
+
 Everything here is library code with no network and no storage of its own.
 The [relay](https://github.com/stillpost/relay) moves sealed envelopes and
 never reads them; the [web client](https://github.com/stillpost/client-web)
