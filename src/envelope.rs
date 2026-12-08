@@ -69,10 +69,15 @@ impl Envelope {
         if self.expires_at <= self.created_at {
             bail!("envelope: expires_at must be after created_at");
         }
-        let device = self.sender_account_id.is_some() && self.sender_device_id.is_some();
+        let device = self.sender_account_id.is_some() || self.sender_device_id.is_some();
         let server = self.sender_server_id.is_some();
         if device == server {
             bail!("envelope: exactly one sender principal form must be present");
+        }
+        // A partial device sender (account without device or the reverse),
+        // or a server sender carrying stray device labels, must not pass.
+        if device && !(self.sender_account_id.is_some() && self.sender_device_id.is_some()) {
+            bail!("envelope: a device sender requires both account and device IDs");
         }
         if device && (!len_is(&self.sender_account_id, 48) || !len_is(&self.sender_device_id, 16)) {
             bail!("envelope: device sender fields have wrong length");
@@ -80,7 +85,7 @@ impl Envelope {
         if server && !len_is(&self.sender_server_id, 48) {
             bail!("envelope: sender_server_id must be 48 octets");
         }
-        if self.recipient_account_id.is_none()
+	if self.recipient_account_id.is_none()
             && self.recipient_device_id.is_none()
             && self.recipient_server_id.is_none()
         {
@@ -232,5 +237,75 @@ mod tests {
         let mut dual = env.clone();
         dual.sender_server_id = Some(vec![5; 48]);
         assert!(build(&dual, &sk).is_err());
+    }
+}
+
+#[cfg(test)]
+mod principal_form_tests {
+    use super::*;
+    use crate::crypto;
+
+    fn base() -> Envelope {
+        Envelope {
+            class: Class::PeerMessage,
+            message_id: vec![0u8; 16],
+            request_id: None,
+            sender_account_id: None,
+            sender_device_id: None,
+            sender_server_id: None,
+            recipient_account_id: Some(vec![1u8; 48]),
+            recipient_device_id: None,
+            recipient_server_id: None,
+            sequence: None,
+            created_at: 1000,
+            expires_at: 2000,
+            cms: vec![1, 2, 3],
+        }
+    }
+
+    #[test]
+    fn partial_and_mixed_sender_principals_are_rejected() {
+        // Account ID without a device ID is not a sender form.
+        let mut e = base();
+        e.sender_account_id = Some(vec![2u8; 48]);
+        assert!(e.validate().is_err());
+        // Device ID without an account ID is not a sender form.
+        let mut e = base();
+        e.sender_device_id = Some(vec![3u8; 16]);
+        assert!(e.validate().is_err());
+        // A server sender must not carry stray device-principal labels.
+        let mut e = base();
+        e.sender_account_id = Some(vec![2u8; 48]);
+        e.sender_server_id = Some(vec![4u8; 48]);
+        assert!(e.validate().is_err());
+        // A complete device sender remains valid.
+        let mut e = base();
+        e.sender_account_id = Some(vec![2u8; 48]);
+        e.sender_device_id = Some(vec![3u8; 16]);
+        assert!(e.validate().is_ok());
+        // Recipient forms: account(+device) and account(+server) are both
+        // legitimate — the latter names an account hosted at another relay.
+        let mut e = base();
+        e.recipient_server_id = Some(vec![4u8; 48]);
+        assert!(e.validate().is_err());
+    }
+
+    #[test]
+    fn round_trip_preserves_principal_forms() {
+        let sk = crypto::mldsa_from_seed(&[7u8; 32]).unwrap();
+        for sender in [
+            (Some(vec![2u8; 48]), Some(vec![3u8; 16]), None),
+            (None, None, Some(vec![4u8; 48])),
+        ] {
+            let mut e = base();
+            e.sender_account_id = sender.0.clone();
+            e.sender_device_id = sender.1.clone();
+            e.sender_server_id = sender.2.clone();
+            let blob = build(&e, &sk).unwrap();
+            let (back, _) = open(&blob).unwrap();
+            assert_eq!(back.sender_account_id, sender.0);
+            assert_eq!(back.sender_device_id, sender.1);
+            assert_eq!(back.sender_server_id, sender.2);
+        }
     }
 }

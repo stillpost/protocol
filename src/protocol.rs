@@ -89,6 +89,13 @@ pub struct PeerMessage {
     /// Extension payload (label 6): deterministic CBOR defined by the
     /// content type's registered extension (§32.1).
     pub body: Option<Vec<u8>>,
+    /// Inner identity binding (§12.1), additive labels 7..11. Older
+    /// senders omit them; a recipient checks them when present.
+    pub sender_account_id: Option<Vec<u8>>,
+    pub sender_device_id: Option<Vec<u8>>,
+    pub recipient_account_id: Option<Vec<u8>>,
+    pub recipient_device_id: Option<Vec<u8>>,
+    pub message_id: Option<Vec<u8>>,
 }
 
 pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
@@ -114,6 +121,19 @@ pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
     if let Some(b) = &p.body {
         pairs.push((Value::Uint(6), Value::Bytes(b.clone())));
     }
+    // Identity labels ride last so encoders that predate them produce
+    // byte-identical output.
+    for (label, v) in [
+        (7u64, &p.sender_account_id),
+        (8, &p.sender_device_id),
+        (9, &p.recipient_account_id),
+        (10, &p.recipient_device_id),
+        (11, &p.message_id),
+    ] {
+        if let Some(b) = v {
+            pairs.push((Value::Uint(label), Value::Bytes(b.clone())));
+        }
+    }
     cbor::encode(&Value::Map(pairs))
 }
 
@@ -127,7 +147,52 @@ pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
         attachment_manifest: m.map_get_uint(4).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         reply_to: m.map_get_uint(5).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         body: m.map_get_uint(6).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        sender_account_id: m.map_get_uint(7).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        sender_device_id: m.map_get_uint(8).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        recipient_account_id: m.map_get_uint(9).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        recipient_device_id: m.map_get_uint(10).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        message_id: m.map_get_uint(11).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
     })
+}
+
+/// Binds the decrypted payload to the verified outer envelope: when the
+/// sender wrote identity labels, they must agree with the signature chain
+/// and the routing fields (§12.1, §12.3). Absent labels are tolerated so
+/// letters from senders that predate the labels still open.
+pub fn check_peer_binding(
+    pm: &PeerMessage,
+    sender_account: &[u8],
+    sender_device: &[u8],
+    recipient_account: &[u8],
+    recipient_device: &[u8],
+    message_id: &[u8],
+) -> Result<()> {
+    if let Some(a) = &pm.sender_account_id {
+        if a != sender_account {
+            bail!("protocol: inner sender account does not match the outer signature");
+        }
+    }
+    if let Some(d) = &pm.sender_device_id {
+        if d != sender_device {
+            bail!("protocol: inner sender device does not match the outer signature");
+        }
+    }
+    if let Some(a) = &pm.recipient_account_id {
+        if a != recipient_account {
+            bail!("protocol: inner recipient account does not match the routing");
+        }
+    }
+    if let Some(d) = &pm.recipient_device_id {
+        if d != recipient_device {
+            bail!("protocol: inner recipient device does not match the routing");
+        }
+    }
+    if let Some(m) = &pm.message_id {
+        if m != message_id {
+            bail!("protocol: inner message id does not match the envelope");
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -297,4 +362,34 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
         extensions,
         capabilities,
     })
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn inner_identity_labels_round_trip_and_bind() {
+        let pm = PeerMessage {
+            conversation_id: vec![1u8; 48],
+            content_type: PEER_CONTENT_TEXT,
+            created_at: 42,
+            text: Some("hi".into()),
+            sender_account_id: Some(vec![2u8; 48]),
+            sender_device_id: Some(vec![3u8; 16]),
+            recipient_account_id: Some(vec![4u8; 48]),
+            recipient_device_id: Some(vec![5u8; 16]),
+            message_id: Some(vec![6u8; 16]),
+            ..Default::default()
+        };
+        let bytes = encode_peer_message(&pm).unwrap();
+        let back = parse_peer_message(&bytes).unwrap();
+        assert_eq!(back.sender_account_id, Some(vec![2u8; 48]));
+        assert_eq!(back.message_id, Some(vec![6u8; 16]));
+        check_peer_binding(&back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).unwrap();
+        // Any mismatch is a rejection; absence is tolerated for old senders.
+        assert!(check_peer_binding(&back, &[9u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).is_err());
+        assert!(check_peer_binding(&back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[9u8; 16]).is_err());
+        check_peer_binding(&PeerMessage::default(), &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).unwrap();
+    }
 }

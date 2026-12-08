@@ -1179,15 +1179,24 @@ fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> R
 fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
+    let device = hx(to, "device_id")?;
     let conv = pm.conversation_id.clone();
-    let payload = protocol::encode_peer_message(pm)?;
-    let prekey = hx(to, "prekey_spki")?;
-    let ek = crypto::parse_mlkem_spki(&prekey)?;
-    let cms_der = cms::encrypt(&payload, &crypto::fingerprint(&prekey), &ek)?;
+    // The message ID is chosen first so it can be written into the inner
+    // payload as an identity binding (§12.1).
     let message_id = match fixed_id {
         Some(mid) => mid.to_vec(),
         None => crypto::random_vec(16)?,
     };
+    let mut pm = pm.clone();
+    pm.sender_account_id = Some(id.account_id.clone());
+    pm.sender_device_id = Some(id.device_id.clone());
+    pm.recipient_account_id = Some(recipient.clone());
+    pm.recipient_device_id = Some(device.clone());
+    pm.message_id = Some(message_id.clone());
+    let payload = protocol::encode_peer_message(&pm)?;
+    let prekey = hx(to, "prekey_spki")?;
+    let ek = crypto::parse_mlkem_spki(&prekey)?;
+    let cms_der = cms::encrypt(&payload, &crypto::fingerprint(&prekey), &ek)?;
     let env = Envelope {
         class: Class::PeerMessage,
         message_id: message_id.clone(),
@@ -1196,7 +1205,7 @@ fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, f
         sender_device_id: Some(id.device_id.clone()),
         sender_server_id: None,
         recipient_account_id: Some(recipient),
-        recipient_device_id: Some(hx(to, "device_id")?),
+        recipient_device_id: Some(device),
         recipient_server_id: hx_opt(to, "server_id")?,
         sequence: None,
         created_at: now,
@@ -1240,6 +1249,14 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
         bail!("client: no local one-time prekey matches this message");
     };
     let pm = protocol::parse_peer_message(&payload)?;
+    protocol::check_peer_binding(
+        &pm,
+        &sender_account,
+        env.sender_device_id.as_deref().unwrap_or(&[]),
+        &id.account_id,
+        &id.device_id,
+        &env.message_id,
+    )?;
     match pm.content_type {
         protocol::PEER_CONTENT_TEXT | protocol::PEER_CONTENT_ATTACHMENT => {
             if pm.conversation_id != crypto::conversation_id(&id.account_id, &sender_account)? {
@@ -1515,7 +1532,8 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
     if env.class != Class::PeerMessage {
         bail!("client: not a peer message");
     }
-    let sender_device = hex(env.sender_device_id.as_deref().unwrap_or(&[]));
+    let sender_device_raw = env.sender_device_id.clone().unwrap_or_default();
+    let sender_device = hex(&sender_device_raw);
     if cms::recipient_kind(&env.cms)? != "kek" {
         bail!("client: not a group-encrypted message");
     }
@@ -1538,6 +1556,7 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
     let (mk, advanced) = group::receive_key(chain, iter)?;
     let payload = cms::decrypt_kek(&env.cms, &mk)?;
     let pm = protocol::parse_peer_message(&payload)?;
+    protocol::check_peer_binding(&pm, &sender_account, &sender_device_raw, &id.account_id, &id.device_id, &env.message_id)?;
     if pm.content_type != group::CT_GROUP_TEXT || hex(&pm.conversation_id) != chain["group_id"].as_str().unwrap_or("") {
         bail!("client: group text does not belong to this chain's group");
     }

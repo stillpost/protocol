@@ -17,6 +17,8 @@
 
 use std::cell::RefCell;
 use std::ffi::{c_char, CStr, CString};
+use crate::Error;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
 /// ABI revision. Bump on any change to signatures or semantics here.
@@ -123,7 +125,14 @@ pub unsafe extern "C" fn sp_call(
             return 1;
         }
     };
-    match crate::client::call(&method, &parsed) {
+    // A panic crossing the FFI boundary aborts the host process; any panic
+    // raised on attacker-supplied bytes is reported as an error instead.
+    let result = catch_unwind(AssertUnwindSafe(|| crate::client::call(&method, &parsed)));
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(_) => Err(Error::new("ffi: internal panic while processing input")),
+    };
+    match outcome {
         Ok(v) => match CString::new(v.to_string()) {
             Ok(s) => {
                 *out_json = s.into_raw();
@@ -178,7 +187,14 @@ pub unsafe extern "C" fn sp_call_bin(
     } else {
         std::slice::from_raw_parts(data, data_len)
     };
-    match crate::client::call_bin(&method, &parsed, slice) {
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        crate::client::call_bin(&method, &parsed, slice)
+    }));
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(_) => Err(Error::new("ffi: internal panic while processing input")),
+    };
+    match outcome {
         Ok(v) => {
             let mut boxed = v.into_boxed_slice();
             let ptr = boxed.as_mut_ptr();

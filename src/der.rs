@@ -151,6 +151,10 @@ pub fn parse(data: &[u8]) -> Result<(Node, &[u8])> {
     if l == 0x80 {
         bail!("der: indefinite length not permitted");
     }
+    if ib & 0x1f == 0x1f {
+        // Tag 31 signals the high-tag-number form, which DER forbids.
+        bail!("der: high-tag-number form not permitted");
+    }
     if l & 0x80 != 0 {
         let n = (l & 0x7f) as usize;
         if n > 4 || data.len() < 2 + n {
@@ -160,7 +164,19 @@ pub fn parse(data: &[u8]) -> Result<(Node, &[u8])> {
         for i in 0..n {
             v = (v << 8) | data[2 + i] as usize;
         }
-        if v < 128 {
+        // A long form must use the minimal number of octets: 0..256 takes
+        // one, 256..65536 two, and so on. This rejects both padded encodings
+        // such as 82 00 80 and values under 128 that have no long form.
+        let min_octets = if v < 256 {
+            1
+        } else if v < 65536 {
+            2
+        } else if v < (1 << 24) {
+            3
+        } else {
+            4
+        };
+        if n != min_octets {
             bail!("der: non-minimal length");
         }
         l = v;
@@ -270,5 +286,25 @@ mod tests {
         assert!(kids[0].is_oid("2.16.840.1.101.3.4.3.19"));
         assert!(kids[0].is_alg_id("2.16.840.1.101.3.4.3.19") == false); // raw OID node, not AlgID
         assert_eq!(kids[1].uint().unwrap(), 32);
+    }
+}
+
+#[cfg(test)]
+mod minimal_length_tests {
+    use super::*;
+
+    #[test]
+    fn non_minimal_long_forms_are_rejected() {
+        // 82 00 80 encodes 128 in a two-octet length; the minimal form is 81 80.
+        assert!(parse(&[0x02, 0x82, 0x00, 0x80, 0x01, 0x2A]).is_err());
+        // Any value under 128 in a long form has no minimal justification.
+        assert!(parse(&[0x02, 0x81, 0x05, 0x2A]).is_err());
+        // The genuinely minimal forms still decode.
+        let one = { let mut v = vec![0x02, 0x81, 0x80]; v.extend(std::iter::repeat_n(0u8, 128)); v };
+        assert!(parse(&one).is_ok());
+        let two = { let mut v = vec![0x02, 0x82, 0x01, 0x00]; v.extend(std::iter::repeat_n(0u8, 256)); v };
+        assert!(parse(&two).is_ok());
+        // Tag 31 (high-tag-number form) is never legal in DER.
+        assert!(parse(&[0x1F, 0x02, 0x01, 0x2A]).is_err());
     }
 }

@@ -185,10 +185,13 @@ fn decode_at(data: &[u8], depth: usize) -> Result<(Value, usize)> {
             Ok((Value::NInt(-1 - arg as i64), used))
         }
         2 | 3 => {
-            let n = arg as usize;
-            if data.len() < used + n {
+            // The length is checked against the remaining bytes BEFORE any
+            // arithmetic: `used + n` can wrap, and on 32-bit targets `arg as
+            // usize` can truncate, so the comparison below must be in u64.
+            if arg > (data.len() - used) as u64 {
                 bail!("cbor: truncated string");
             }
+            let n = arg as usize;
             let payload = &data[used..used + n];
             used += n;
             if major == 2 {
@@ -365,6 +368,26 @@ fn v_kind(v: &Value) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hostile_string_lengths_are_rejected_not_fatal() {
+        // A length header near the address-space limit must not wrap the
+        // bounds arithmetic or truncate on 32-bit targets: the five-octet
+        // 0x1A form carries 0xFFFFFFFF, which fits no slice here.
+        for header in [
+            &[0x5A, 0xFF, 0xFF, 0xFF, 0xFF][..],   // major 2, u32 length
+            &[0x5B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF][..], // u64
+            &[0x7A, 0xFF, 0xFF, 0xFF, 0xFF][..],   // major 3, u32 length
+            &[0x58, 0xFF][..],                     // major 2, u8 length
+        ] {
+            let mut blob = header.to_vec();
+            blob.extend_from_slice(&[0u8; 8]);
+            assert!(decode(&blob).is_err(), "{:?} must error, not panic", header);
+        }
+        // A wrapped sum must never produce an in-bounds slice either.
+        let blob = [0x5B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFB];
+        assert!(decode(&blob).is_err());
+    }
 
     #[test]
     fn deterministic_map_ordering() {
