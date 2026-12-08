@@ -8,7 +8,7 @@ use crate::{bail, Result};
 pub const PEER_CONTENT_TEXT: u64 = 1;
 /// Attachment letter (§14): manifest in label 4, optional caption in label 3.
 pub const PEER_CONTENT_ATTACHMENT: u64 = 2;
-/// Device mirror (§15.8): one device of an account shares its conversation
+/// Device mirror (§15.9): one device of an account shares its conversation
 /// state with the account's other devices. The body is opaque to the relay;
 /// the conversation ID is all zeroes, which no real conversation can have.
 pub const PEER_CONTENT_DEVICE_MIRROR: u64 = 5;
@@ -303,13 +303,37 @@ pub struct Descriptor {
     pub extensions: Vec<u64>,
     /// Profile policy (§31.5): (any key, keys, max bytes). None = defaults.
     pub profile: Option<(bool, Vec<String>, u64)>,
-    /// Web-push VAPID public key (§15.7, base64url). Empty when the relay
+    /// Web-push VAPID public key (§20, base64url). Empty when the relay
     /// does not send wake-up pings.
     pub vapid_public_key: String,
     /// Optional relay services (label 12), uint64 codes; 1..63 fixed by the
     /// specification series, 64 upward extension-assigned. Empty = none.
     /// Code 1 is reserved for the Note-to-Self sync service.
     pub capabilities: Vec<u64>,
+}
+
+/// Serialises the descriptor payload (before COSE signing), mirroring the
+/// relay's `EncodeDescriptor`: labels 0-9 always, 10-12 only when set.
+pub fn encode_descriptor(d: &Descriptor) -> Result<Vec<u8>> {
+    let mut pairs = vec![
+        (Value::Uint(0), Value::Uint(d.version)),
+        (Value::Uint(1), Value::Bytes(d.server_id.clone())),
+        (Value::Uint(2), Value::Bytes(d.root_spki.clone())),
+        (Value::Uint(3), Value::Bytes(d.service_signing_spki.clone())),
+        (Value::Uint(4), Value::Bytes(d.service_encryption_spki.clone())),
+        (Value::Uint(5), Value::Uint(d.sequence)),
+        (Value::Uint(6), Value::Uint(d.issued_at)),
+        (Value::Uint(7), Value::Uint(d.expires_at)),
+        (Value::Uint(8), Value::Text(d.base_url.clone())),
+        (Value::Uint(9), Value::Array(d.extensions.iter().map(|e| Value::Uint(*e)).collect())),
+    ];
+    if !d.vapid_public_key.is_empty() {
+        pairs.push((Value::Uint(11), Value::Text(d.vapid_public_key.clone())));
+    }
+    if !d.capabilities.is_empty() {
+        pairs.push((Value::Uint(12), Value::Array(d.capabilities.iter().map(|c| Value::Uint(*c)).collect())));
+    }
+    cbor::encode(&Value::Map(pairs))
 }
 
 pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
@@ -349,7 +373,7 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
     Ok(Descriptor {
         version,
         profile,
-        // Web-push wake-ups (§15.7): absent on relays that do not ping.
+        // Web-push wake-ups (§20): absent on relays that do not ping.
         vapid_public_key: m.map_get_uint(11).map(|v| cbor::as_text(v).map(String::from).unwrap_or_default()).unwrap_or_default(),
         server_id: get_bytes(&m, 1)?,
         root_spki: get_bytes(&m, 2)?,

@@ -203,7 +203,7 @@ fn ident(j: &Json) -> Result<Ident> {
 }
 
 /// The per-device half of an identity. A device that has not been paired yet
-/// holds these keys but not the account root, so the bootstrap step (§18.3)
+/// holds these keys but not the account root, so the bootstrap step (§17.1)
 /// works on this shape alone.
 struct DeviceKeys {
     sign: SignKey,
@@ -238,7 +238,7 @@ fn device_keys_from(args: &Json) -> Result<DeviceKeys> {
 /// the account root and therefore its account ID; a device still waiting to be
 /// provisioned has only its own keys, so it presents a placeholder account
 /// (the relay does not check it for PAIRING_READ/PAIRING_WRITE, and seals the
-/// reply to whatever was presented) until it learns the real one (§18.3).
+/// reply to whatever was presented) until it learns the real one (§17.1).
 struct Sender {
     sign: SignKey,
     enc: crypto::DecapKey,
@@ -509,7 +509,7 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
         OP_SUBSCRIBE | OP_ICE_SERVERS => map(vec![]),
         OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
-        // §15.7: an absent subscription document removes it.
+        // §20: an absent subscription document removes it.
         OP_PUSH_REGISTER => match body.get("subscription").and_then(Json::as_str) {
             Some(sub) if !sub.trim().is_empty() => map(vec![(0, vbytes(sub.as_bytes().to_vec()))]),
             _ => map(vec![]),
@@ -631,7 +631,7 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                         "encryption_spki": mbytes(d, 2)?,
                         "prekey_id": d.map_get_uint(3).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                         "prekey_spki": d.map_get_uint(4).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
-                        // This device's own root-signed manifest (§10.4), so a
+                        // This device's own root-signed manifest (§5.7), so a
                         // pairing device can read the account's current epoch.
                         "manifest": d.map_get_uint(5).map(|v| cbor::as_bytes(v).map(hex)).transpose()?,
                     }));
@@ -715,7 +715,7 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
 }
 
 // ---------------------------------------------------------------------------
-// Device pairing and provisioning (§18.3, §10.4)
+// Device pairing and provisioning (§17.1, §5.7)
 //
 // The pairing secret (160 random bits) travels out of band as a QR code or
 // a typed code. The relay only ever sees H(secret) as a lookup key and
@@ -727,7 +727,7 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
 const PAIRING_VERSION: u64 = 1;
 const PAIRING_DOMAIN: &[u8] = b"Stillpost SPT/1 pairing";
 // The sealed documents embed an ML-DSA-87 public key and signature plus an
-// ML-KEM-1024 public key, so several kilobytes are expected (§18.3).
+// ML-KEM-1024 public key, so several kilobytes are expected (§17.1).
 const PAIRING_MAX_BLOB: usize = 16384;
 
 const B32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -902,7 +902,7 @@ pub fn pairing_key(args: &Json) -> Result<Json> {
 
 /// Fresh per-device keys for a device that is not paired yet. The account
 /// root arrives later, sealed inside the pairing response; until then these
-/// keys sign the request and receive that response (§18.3).
+/// keys sign the request and receive that response (§17.1).
 pub fn pairing_identity_new() -> Result<Json> {
     let (ss, es, dev) = (
         crypto::random_vec(32)?,
@@ -1082,7 +1082,7 @@ pub fn device_identity_seeded(args: &Json) -> Result<Json> {
 }
 
 /// Root-signed manifest at an explicit epoch; the new device uses the
-/// account's current epoch + 1 (§10.4).
+/// account's current epoch + 1 (§17.1).
 pub fn manifest_at(id_j: &Json, epoch: u64, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let payload = protocol::encode_manifest(&Manifest {
@@ -1785,7 +1785,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             s(args, "request_id")?,
             s(args, "blob")?,
         ),
-        // Device pairing and provisioning (§18.3, §10.4).
+        // Device pairing and provisioning (§17.1, §5.7).
         "pairing_new" => pairing_new(),
         "pairing_key" => pairing_key(args),
         "pairing_beacon_new" => pairing_beacon_new(

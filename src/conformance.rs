@@ -158,8 +158,12 @@ pub fn generate() -> Result<Json> {
     let wrong_aad = cose::sign(&ak.sign, &kid, &s1.payload, b"Stillpost SPT/1 Wrong", crypto::CONTENT_TYPE)?;
 
     let (att, kek, call) = extras_generate()?;
+    let descriptor = descriptor_vector(&ak.root, &root_spki, &sign_spki, &enc_spki)?;
+    let control = control_vector(&root_spki, &sign_spki, &enc_spki)?;
+    let handle_probe = handle_probe_vector(&enc_spki)?;
     Ok(json!({
         "attachment": att, "kek_cms": kek, "call_signal": call,
+        "descriptor": descriptor, "control_framing": control, "handle_probe": handle_probe,
         "generator": "rust",
         "a": a, "b": b,
         "b_prekey": {"seed": hex(&pk_seed), "spki": hex(&pk_spki), "ski": hex(&pk_ski)},
@@ -328,6 +332,60 @@ fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
     })
 }
 
+/// Relay-descriptor vector (§7.3, Appendix C.6): root-signed COSE the other
+/// implementation must verify and decode.
+fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
+    let server_id = crypto::fingerprint(root_spki);
+    let d = protocol::Descriptor {
+        version: 1, server_id: server_id.clone(), root_spki: root_spki.to_vec(),
+        service_signing_spki: sign_spki.to_vec(), service_encryption_spki: enc_spki.to_vec(),
+        sequence: 1, issued_at: CREATED, expires_at: CREATED + 7 * 86400,
+        base_url: "https://relay.example.test".into(), extensions: vec![],
+        profile: None, vapid_public_key: String::new(), capabilities: vec![],
+    };
+    let cose = cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+    Ok(json!({ "descriptor_cose": hex(&cose), "server_id": hex(&server_id), "base_url": "https://relay.example.test" }))
+}
+
+/// Control-framing vector (Appendix C.1/C.2): the control wrapper around a
+/// REGISTER request body, byte-identical across implementations.
+fn control_vector(root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
+    let dev = vec![0xA5u8; 16];
+    let mf = protocol::encode_manifest(&Manifest {
+        account_id: vec![], device_id: dev.clone(),
+        signing_fingerprint: crypto::fingerprint(sign_spki),
+        encryption_fingerprint: crypto::fingerprint(enc_spki),
+        created_at: CREATED, epoch: 1, status: 0,
+        valid_from: CREATED, valid_until: CREATED + 7 * 86400, label: None,
+    })?;
+    let body = Value::Map(vec![
+        (Value::Uint(0), Value::Text("fixture".into())),
+        (Value::Uint(1), Value::Bytes(root_spki.to_vec())),
+        (Value::Uint(2), Value::Bytes(dev.clone())),
+        (Value::Uint(3), Value::Bytes(sign_spki.to_vec())),
+        (Value::Uint(4), Value::Bytes(enc_spki.to_vec())),
+        (Value::Uint(5), Value::Bytes(mf)),
+        (Value::Uint(8), Value::Array(vec![])),
+    ]);
+    let wire = protocol::encode_control(client::OP_REGISTER, body)?;
+    let (op, _) = protocol::parse_control(&wire)?;
+    if op != client::OP_REGISTER {
+        bail!("control: op code mismatch");
+    }
+    Ok(json!({ "register_request": hex(&wire), "op": client::OP_REGISTER }))
+}
+
+/// Handle-probe vector (§8.2): the HANDLE_CHECK request wrapped in the
+/// control frame.
+fn handle_probe_vector(enc_spki: &[u8]) -> Result<Json> {
+    let body = Value::Map(vec![
+        (Value::Uint(0), Value::Bytes(enc_spki.to_vec())),
+        (Value::Uint(1), Value::Text("fixture-handle".into())),
+    ]);
+    let wire = protocol::encode_control(client::OP_HANDLE_CHECK, body)?;
+    Ok(json!({ "request": hex(&wire), "handle": "fixture-handle" }))
+}
+
 fn extras_generate() -> Result<(Json, Json, Json)> {
     let mut att = json!({
         "file_key": hex(&crypto::random_vec(32)?), "nonce_prefix": hex(&crypto::random_vec(8)?),
@@ -465,6 +523,57 @@ fn extras_verify(j: &Json) -> Result<()> {
     }
     if cms::decrypt_kek(&blob, &client::call_signal_key(&crypto::random_vec(32)?)?).is_ok() {
         bail!("call: opened under another call's key");
+    }
+    verify_descriptor_vector(j)?;
+    verify_control_vector(j)?;
+    verify_handle_probe_vector(j)?;
+    Ok(())
+}
+
+/// Appendix C vectors: descriptor, control framing, handle probe.
+fn verify_descriptor_vector(j: &Json) -> Result<()> {
+    let d = j.get("descriptor").ok_or_else(|| Error::new("descriptor: vector missing"))?;
+    let blob = unhex(d["descriptor_cose"].as_str().unwrap_or(""))?;
+    let s1 = cose::parse(&blob)?;
+    let desc = protocol::parse_descriptor(&s1.payload)?;
+    let root = crypto::parse_mldsa_spki(&desc.root_spki)?;
+    s1.verify(&root, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+    if crypto::fingerprint(&desc.root_spki) != desc.server_id {
+        bail!("descriptor: server ID does not match its root key");
+    }
+    if hex(&desc.server_id) != d["server_id"].as_str().unwrap_or("")
+        || desc.base_url != d["base_url"].as_str().unwrap_or("x")
+        || desc.expires_at <= CREATED {
+        bail!("descriptor: fields do not match the vector");
+    }
+    Ok(())
+}
+
+fn verify_control_vector(j: &Json) -> Result<()> {
+    let c = j.get("control_framing").ok_or_else(|| Error::new("control-framing: vector missing"))?;
+    let wire = unhex(c["register_request"].as_str().unwrap_or(""))?;
+    let (op, body) = protocol::parse_control(&wire)?;
+    if op != client::OP_REGISTER || op != c["op"].as_u64().unwrap_or(u64::MAX) {
+        bail!("control-framing: op code differs");
+    }
+    let m = cbor::as_map(&body)?;
+    if !m.iter().any(|(k, _)| *k == Value::Uint(8)) {
+        bail!("control-framing: register body lost its prekey array");
+    }
+    Ok(())
+}
+
+fn verify_handle_probe_vector(j: &Json) -> Result<()> {
+    let c = j.get("handle_probe").ok_or_else(|| Error::new("handle-probe: vector missing"))?;
+    let wire = unhex(c["request"].as_str().unwrap_or(""))?;
+    let (op, body) = protocol::parse_control(&wire)?;
+    if op != client::OP_HANDLE_CHECK {
+        bail!("handle-probe: wrong op code");
+    }
+    let m = cbor::as_map(&body)?;
+    let handle = cbor::as_text(m.iter().find(|(k, _)| *k == Value::Uint(1)).map(|(_, v)| v).ok_or_else(|| Error::new("handle-probe: handle missing"))?)?;
+    if handle != c["handle"].as_str().unwrap_or("x") {
+        bail!("handle-probe: handle differs");
     }
     Ok(())
 }
