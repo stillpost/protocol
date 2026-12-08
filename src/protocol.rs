@@ -238,6 +238,10 @@ pub struct Descriptor {
     /// Web-push VAPID public key (§15.7, base64url). Empty when the relay
     /// does not send wake-up pings.
     pub vapid_public_key: String,
+    /// Optional relay services (label 12), uint64 codes; 1..63 fixed by the
+    /// specification series, 64 upward extension-assigned. Empty = none.
+    /// Code 1 is reserved for the Note-to-Self sync service.
+    pub capabilities: Vec<u64>,
 }
 
 pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
@@ -267,6 +271,12 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
             Some((any, list, max))
         }
     };
+    let mut capabilities = Vec::new();
+    if let Some(v) = m.map_get_uint(12) {
+        for c in cbor::as_array(v)? {
+            capabilities.push(cbor::as_uint(c)?);
+        }
+    }
     Ok(Descriptor {
         profile,
         // Web-push wake-ups (§15.7): absent on relays that do not ping.
@@ -280,5 +290,6 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
         expires_at: get_uint(&m, 7)?,
         base_url: get_text(&m, 8)?,
         extensions,
+        capabilities,
     })
 }

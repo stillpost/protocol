@@ -21,6 +21,7 @@ pub mod group;
 pub mod attachment;
 pub mod conformance;
 pub mod client;
+pub mod version;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 pub mod wasm;

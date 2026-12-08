@@ -396,6 +396,7 @@ pub fn verify_descriptor(descriptor_hex: &str, now: u64) -> Result<Json> {
         "service_encryption_spki": hex(&d.service_encryption_spki),
         "base_url": d.base_url, "sequence": d.sequence,
         "issued_at": d.issued_at, "expires_at": d.expires_at, "extensions": d.extensions,
+        "capabilities": d.capabilities,
         "profile_policy": match &d.profile {
             Some((any, keys, max)) => json!({ "any_key": any, "keys": keys, "max_bytes": max }),
             None => json!({ "any_key": false, "keys": [], "max_bytes": 4096 }),
