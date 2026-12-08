@@ -1,14 +1,15 @@
 #!/bin/sh
-# Builds the Stillpost landing site (overview, clients, privacy, and the
-# published SPT/1 and SPT/1.1 specifications). The protocol repository is
-# the single source of truth for everything here. The rendered output goes
-# to landing/public; when a relay checkout sits beside this one, it is also
-# synced into relay/internal/landing/spec for the relay to embed and serve
-# at stillpost.dev — until SPT/1.1's DNS discovery (relay relocation) lets
-# the landing move to its own host.
+# Renders the landing site (overview sources + published SPT/1 and
+# SPT/1.1 specifications) with ssg. Output goes to landing/public — the
+# exact layout the relay's handler serves (spec pages at the top level,
+# mounted under the /spec/ prefix). Generated inputs (site/v1*/index.md)
+# and output are never committed.
 #
-# Usage: scripts/build-landing.sh
-# Requires the ssg binary (github.com/isworking/ssg); set SSG=... to override.
+# Usage: scripts/build-landing.sh [spec-output-dir]
+#   With no argument, syncs into a sibling relay checkout's embed dir.
+#   With an argument, renders there instead (the relay's Docker build
+#   calls this with its internal/landing/spec path).
+# Requires the ssg binary (github.com/isworking/ssg v1.0.1); set SSG=... to override.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -48,11 +49,14 @@ rm -rf landing/public
 # that layout needs (spec pages nested under /spec/, the hand-written
 # overview page at /); until then this is the single layout.
 
-# Sync into a sibling relay checkout, if one is present, for embedding.
-RELAY_LANDING="../relay/internal/landing"
-if [ -d "$RELAY_LANDING" ]; then
-	rm -rf "$RELAY_LANDING/spec"
-	cp -R landing/public/. "$RELAY_LANDING/spec"/
-	echo "build-landing: synced into $RELAY_LANDING/spec"
+DEST="${1:-}"
+if [ -z "$DEST" ] && [ -d ../relay ]; then
+	DEST="../relay/internal/landing/spec"
+fi
+if [ -n "$DEST" ]; then
+	rm -rf "$DEST"
+	mkdir -p "$DEST"
+	cp -R landing/public/. "$DEST"/
+	echo "build-landing: wrote $DEST"
 fi
 echo "build-landing: wrote landing/public"

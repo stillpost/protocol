@@ -1,3 +1,6 @@
 /target
 .vercel
 .env*
+landing/site/v1/
+landing/site/v1.1/
+landing/public/
