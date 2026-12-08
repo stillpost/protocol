@@ -162,8 +162,10 @@ pub fn generate() -> Result<Json> {
     let control = control_vector(&root_spki, &sign_spki, &enc_spki)?;
     let handle_probe = handle_probe_vector(&enc_spki)?;
     let backup = backup_vector()?;
+    let spt1_1 = spt1_1_vector(&a, &ak)?;
     Ok(json!({
         "attachment": att, "kek_cms": kek, "call_signal": call,
+        "spt1_1": spt1_1,
         "descriptor": descriptor, "control_framing": control, "handle_probe": handle_probe,
         "backup": backup,
         "generator": "rust",
@@ -569,6 +571,7 @@ fn extras_verify(j: &Json) -> Result<()> {
     verify_control_vector(j)?;
     verify_handle_probe_vector(j)?;
     verify_backup_vector(j)?;
+    verify_spt1_1_vector(j)?;
     Ok(())
 }
 
@@ -680,6 +683,133 @@ fn verify_handle_probe_vector(j: &Json) -> Result<()> {
     let handle = cbor::as_text(m.iter().find(|(k, _)| *k == Value::Uint(1)).map(|(_, v)| v).ok_or_else(|| Error::new("handle-probe: handle missing"))?)?;
     if handle != c["handle"].as_str().unwrap_or("x") {
         bail!("handle-probe: handle differs");
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// SPT/1.1 vectors: MANIFEST_UPDATE set, flagged prekey record, flagged
+// peer message (Appendix A.5/A.6; sections 5-7).
+// ---------------------------------------------------------------------------
+
+/// SPT/1.1 §5.1: a complete manifest set (one root-signed manifest per
+/// device, same epoch) with one device refreshed and one revoked, plus a
+/// flagged last-resort prekey record (§7.1) and a peer message marked
+/// with label 12 (§7.2). Byte shapes both implementations must agree on.
+fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
+    let account_id = hexfield(&json!({"a": a}), &["a", "account_id"])?;
+    let sign_spki = unhex(a["signing_spki"].as_str().unwrap_or(""))?;
+    let enc_spki = unhex(a["encryption_spki"].as_str().unwrap_or(""))?;
+    let root_spki = crypto::mldsa_spki(&ak.root);
+    let dev1 = vec![0xA1u8; 16];
+    let dev2 = vec![0xA2u8; 16];
+    const EPOCH: u64 = 9;
+    let valid_until = CREATED + 30 * 86400;
+
+    let entry = |device: &[u8], status: u64| -> Json {
+        json!({
+            "device_id": hex(device),
+            "status": status,
+            "signing_fingerprint": hex(&crypto::fingerprint(&sign_spki)),
+            "encryption_fingerprint": hex(&crypto::fingerprint(&enc_spki)),
+            "created_at": CREATED,
+        })
+    };
+    let entries = json!([entry(&dev1, 0), entry(&dev2, 1)]);
+    // The identity JSON needs a device_id for the per-device half; the
+    // fixture device A1 is that device.
+    let a_dev = json!({ "root_seed": a["root_seed"], "sign_seed": a["sign_seed"], "enc_seed": a["enc_seed"], "device_id": hex(&dev1) });
+    let set = client::manifest_update(&a_dev, &entries, EPOCH, CREATED, 30 * 86400)?;
+
+    // Flagged last-resort prekey record: label 6 = 1.
+    let flagged = client::new_prekey(&a_dev, CREATED, 90 * 86400, true)?;
+    let ordinary = client::new_prekey(&a_dev, CREATED, 7 * 86400, false)?;
+
+    // Peer message with label 12 (last-resort flag).
+    let a_id = account_id.clone();
+    let conv = crypto::conversation_id(&a_id, &vec![0xB2u8; 48])?;
+    let pm = protocol::encode_peer_message(&protocol::PeerMessage {
+        conversation_id: conv,
+        content_type: protocol::PEER_CONTENT_TEXT,
+        created_at: CREATED,
+        text: Some("last-resort".into()),
+        ..Default::default()
+    })?;
+    // Set the flag post-hoc: rebuild with the field set.
+    let mut decoded = cbor::decode(&pm)?;
+    if let Value::Map(pairs) = &mut decoded {
+        pairs.push((Value::Uint(12), Value::Uint(1)));
+    }
+    let flagged_pm = cbor::encode(&decoded)?;
+
+    Ok(json!({
+        "manifest_update": {
+            "epoch": EPOCH,
+            "valid_until": valid_until,
+            "root_spki": hex(&root_spki),
+            "manifests": set["manifests"],
+            "statuses": [0, 1],
+        },
+        "prekey_flag": {
+            "flagged": flagged["record"],
+            "ordinary": ordinary["record"],
+            "signing_spki": hex(&sign_spki),
+        },
+        "peer_message_last_resort": hex(&flagged_pm),
+    }))
+}
+
+
+
+/// Verifies the SPT/1.1 vectors (§5-§7 wire shapes).
+fn verify_spt1_1_vector(j: &Json) -> Result<()> {
+    let v = j.get("spt1_1").ok_or_else(|| Error::new("spt1_1: vector missing"))?;
+
+    // Complete manifest set: two manifests, same epoch, statuses [0, 1].
+    let mu = v.get("manifest_update").ok_or_else(|| Error::new("spt1_1: manifest_update missing"))?;
+    let root = crypto::parse_mldsa_spki(&unhex(mu["root_spki"].as_str().unwrap_or(""))?)?;
+    let manifests = mu["manifests"].as_array().ok_or_else(|| Error::new("spt1_1: manifests missing"))?;
+    if manifests.len() != 2 {
+        bail!("spt1_1: manifest set must hold two devices");
+    }
+    let mut statuses = vec![];
+    for m in manifests {
+        let blob = unhex(m.as_str().unwrap_or(""))?;
+        let s1 = cose::parse(&blob)?;
+        s1.verify(&root, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+        let mf = protocol::parse_manifest(&s1.payload)?;
+        if mf.epoch != mu["epoch"].as_u64().unwrap_or(0) {
+            bail!("spt1_1: manifest epoch does not match the vector");
+        }
+        if mf.valid_until != mu["valid_until"].as_u64().unwrap_or(0) {
+            bail!("spt1_1: manifest validity does not match the vector");
+        }
+        statuses.push(mf.status);
+    }
+    if statuses != vec![0, 1] {
+        bail!("spt1_1: manifest statuses must be [active, revoked]");
+    }
+
+    // Flagged prekey record carries label 6 = 1; the ordinary record omits
+    // it. Both verify under the device signing key carried in the vector.
+    let pf = v.get("prekey_flag").ok_or_else(|| Error::new("spt1_1: prekey_flag missing"))?;
+    let sign_pub = crypto::parse_mldsa_spki(&unhex(pf["signing_spki"].as_str().unwrap_or(""))?)?;
+    for (name, want) in [("flagged", 1u64), ("ordinary", 0u64)] {
+        let blob = unhex(pf[name].as_str().unwrap_or(""))?;
+        let s1 = cose::parse(&blob)?;
+        s1.verify(&sign_pub, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+        let rec = protocol::parse_prekey_record(&s1.payload)?;
+        if rec.last_resort != want {
+            bail!("spt1_1: prekey record {name} label 6 mismatch");
+        }
+    }
+
+    // Peer message label 12 = 1.
+    let pm = protocol::parse_peer_message(&unhex(
+        v["peer_message_last_resort"].as_str().unwrap_or(""),
+    )?)?;
+    if pm.last_resort != Some(1) {
+        bail!("spt1_1: peer message label 12 must be 1");
     }
     Ok(())
 }
