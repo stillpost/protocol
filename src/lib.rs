@@ -19,6 +19,7 @@ pub mod protocol;
 pub mod profile;
 pub mod group;
 pub mod attachment;
+pub mod backup;
 pub mod conformance;
 pub mod client;
 pub mod version;

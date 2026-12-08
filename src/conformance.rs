@@ -161,9 +161,11 @@ pub fn generate() -> Result<Json> {
     let descriptor = descriptor_vector(&ak.root, &root_spki, &sign_spki, &enc_spki)?;
     let control = control_vector(&root_spki, &sign_spki, &enc_spki)?;
     let handle_probe = handle_probe_vector(&enc_spki)?;
+    let backup = backup_vector()?;
     Ok(json!({
         "attachment": att, "kek_cms": kek, "call_signal": call,
         "descriptor": descriptor, "control_framing": control, "handle_probe": handle_probe,
+        "backup": backup,
         "generator": "rust",
         "a": a, "b": b,
         "b_prekey": {"seed": hex(&pk_seed), "spki": hex(&pk_spki), "ski": hex(&pk_ski)},
@@ -355,6 +357,37 @@ fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8],
     }))
 }
 
+/// SPT-012 vector (SPECIFICATION-1.1 §4.8): fixed-salt/nonce containers, the
+/// phrase round-trip, and the payload — byte-identical across implementations.
+fn backup_vector() -> Result<Json> {
+    const PASSPHRASE: &[u8] = b"correct horse battery staple";
+    let entropy = [0xABu8; 32];
+    let phrase = crate::backup::phrase_from_seed(&entropy)?;
+    let payload = json!({
+        "state_version": 1,
+        "account": {"account_id": hex(&vec![0xA1u8; 48]), "root_spki": hex(&vec![0xA2u8; 44]), "manifest_epoch": 7},
+        "contacts": [
+            {"account_id": hex(&vec![0xB1u8; 48]), "root_spki": hex(&vec![0xB2u8; 44]), "addresses": {"relay.example.test": "sam"}, "nickname": "Sam", "verified": 1, "blocked": 0},
+        ],
+        "settings": {"appearance.theme": "mocha", "compression.target_kib": 512},
+        "conversations_meta": [
+            {"address": "sam@relay.example.test", "kind": 1, "ttl": 86400, "pinned": 1, "last_read": 42},
+        ],
+        "groups": [],
+    });
+    let salt = [0x11u8; 16];
+    let nonce = [0x22u8; 12];
+    use crate::backup::{build_container_sealed, PROFILE_PASSPHRASE, PROFILE_SEED};
+    let c_seed = build_container_sealed(PROFILE_SEED, &entropy, &payload, CREATED, Some(3), &salt, &nonce)?;
+    let c_pass = build_container_sealed(PROFILE_PASSPHRASE, PASSPHRASE, &payload, CREATED, None, &salt, &nonce)?;
+    Ok(json!({
+        "entropy": hex(&entropy), "phrase": phrase,
+        "passphrase": String::from_utf8_lossy(PASSPHRASE),
+        "container_seed": hex(&c_seed), "container_passphrase": hex(&c_pass),
+        "payload": payload, "created": CREATED, "generation": 3,
+    }))
+}
+
 /// Control-framing vector (Appendix C.1/C.2): the control wrapper around a
 /// REGISTER request body, byte-identical across implementations.
 fn control_vector(root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
@@ -535,6 +568,7 @@ fn extras_verify(j: &Json) -> Result<()> {
     verify_descriptor_vector(j)?;
     verify_control_vector(j)?;
     verify_handle_probe_vector(j)?;
+    verify_backup_vector(j)?;
     Ok(())
 }
 
@@ -572,6 +606,51 @@ fn verify_descriptor_vector(j: &Json) -> Result<()> {
         // Unknown codes decode fine and are carried; consuming them is the
         // client's job (§1.3: ignore what you do not implement).
         verify_caps(cu, &[1, 2, 3, 99, 200])?;
+    }
+    Ok(())
+}
+
+/// SPECIFICATION-1.1 §4.8: SPT-012 phrase round-trip, container decode,
+/// and the negatives.
+fn verify_backup_vector(j: &Json) -> Result<()> {
+    let b = j.get("backup").ok_or_else(|| Error::new("backup: vector missing"))?;
+    let entropy = unhex(b["entropy"].as_str().unwrap_or(""))?;
+    if crate::backup::phrase_from_seed(&entropy)? != b["phrase"].as_str().unwrap_or("") {
+        bail!("backup: phrase does not match the vector");
+    }
+    let seed = crate::backup::seed_from_phrase(b["phrase"].as_str().unwrap_or(""))?;
+    if hex(&seed) != b["entropy"].as_str().unwrap_or("") {
+        bail!("backup: phrase round-trip changed the seed");
+    }
+    let payload = &b["payload"];
+    let (p, m) = crate::backup::open_container(&unhex(b["container_seed"].as_str().unwrap_or(""))?, &entropy)?;
+    if p != *payload {
+        bail!("backup: seed-profile container payload mismatch");
+    }
+    if m["profile"] != json!(1) || m["gen"] != json!(3) {
+        bail!("backup: seed-profile container meta mismatch");
+    }
+    let (p2, m2) = crate::backup::open_container(
+        &unhex(b["container_passphrase"].as_str().unwrap_or(""))?,
+        b"correct horse battery staple",
+    )?;
+    if p2 != *payload {
+        bail!("backup: passphrase-profile container payload mismatch");
+    }
+    if m2["profile"] != json!(2) {
+        bail!("backup: passphrase-profile container meta mismatch");
+    }
+    // Negatives: wrong secrets, and a tampered header byte.
+    if crate::backup::open_container(&unhex(b["container_seed"].as_str().unwrap_or(""))?, b"nope").is_ok() {
+        bail!("backup: wrong seed must fail");
+    }
+    if crate::backup::open_container(&unhex(b["container_passphrase"].as_str().unwrap_or(""))?, b"nope").is_ok() {
+        bail!("backup: wrong passphrase must fail");
+    }
+    let mut tampered = unhex(b["container_seed"].as_str().unwrap_or(""))?;
+    tampered[6] ^= 0x01; // inside the CBOR header
+    if crate::backup::open_container(&tampered, &entropy).is_ok() {
+        bail!("backup: tampered header must fail");
     }
     Ok(())
 }

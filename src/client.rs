@@ -1831,7 +1831,44 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         // acknowledge (discard) one that failed verification.
         "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?.0.message_id))),
         "open_peer" => open_peer(&args["identity"], &args["item"], &args["prekeys"], now()?),
+        // SPT-012 (SPECIFICATION-1.1 §4): recovery phrase and container.
+        "backup_phrase_from_seed" => {
+            Ok(json!({ "phrase": crate::backup::phrase_from_seed(&hx(args, "seed")?)? }))
+        }
+        "backup_seed_from_phrase" => {
+            let seed = crate::backup::seed_from_phrase(s(args, "phrase")?)?;
+            Ok(json!({ "seed": hex(&seed) }))
+        }
+        "backup_write" => {
+            let profile = u(args, "profile")?;
+            let secret = backup_secret(profile, args)?;
+            let container = crate::backup::build_container(
+                profile,
+                &secret,
+                &args["payload"],
+                now()?,
+                args.get("generation").and_then(Json::as_u64),
+            )?;
+            Ok(json!({ "container": hex(&container) }))
+        }
+        "backup_open" => {
+            let bytes = hx(args, "container")?;
+            let (header, _) = crate::backup::peek_profile(&bytes)?;
+            let secret = backup_secret(header, args)?;
+            let (payload, meta) = crate::backup::open_container(&bytes, &secret)?;
+            Ok(json!({ "payload": payload, "meta": meta }))
+        }
         _ => bail!("client: unknown method {method}"),
+    }
+}
+
+/// The container secret per profile: the 32-octet root seed (hex) for the
+/// seed profile, the passphrase text for the passphrase profile.
+fn backup_secret(profile: u64, args: &Json) -> Result<Vec<u8>> {
+    match profile {
+        crate::backup::PROFILE_SEED => hx(args, "seed"),
+        crate::backup::PROFILE_PASSPHRASE => Ok(s(args, "passphrase")?.as_bytes().to_vec()),
+        _ => bail!("backup: unknown profile {profile}"),
     }
 }
 
