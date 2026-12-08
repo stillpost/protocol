@@ -479,8 +479,8 @@ When a relay's stored manifest for the acting device's account is expired:
 - the relay MUST still accept `MANIFEST_UPDATE` (the refresh itself),
   regardless of how long the account has lapsed;
 - the relay MAY reject every other authenticated operation with the new
-  status `MANIFEST_EXPIRED` (Appendix A.5, code 21; additive to the frozen
-  C.3, codes never reused).
+  status `MANIFEST_EXPIRED` (Appendix A.5, code 27; additive to the frozen
+  C.3, which ends at 26; codes never reused).
 
 This makes the frozen validity model self-healing. A client that returns
 after any lapse — hours or months — can always publish a fresh manifest and
@@ -668,7 +668,7 @@ freezes. Codes are never reused.
 | Registry | Entry | Value |
 |---|---|---|
 | Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` array of manifest COSE (one per device, same epoch); response `0` dropped (uint, queued envelopes discarded on this relay) |
-| Status code (additive to frozen C.3) | 21 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
+| Status code (additive to frozen C.3, which ends at 26) | 27 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
 | Rate constant (§7.2) | — | 30 last-resort letters per hour per target device |
 
 ### A.6 Last-resort labels (§7)
