@@ -4,10 +4,14 @@ Copyright 2026 The Stillpost Authors
 This repository holds the SPT/1 protocol core, its specification and the
 cross-implementation conformance vectors. It is licensed under the Apache
 License 2.0 (see LICENSE): other clients and independent implementations
-of SPT/1 may use it freely, with the Apache patent grant.
+of SPT/1 and its SPT/1.1 continuation (see SPECIFICATION-1.1.md) may use
+it freely, with the Apache patent grant.
 
 The relay implementation is licensed separately under AGPLv3; see
 github.com/stillpost/relay.
 
 Third-party software keeps its own licences. Direct dependencies are MIT,
-BSD, ISC or Apache-2.0 (RustCrypto, wasm-bindgen and friends).
+BSD, ISC or Apache-2.0 (RustCrypto, wasm-bindgen and friends). The
+vendored BIP-39 English wordlist (src/wordlist, used for the SPT/1.1
+recovery phrase) is MIT-licensed; credit the Bitcoin BIP-39 authors; see
+src/wordlist/README.md.

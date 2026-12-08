@@ -20,6 +20,11 @@ the protocol that must not drift between implementations.
 - `SPECIFICATION.md` — the SPT/1 protocol. This is the normative
   document: what a relay must accept, what a client must seal, and what
   every implementation is held to by the conformance vectors.
+- `SPECIFICATION-1.1.md` — the SPT/1.1 continuation (draft): backup and
+  recovery (SPT-012), device revocation, and the other additive
+  capabilities the 1.0 freeze statement reserves. It structurally
+  mirrors the 1.0 document and is published alongside it at
+  [stillpost.dev/spec/v1.1/](https://stillpost.dev/spec/v1.1/).
 - `src/` — the crate: CBOR, COSE, CMS, envelopes, prekeys, groups, calls,
   pairing, profiles, attachments.
 - `tests/` — conformance tests against the vectors in `testvectors/`.
