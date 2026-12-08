@@ -5,8 +5,7 @@
 **Specification series:** `SPT-001` through `SPT-018`, continued  
 **Version:** 1.1  
 **Status:** Draft 1.1  
-**Date:** 8 December 2026  
-**Codename (public lane label):** Boletus
+**Date:** 8 December 2026
 
 This document is the SPT/1.1 continuation specification. It is **strictly
 additive** on top of the frozen SPT/1 specification ("Frozen 1.0", 8 December
