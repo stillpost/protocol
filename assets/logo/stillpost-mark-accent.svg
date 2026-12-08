@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Stillpost mark, single-accent cut: the engraved postmark drawn in one
+       colour. Everything inherits currentColor, so inlined uses follow the
+       surrounding text colour; standalone renders fall back to black.
+       Same geometry as stillpost-mark.svg; the dot is colourless here. -->
+  <g fill="none" stroke="currentColor" stroke-linecap="round">
+    <path d="M336 210 C 366 196, 396 224, 426 210 S 486 196, 516 210" opacity="1"/>
+    <path d="M336 256 C 366 242, 396 270, 426 256 S 486 242, 516 256" opacity="0.72"/>
+    <path d="M336 302 C 366 288, 396 316, 426 302 S 486 288, 516 302" opacity="0.46"/>
+    <circle cx="172" cy="256" r="156" stroke-width="7" stroke-dasharray="0.5 17" opacity="0.85"/>
+    <circle cx="172" cy="256" r="138" stroke-width="6" stroke-dasharray="0.5 21" opacity="0.5"/>
+    <circle cx="172" cy="256" r="114" stroke-width="28"/>
+    <circle cx="172" cy="256" r="76" stroke-width="10" opacity="0.55"/>
+    <circle cx="172" cy="256" r="32" fill="currentColor" stroke="none"/>
+  </g>
+</svg>

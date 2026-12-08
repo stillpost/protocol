@@ -1,18 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Stillpost mark: a postmark. One ring, one seal, three waves.
-       Canonical vector; the raster beside it is an export. -->
+  <!-- Stillpost mark: a postmark, engraved cut. Two dotted cancellation
+       rings, a seal, three waves of fading ink. Canonical vector; the
+       raster beside it is an export. -->
   <rect x="8" y="8" width="496" height="496" rx="112" fill="#F7F7F5"/>
 
-  <!-- cancellation waves, clipped by the card -->
   <clipPath id="card"><rect x="8" y="8" width="496" height="496" rx="112"/></clipPath>
-  <g clip-path="url(#card)" fill="none" stroke="#232746" stroke-width="15" stroke-linecap="round">
-    <path d="M318 214 C 356 200, 392 228, 430 214 S 500 200, 522 214"/>
-    <path d="M318 256 C 356 242, 392 270, 430 256 S 500 242, 522 256"/>
-    <path d="M318 298 C 356 284, 392 312, 430 298 S 500 284, 522 298"/>
+
+  <!-- cancellation waves, ink fading as it leaves the seal -->
+  <g clip-path="url(#card)" fill="none" stroke="#232746" stroke-width="13" stroke-linecap="round">
+    <path d="M336 210 C 366 196, 396 224, 426 210 S 486 196, 516 210" opacity="1"/>
+    <path d="M336 256 C 366 242, 396 270, 426 256 S 486 242, 516 256" opacity="0.72"/>
+    <path d="M336 302 C 366 288, 396 316, 426 302 S 486 288, 516 302" opacity="0.46"/>
   </g>
 
-  <!-- the seal: outer ring, inner ring, teal dot -->
-  <circle cx="188" cy="256" r="128" fill="none" stroke="#232746" stroke-width="44"/>
-  <circle cx="188" cy="256" r="88" fill="none" stroke="#7A8194" stroke-width="13"/>
-  <circle cx="188" cy="256" r="40" fill="#2E8B7A"/>
+  <!-- the seal: two dotted cancellation rings, main ring, inner ring, teal dot -->
+  <g clip-path="url(#card)">
+    <circle cx="172" cy="256" r="156" fill="none" stroke="#232746" stroke-width="7"
+            stroke-linecap="round" stroke-dasharray="0.5 17" opacity="0.85"/>
+    <circle cx="172" cy="256" r="138" fill="none" stroke="#232746" stroke-width="6"
+            stroke-linecap="round" stroke-dasharray="0.5 21" opacity="0.5"/>
+    <circle cx="172" cy="256" r="114" fill="none" stroke="#232746" stroke-width="28"/>
+    <circle cx="172" cy="256" r="76" fill="none" stroke="#7A8194" stroke-width="10"/>
+    <circle cx="172" cy="256" r="32" fill="#2E8B7A"/>
+  </g>
 </svg>
