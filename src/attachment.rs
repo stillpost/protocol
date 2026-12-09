@@ -50,7 +50,7 @@ fn core_map(m: &Json) -> Result<Value> {
     if cs != CHUNK_SIZE || count != chunks_for(size) || count > MAX_CHUNKS {
         bail!("attachment: chunking outside profile");
     }
-    Ok(Value::Map(vec![
+    let mut labels: Vec<(Value, Value)> = vec![
         (Value::Uint(0), Value::Uint(VERSION)),
         (Value::Uint(1), Value::Bytes(fid)),
         (Value::Uint(2), Value::Bytes(key)),
@@ -62,7 +62,17 @@ fn core_map(m: &Json) -> Result<Value> {
         (Value::Uint(8), Value::Text(jtext(m, "name").into())),
         (Value::Uint(9), Value::Text(jtext(m, "media_type").into())),
         (Value::Uint(10), Value::Uint(ju(m, "expires_at")?)),
-    ]))
+    ];
+    // SPT/1.1 §10.3 (additive label 19): the total the chunks occupy on
+    // the wire. Absent = unpadded. Integrity-critical, so it rides in
+    // the hashed core, not the presentation area.
+    if let Some(p) = m.get("padded_size").and_then(Json::as_u64) {
+        if p < size || p > cs * count {
+            bail!("attachment: padded_size outside the chunking profile");
+        }
+        labels.push((Value::Uint(19), Value::Uint(p)));
+    }
+    Ok(Value::Map(labels))
 }
 
 /// Chunk count for a size: at least one chunk, so empty files still have an
@@ -82,13 +92,21 @@ pub fn new_file(size: u64, digest: &str, name: &str, media_type: &str, expires_a
     if chunks > MAX_CHUNKS {
         bail!("attachment: file too large (limit 4 PiB)");
     }
-    let m = json!({
+    let mut m = json!({
         "file_id": hex(&crypto::random_vec(16)?), "file_key": hex(&crypto::random_vec(32)?),
         "nonce_prefix": hex(&crypto::random_vec(8)?), "chunk_size": CHUNK_SIZE, "chunk_count": chunks,
         "size": size, "digest": digest, "name": name, "media_type": media_type, "expires_at": expires_at,
     });
+    // §10.3: pad the last chunk to a ladder bucket, always on. A tail
+    // that already sits on a bucket (or is a full chunk) stays unpadded.
+    let tail = size.saturating_sub(CHUNK_SIZE * (chunks - 1));
+    if tail > 0 {
+        let pad = crate::pad::attachment_pad_bucket(tail, CHUNK_SIZE);
+        if pad > tail {
+            m["padded_size"] = json!(CHUNK_SIZE * (chunks - 1) + pad);
+        }
+    }
     let mh = manifest_hash(&m)?;
-    let mut m = m;
     m["manifest_hash"] = json!(hex(&mh));
     Ok(m)
 }
@@ -99,7 +117,16 @@ fn chunk_params(m: &Json, index: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, u64)
     if index >= count {
         bail!("attachment: chunk index out of range");
     }
-    let len = if index + 1 == count { size - CHUNK_SIZE * index } else { CHUNK_SIZE };
+    let len = if index + 1 == count {
+        // §10.3: with padded_size present, the last chunk binds (and
+        // occupies) the padded length; full chunks are unchanged.
+        match m.get("padded_size").and_then(Json::as_u64) {
+            Some(p) => p - CHUNK_SIZE * index,
+            None => size - CHUNK_SIZE * index,
+        }
+    } else {
+        CHUNK_SIZE
+    };
     let mut nonce = jhex(m, "nonce_prefix")?;
     nonce.extend_from_slice(&(index as u32).to_be_bytes());
     let aad = cbor::encode(&Value::Array(vec![
@@ -114,13 +141,26 @@ fn chunk_params(m: &Json, index: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, u64)
     Ok((jhex(m, "file_key")?, nonce, aad, len))
 }
 
-/// Encrypts chunk `index`; returns ciphertext ‖ tag.
+/// Encrypts chunk `index`; returns ciphertext ‖ tag. When the manifest
+/// carries `padded_size` and this is the last chunk, the true tail is
+/// extended with zero octets to the padded length (§10.3).
 pub fn seal_chunk(m: &Json, index: u64, plaintext: &[u8]) -> Result<Vec<u8>> {
     let (key, nonce, aad, len) = chunk_params(m, index)?;
-    if plaintext.len() as u64 != len {
+    let count = ju(m, "chunk_count")?;
+    let mut plain = plaintext.to_vec();
+    if index + 1 == count {
+        if m.get("padded_size").and_then(Json::as_u64).is_some() {
+            let tail = ju(m, "size")? - CHUNK_SIZE * index;
+            if plain.len() as u64 != tail {
+                bail!("attachment: chunk {index} must be {tail} bytes");
+            }
+            plain.resize(len as usize, 0);
+        }
+    }
+    if plain.len() as u64 != len {
         bail!("attachment: chunk {index} must be {len} bytes");
     }
-    let (mut ct, tag) = crypto::aes_gcm_encrypt(&key, &nonce, plaintext, &aad)?;
+    let (mut ct, tag) = crypto::aes_gcm_encrypt(&key, &nonce, &plain, &aad)?;
     ct.extend_from_slice(&tag);
     Ok(ct)
 }
@@ -133,6 +173,26 @@ pub fn open_chunk(m: &Json, index: u64, sealed: &[u8]) -> Result<Vec<u8>> {
     }
     let (ct, tag) = sealed.split_at(sealed.len() - 16);
     crypto::aes_gcm_decrypt(&key, &nonce, ct, tag, &aad).map_err(|_| Error::new("attachment: chunk failed authentication"))
+}
+
+/// §10.3: the plaintext of chunk `index` with the zero padding stripped
+/// from the last chunk when the manifest carries `padded_size`. Full
+/// chunks and unpadded manifests pass through unchanged.
+pub fn true_chunk(m: &Json, index: u64, plain: Vec<u8>) -> Vec<u8> {
+    let count = match ju(m, "chunk_count") {
+        Ok(c) => c,
+        Err(_) => return plain,
+    };
+    if index + 1 != count {
+        return plain;
+    }
+    match (m.get("padded_size").and_then(Json::as_u64), ju(m, "size").ok()) {
+        (_pad, Some(size)) => {
+            let tail = size - CHUNK_SIZE * index;
+            plain[..tail as usize].to_vec()
+        }
+        _ => plain,
+    }
 }
 
 /// Peer-message attachment field (label 4): {0: manifest, 1: [locations]}.
@@ -190,6 +250,10 @@ pub fn parse_payload(b: &[u8]) -> Result<Json> {
         "digest": hex(cbor::as_bytes(g(7)?)?), "name": cbor::as_text(g(8)?)?,
         "media_type": cbor::as_text(g(9)?)?, "expires_at": cbor::as_uint(g(10)?)?,
     });
+    // SPT/1.1 §10.3: padded_size (label 19), part of the hashed core.
+    if let Some(p) = m.map_get_uint(19) {
+        out["padded_size"] = json!(cbor::as_uint(p)?);
+    }
     out["manifest_hash"] = json!(hex(&manifest_hash(&out)?)); // validates the core
     if let Some(t) = m.map_get_uint(11) {
         let t = cbor::as_bytes(t)?;
@@ -264,7 +328,7 @@ mod tests {
             let s = (i * CHUNK_SIZE) as usize;
             let e = ((i + 1) * CHUNK_SIZE).min(data.len() as u64) as usize;
             let sealed = seal_chunk(&m, i, &data[s..e]).unwrap();
-            out.extend(open_chunk(&m, i, &sealed).unwrap());
+            out.extend(true_chunk(&m, i, open_chunk(&m, i, &sealed).unwrap()));
         }
         assert_eq!(out, data);
         // Empty files: one empty, authenticated chunk.
@@ -311,6 +375,9 @@ mod tests {
         assert_eq!(p["duration_ms"], 1500);
         assert_eq!(p["locations"][0]["transfer_id"], hex(&[2; 16]));
         let sealed = seal_chunk(&m, 0, b"hello").unwrap();
-        assert_eq!(open_chunk(&p, 0, &sealed).unwrap(), b"hello");
+        // §10.3: the sealed chunk carries the padded tail; true_chunk
+        // strips it back to the true tail.
+        assert_eq!(true_chunk(&p, 0, open_chunk(&p, 0, &sealed).unwrap()), b"hello");
+        assert!(open_chunk(&p, 0, &sealed).unwrap().len() > 5, "the last chunk is padded");
     }
 }

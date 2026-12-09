@@ -6,6 +6,7 @@
 use serde_json::{json, Value as Json};
 
 use crate::cbor::{self, Value};
+use crate::pad;
 use crate::crypto::{self, DecapKey, SignKey};
 use crate::envelope::{self, Class, Envelope};
 use crate::protocol::{self, Manifest, PeerMessage};
@@ -163,11 +164,13 @@ pub fn generate() -> Result<Json> {
     let handle_probe = handle_probe_vector(&enc_spki)?;
     let backup = backup_vector()?;
     let spt1_1 = spt1_1_vector(&a, &ak)?;
+    let pad = pad_vector()?;
     Ok(json!({
         "attachment": att, "kek_cms": kek, "call_signal": call,
         "spt1_1": spt1_1,
         "descriptor": descriptor, "control_framing": control, "handle_probe": handle_probe,
         "backup": backup,
+        "pad": pad,
         "generator": "rust",
         "a": a, "b": b,
         "b_prekey": {"seed": hex(&pk_seed), "spki": hex(&pk_spki), "ski": hex(&pk_ski)},
@@ -265,6 +268,7 @@ fn verify_profile(j: &Json) -> Result<()> {
 
 pub fn verify(j: &Json) -> Result<()> {
     verify_profile(j)?;
+    verify_pad(j)?;
     extras_verify(j)?;
     // 1. Identity derivations from seeds.
     for who in ["a", "b"] {
@@ -377,6 +381,64 @@ fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
         "chunk_size": attachment::CHUNK_SIZE, "chunk_count": attachment::chunks_for(size), "size": size,
         "digest": digest, "name": v["name"], "media_type": v["media_type"], "expires_at": v["expires_at"],
     })
+}
+
+/// §10 metadata-padding vectors: the ladder, a padded TEXT content
+/// (byte-identical across implementations), and padded last chunks.
+fn pad_vector() -> Result<Json> {
+    let mut ladder = vec![];
+    let mut b = pad::PAD_BASE;
+    for _ in 0..32 {
+        ladder.push(b);
+        b = (7 * b + 4) / 5;
+    }
+    let mut buckets = vec![];
+    for len in [1u64, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000, 20_000_000, 30_000_000] {
+        buckets.push(json!({ "in": len, "out": pad::pad_bucket(len) }));
+    }
+    let pm = protocol::PeerMessage {
+        conversation_id: vec![7; 48],
+        content_type: protocol::PEER_CONTENT_TEXT,
+        created_at: CREATED,
+        text: Some("padding".into()),
+        sender_account_id: Some(vec![1; 48]),
+        sender_device_id: Some(vec![2; 16]),
+        recipient_account_id: Some(vec![3; 48]),
+        recipient_device_id: Some(vec![4; 16]),
+        message_id: Some(vec![5; 16]),
+        ..Default::default()
+    };
+    let bare = protocol::encode_peer_message(&pm)?;
+    let (bucket, n) = pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
+    let mut padded = pm.clone();
+    padded.pad = Some(vec![0u8; n as usize]);
+    let encoded = protocol::encode_peer_message(&padded)?;
+    let pt = |size: u64| -> Vec<u8> { (0..size).map(|i| (i % 251) as u8).collect() };
+    let mut chunks = vec![];
+    let att = json!({
+        "file_key": hex(&[2u8; 32]), "nonce_prefix": hex(&[3u8; 8]),
+        "name": "padded.bin", "media_type": "application/octet-stream", "expires_at": CREATED + 7 * 86400,
+    });
+    for size in [500u64, 1_500_000, attachment::CHUNK_SIZE] {
+        let digest = hex(&crypto::fingerprint(&pt(size)));
+        let mut m = manifest_json(&att, &hex(&[1u8; 16]), size, &digest);
+        let count = attachment::chunks_for(size);
+        let tail = size - attachment::CHUNK_SIZE * (count - 1);
+        let target = pad::attachment_pad_bucket(tail, attachment::CHUNK_SIZE);
+        if target > tail {
+            m["padded_size"] = json!(attachment::CHUNK_SIZE * (count - 1) + target);
+        }
+        m["manifest_hash"] = json!(hex(&attachment::manifest_hash(&m)?));
+        let sealed_last = attachment::seal_chunk(&m, count - 1, &pt(size)[(size - tail) as usize..])?;
+        chunks.push(json!({
+            "size": size, "padded_size": m.get("padded_size").cloned().unwrap_or(json!(null)),
+            "manifest_hash": m["manifest_hash"], "tail": tail,
+            "sealed_last": hex(&sealed_last),
+        }));
+    }
+    Ok(json!({ "ladder": ladder, "buckets": buckets, "content": {
+        "bare_len": bare.len(), "bucket": bucket, "pad_len": n, "encoded": hex(&encoded),
+    }, "chunks": chunks }))
 }
 
 /// Relay-descriptor vector (§7.3, Appendix C.6): root-signed COSE the other
@@ -514,6 +576,95 @@ fn extras_generate() -> Result<(Json, Json, Json)> {
         "group_id": hex(&gid), "group_call_id": hex(&gcid), "blob": hex(&cms::encrypt_kek(&body, &call_id, &key)?),
     });
     Ok((att, kek, call))
+}
+
+/// §10 metadata padding: the ladder matches, the padded content is
+/// byte-identical and lands on a bucket, and the padded chunks open and
+/// truncate to the true tail.
+fn verify_pad(j: &Json) -> Result<()> {
+    let p = j.get("pad").ok_or_else(|| Error::new("pad: vectors missing"))?;
+    let mut ladder = vec![];
+    let mut b = pad::PAD_BASE;
+    for _ in 0..32 {
+        ladder.push(b);
+        b = (7 * b + 4) / 5;
+    }
+    let want: Vec<u64> = p["ladder"].as_array().ok_or_else(|| Error::new("pad: no ladder"))?.iter().filter_map(|v| v.as_u64()).collect();
+    if want != ladder {
+        bail!("pad: ladder differs");
+    }
+    for case in p["buckets"].as_array().ok_or_else(|| Error::new("pad: no bucket cases"))? {
+        let len = case["in"].as_u64().ok_or_else(|| Error::new("pad: bucket case"))?;
+        let out = case["out"].as_u64();
+        if out != pad::pad_bucket(len) {
+            bail!("pad: bucket for {len} differs");
+        }
+    }
+    let c = &p["content"];
+    let pm = protocol::PeerMessage {
+        conversation_id: vec![7; 48],
+        content_type: protocol::PEER_CONTENT_TEXT,
+        created_at: CREATED,
+        text: Some("padding".into()),
+        sender_account_id: Some(vec![1; 48]),
+        sender_device_id: Some(vec![2; 16]),
+        recipient_account_id: Some(vec![3; 48]),
+        recipient_device_id: Some(vec![4; 16]),
+        message_id: Some(vec![5; 16]),
+        ..Default::default()
+    };
+    let bare = protocol::encode_peer_message(&pm)?;
+    if c["bare_len"].as_u64() != Some(bare.len() as u64) {
+        bail!("pad: bare length differs");
+    }
+    let (bucket, n) = pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
+    if c["bucket"].as_u64() != Some(bucket) || c["pad_len"].as_u64() != Some(n) {
+        bail!("pad: bucket or pad length differs");
+    }
+    let mut padded = pm.clone();
+    padded.pad = Some(vec![0u8; n as usize]);
+    if hex(&protocol::encode_peer_message(&padded)?) != c["encoded"].as_str().unwrap_or("") {
+        bail!("pad: padded content bytes differ");
+    }
+    // The encoded content decodes with all-zero padding and is a bucket.
+    let decoded = protocol::parse_peer_message(&unhex(c["encoded"].as_str().unwrap_or(""))?)?;
+    if decoded.pad.as_deref().is_none_or(|p| p.iter().any(|&x| x != 0)) {
+        bail!("pad: label 13 is not all zeros");
+    }
+    if unhex(c["encoded"].as_str().unwrap_or(""))?.len() as u64 != bucket {
+        bail!("pad: encoded content is not the bucket length");
+    }
+    // Padded chunks: same manifest hash, same sealed bytes, true tail.
+    let att = json!({
+        "file_key": hex(&[2u8; 32]), "nonce_prefix": hex(&[3u8; 8]),
+        "name": "padded.bin", "media_type": "application/octet-stream", "expires_at": CREATED + 7 * 86400,
+    });
+    for case in p["chunks"].as_array().ok_or_else(|| Error::new("pad: no chunk cases"))? {
+        let size = case["size"].as_u64().ok_or_else(|| Error::new("pad: chunk case"))?;
+        let digest = hex(&crypto::fingerprint(&{
+            let s = size as usize;
+            (0..s).map(|i| (i % 251) as u8).collect::<Vec<u8>>()
+        }));
+        let mut m = manifest_json(&att, &hex(&[1u8; 16]), size, &digest);
+        if let Some(ps) = case["padded_size"].as_u64() {
+            m["padded_size"] = json!(ps);
+        }
+        if case["manifest_hash"] != json!(hex(&attachment::manifest_hash(&m)?)) {
+            bail!("pad: padded manifest hash differs");
+        }
+        let count = attachment::chunks_for(size);
+        let tail = case["tail"].as_u64().ok_or_else(|| Error::new("pad: no tail"))?;
+        let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let sealed = attachment::seal_chunk(&m, count - 1, &data[(size - tail) as usize..])?;
+        if hex(&sealed) != case["sealed_last"].as_str().unwrap_or("") {
+            bail!("pad: sealed last chunk differs");
+        }
+        let plain = attachment::true_chunk(&m, count - 1, attachment::open_chunk(&m, count - 1, &sealed)?);
+        if plain != data[(size - tail) as usize..] {
+            bail!("pad: opened tail differs");
+        }
+    }
+    Ok(())
 }
 
 fn extras_verify(j: &Json) -> Result<()> {
