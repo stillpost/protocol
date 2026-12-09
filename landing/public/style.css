@@ -22,7 +22,7 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+html { scroll-behavior: smooth; text-size-adjust: 100%; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--base); color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -49,12 +49,18 @@ code, pre, kbd {
 }
 .brand:hover { color: var(--blue); }
 .crumb { color: var(--subtext0); font-size: 0.9rem; }
-.site-head nav { margin-left: auto; display: flex; gap: 1.1rem; }
+.site-head nav { margin-left: auto; display: flex; gap: 1.1rem; flex-wrap: wrap; }
 .site-head nav a { color: var(--subtext1); text-decoration: none; font-size: 0.9rem; }
 .site-head nav a:hover { color: var(--blue); }
+@media (max-width: 40rem) {
+  .head-wrap { gap: 0.5rem 0.9rem; padding: 0.6rem 1rem; }
+  .crumb { display: none; }
+  .site-head nav { gap: 0.9rem; }
+}
 
 /* Layout: sticky table of contents beside the content on wide screens,
-   stacked above it on narrow ones. */
+   stacked above it on narrow ones. On a phone the full contents is a
+   wall of links, so it becomes a scrollable block with a clear edge. */
 .toc {
   font-size: 0.86rem; color: var(--subtext0);
   padding: 1.8rem 1.4rem 0; max-width: 72rem; margin: 0 auto; width: 100%;
@@ -62,6 +68,22 @@ code, pre, kbd {
 main {
   max-width: 72rem; margin: 0 auto; padding: 1.6rem 1.4rem 3rem;
   width: 100%;
+}
+@media (max-width: 64rem) {
+  .toc {
+    position: relative;
+    padding: 1.1rem 1rem 0;
+    max-height: 11rem; overflow-y: auto;
+    border-bottom: 1px solid var(--surface0); padding-bottom: 0.9rem;
+  }
+  /* The bounded contents scrolls; a fade says so. */
+  .toc::after {
+    content: ""; position: sticky; bottom: -0.9rem; display: block;
+    height: 1.4rem;
+    background: linear-gradient(to top, var(--base), transparent);
+    pointer-events: none;
+  }
+  main { padding: 1.2rem 1rem 3rem; }
 }
 @media (min-width: 64rem) {
   .toc {
@@ -122,9 +144,12 @@ main table {
 main th, main td {
   border: 1px solid var(--surface0); padding: 0.45rem 0.7rem; text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 main th { background: var(--mantle); color: var(--text); }
 main tr:nth-child(even) td { background: color-mix(in srgb, var(--mantle) 55%, transparent); }
+main code { overflow-wrap: break-word; }
+main td code, main th code { overflow-wrap: anywhere; }
 
 /* Footer */
 .site-foot {

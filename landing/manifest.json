@@ -16,7 +16,7 @@
      "outputs": [{"path": "v1.1/index.html", "format": "html", "content_type": "text/html; charset=utf-8"}, {"path": "v1.1/index.md", "format": "md", "content_type": "text/markdown; charset=utf-8"}, {"path": "v1.1/index.txt", "format": "txt", "content_type": "text/plain; charset=utf-8"}]}
   ],
   "assets": [
-    {"path": "style.css", "output": "style.css", "size": 5084}
+    {"path": "style.css", "output": "style.css", "size": 6035}
   ],
   "inline_styles": [],
   "redirects": [],

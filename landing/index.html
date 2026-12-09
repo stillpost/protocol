@@ -61,7 +61,7 @@
   header.site nav a:hover { color: var(--blue); }
 
   /* Hero */
-  .hero { padding: 4.6rem 0 3.4rem; }
+  .hero { padding: 4.6rem 1.5rem 3.4rem; }
   .hero .kicker {
     font-size: 0.82rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
     color: var(--overlay0); margin-bottom: 1.1rem;
@@ -114,6 +114,20 @@
   footer a { color: var(--subtext1); }
   footer a:hover { color: var(--blue); }
   .fine { margin-top: 2rem; color: var(--overlay0); font-size: 0.84rem; }
+
+  /* Small screens: the facts tables stack their label over their value,
+     hero and section padding tighten, and nothing overflows. */
+  @media (max-width: 48rem) {
+    .wrap { padding: 0 1.1rem; }
+    header.site .wrap { padding: 0.7rem 1.1rem; }
+    header.site nav { gap: 0.9rem; }
+    .hero { padding: 2.8rem 1.1rem 2.2rem; }
+    section { padding: 2rem 0; }
+    table.facts td { display: block; padding: 0.45rem 0; border-bottom: 0; }
+    table.facts td:first-child { width: auto; padding-bottom: 0.05rem; }
+    table.facts tr { border-bottom: 1px solid var(--surface0); display: block; padding: 0.45rem 0; }
+    table.facts tr:last-child { border-bottom: 0; }
+  }
 </style>
 </head>
 <body>

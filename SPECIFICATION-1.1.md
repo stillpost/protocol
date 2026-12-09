@@ -130,18 +130,29 @@ reused; a retired code remains reserved forever.
 ### 2.4 Display in registry terms
 
 A client that shows a relay's protocol posture to the user — during
-relay trust, in relay details, or in an About screen — MUST render it in
-the registry's formal terms: the wire identifier `SPT/1` (§2 of the frozen
-specification), followed by one badge per advertised capability code using
-the code's registry name from A.6 (`NOTE_TO_SELF_SYNC`,
-`DEVICE_REVOCATION`, `PRIMARY_RELAY`). Unrecognised codes are rendered as
-`capability <n>` or omitted, never as an invented feature name. Where the
-client also states what it will use on this relay, that line is the
-intersection of the capabilities the client implements and the set the
-descriptor advertises, in the same formal terms; when the intersection is
-empty the client states `SPT/1` alone. Informal feature names, marketing
-labels, and version strings other than `SPT/1` MUST NOT appear in these
-badges.
+relay trust, in relay details, or in an About screen — shows two facts
+side by side: what the relay ADVERTISES and what the client USES. Both
+are rendered in the registry's formal terms; a version-level badge that
+the client does not use renders greyed out, and a capability the client
+does not implement likewise.
+
+The advertisement is shown as version groups: the wire identifier
+`SPT/1` (§2 of the frozen specification), then one group per minor
+version whose additions the descriptor advertises — today `SPT/1.1`,
+whose group holds the descriptor's capability codes with their registry
+names from A.6 (`NOTE_TO_SELF_SYNC`, `DEVICE_REVOCATION`,
+`PRIMARY_RELAY`). A relay that advertises no 1.1 additions shows no
+`SPT/1.1` group. A major version beyond the descriptor's
+`protocol_version` (a future `SPT/2`) appears in this same scheme when
+the wire defines how a relay declares it; until then it cannot be
+advertised and MUST NOT be shown.
+
+A version group whose capabilities matter to the user MAY be collapsed:
+the group badge stands alone and clicking it reveals the capability
+badges inside. Unrecognised codes are rendered as `capability <n>` or
+omitted, never as an invented feature name. Informal feature names,
+marketing labels, and version strings other than the registry's own
+MUST NOT appear in these badges.
 
 ### 2.5 Conformance vectors
 
