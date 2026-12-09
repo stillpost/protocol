@@ -88,11 +88,12 @@ fn parse_one(raw: &str) -> Option<Discovery> {
     Some(Discovery { root, endpoint, serves, label })
 }
 
-/// `https://host[:port]` — exactly an origin, no path, no query.
+/// `https://host[:port]` — exactly an origin, no path, no query. The
+/// scheme is case-insensitive (RFC 3986); the host is kept as written.
 fn valid_origin(v: &str) -> bool {
-    let rest = match v.strip_prefix("https://") {
-        Some(r) => r,
-        None => return false,
+    let rest = match v.split_once("://") {
+        Some((scheme, r)) if scheme.eq_ignore_ascii_case("https") => r,
+        _ => return false,
     };
     valid_host_port(rest)
 }
@@ -125,14 +126,20 @@ fn valid_host(v: &str) -> bool {
 mod tests {
     use super::*;
 
+    const ROOT: &str = "402eb96376a4d1d95e94fab89ad88cae8c4f30a7cbac077696bcae89cbba39f1e8cf7f79c05a7801d7395c4fa83845af";
+
+    fn rec(s: &str) -> String {
+        s.replace("<R>", ROOT)
+    }
+
     #[test]
     fn forward_and_reverse() {
-        let d = parse_discovery(&["v=spt1 root=402eb963 endpoint=https://relay.stillpost.dev".to_string()]).unwrap();
-        assert_eq!(d.root, "402eb963");
+        let d = parse_discovery(&[rec("v=spt1 root=<R> endpoint=https://relay.stillpost.dev")]).unwrap();
+        assert_eq!(d.root, ROOT);
         assert_eq!(d.endpoint.as_deref(), Some("https://relay.stillpost.dev"));
         assert!(d.serves.is_none());
 
-        let d = parse_discovery(&["v=spt1 root=402eb963 serves=stillpost.dev label=Stillpost".to_string()]).unwrap();
+        let d = parse_discovery(&[rec("v=spt1 root=<R> serves=stillpost.dev label=Stillpost")]).unwrap();
         assert_eq!(d.serves.as_deref(), Some("stillpost.dev"));
         assert_eq!(d.label.as_deref(), Some("Stillpost"));
         assert!(d.endpoint.is_none());
@@ -141,27 +148,29 @@ mod tests {
     #[test]
     fn malformed_forms_fall_through() {
         for bad in [
-            "endpoint=https://x.example",                            // no version gate
-            "v=spt1",                                                // no root
-            "v=spt1 root=xyz endpoint=https://x.example",            // bad root
-            "v=spt1 root=402eb963 endpoint=http://x.example",        // not https
-            "v=spt1 root=402eb963 endpoint=https://x.example/p",     // path
-            "v=spt1 root=402eb963 endpoint=https://x.example serves=y.example", // both roles
-            "v=spt1 root=402eb963 serves=-bad.example",              // bad label host
-            "v=spt1 root=402eb963 serves=x.example label=",          // empty label
+            "endpoint=https://x.example".to_string(),                // no version gate
+            "v=spt1".to_string(),                                    // no root
+            "v=spt1 root=xyz endpoint=https://x.example".to_string(),// bad root
+            rec("v=spt1 root=<R> endpoint=http://x.example"),        // not https
+            rec("v=spt1 root=<R> endpoint=https://x.example/p"),     // path
+            rec("v=spt1 root=<R> endpoint=https://x.example serves=y.example"), // both roles
+            rec("v=spt1 root=<R> serves=-bad.example"),              // bad label host
+            rec("v=spt1 root=<R> serves=x.example label="),          // empty label
         ] {
-            assert!(parse_discovery(&[bad.to_string()]).is_none(), "accepted {bad}");
+            let b = bad.clone();
+            assert!(parse_discovery(&[b]).is_none(), "accepted {bad}");
         }
         // Unknown keys are tolerated; the first valid record wins.
         let d = parse_discovery(&[
-            "v=spt1 root=bad endpoint=https://x".to_string(),
+            rec("v=spt1 root=bad endpoint=https://x"),
             "v=spf1 -all".to_string(),
-            "v=spt1 root=402eb963 endpoint=https://y.example ttl=300".to_string(),
+            rec("v=spt1 root=<R> endpoint=https://y.example ttl=300"),
         ])
         .unwrap();
         assert_eq!(d.endpoint.as_deref(), Some("https://y.example"));
-        // Chunked root is normalised to lowercase.
-        let d = parse_discovery(&["v=spt1 root=402EB963 endpoint=https://y.example".to_string()]).unwrap();
-        assert_eq!(d.root, "402eb963");
+        // Root is normalised to lowercase; the scheme is case-insensitive.
+        let d = parse_discovery(&[rec("v=spt1 root=<R> endpoint=HTTPS://y.example")]).unwrap();
+        assert_eq!(d.root, ROOT);
+        assert_eq!(d.endpoint.as_deref(), Some("HTTPS://y.example"));
     }
 }
