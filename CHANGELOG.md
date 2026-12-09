@@ -9,8 +9,8 @@
 ## 0.3.0 — 2026-12-09
 
 SPT/1.1 (Boletus) through Slice 3, as a crate tag. The specification
-side of this window is tagged separately: v1.0.0 is the frozen SPT/1
-specification and v1.0.1–v1.0.3 its errata releases — specification
+side of this window is tagged separately: SPT/1 is the frozen SPT/1
+specification and SPT/1+errata1..3 its errata releases — specification
 tags, not crate releases.
 
 - SPT/1.1 §8 Note-to-Self sync: `SYNC_PUT` (op 23) and `SYNC_GET`
