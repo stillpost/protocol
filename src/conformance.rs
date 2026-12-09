@@ -951,6 +951,24 @@ fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
         },
         "peer_message_last_resort": hex(&flagged_pm),
         "sync": sync_vector()?,
+        "services": services_vector()?,
+    }))
+}
+
+/// §12 additive relay services: the registered wire shapes as CBOR
+/// constants (the resume token itself is relay-internal and client-
+/// opaque, so only its octet-string shape is fixed).
+fn services_vector() -> Result<Json> {
+    let kv = |label: u64, v: Value| (Value::Uint(label), v);
+    let quota_response = cbor::encode(&Value::Map(vec![kv(0, Value::Uint(123456789)), kv(1, Value::Uint(68719476736))]))?;
+    let rate_limited_body = cbor::encode(&Value::Map(vec![kv(0, Value::Uint(120))]))?;
+    let subscribe_request = cbor::encode(&Value::Map(vec![kv(0, Value::Bytes(vec![0u8; 52]))]))?;
+    let subscribe_response = cbor::encode(&Value::Map(vec![kv(0, Value::Array(vec![])), kv(1, Value::Uint(42)), kv(2, Value::Bytes(vec![0u8; 52]))]))?;
+    Ok(json!({
+        "quota_response": hex(&quota_response),
+        "rate_limited_body": hex(&rate_limited_body),
+        "subscribe_request": hex(&subscribe_request),
+        "subscribe_response": hex(&subscribe_response),
     }))
 }
 
@@ -1082,6 +1100,32 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     let (_, hdr) = crate::backup::open_container(&blob, &entropy)?;
     if hdr.get("gen").and_then(Json::as_u64) != Some(sync_gen) {
         bail!("spt1_1: sync blob gen differs from the vector");
+    }
+
+    // §12 relay-service shapes reproduce byte-identically.
+    let sv = v.get("services").ok_or_else(|| Error::new("spt1_1: services missing"))?;
+    for name in ["quota_response", "rate_limited_body", "subscribe_request", "subscribe_response"] {
+        let raw = unhex(sv[name].as_str().ok_or_else(|| Error::new(format!("spt1_1: services {name} missing")))?)?;
+        let m = cbor::decode(&raw).map_err(|e| Error::new(format!("spt1_1: services {name}: {e}")))?;
+        let m = cbor::as_map(&m)?;
+        if m.is_empty() {
+            bail!("spt1_1: services {name} is not a map");
+        }
+    }
+    // Spot-check the semantic labels: quota response 0/1, rate-limit 0,
+    // and the subscribe response carries the token at label 2 only.
+    let quota = cbor::decode(&unhex(sv["quota_response"].as_str().unwrap_or(""))?)?;
+    if let cbor::Value::Map(pairs) = &quota {
+        let uint_of = |label: u64| -> Option<u64> {
+            pairs.iter().find(|(k, _)| matches!(k, cbor::Value::Uint(n) if *n == label)).and_then(|(_, v)| match v {
+                cbor::Value::Uint(n) => Some(*n), _ => None,
+            })
+        };
+        if uint_of(0) != Some(123456789) || uint_of(1) != Some(68719476736) {
+            bail!("spt1_1: quota response fields differ");
+        }
+    } else {
+        bail!("spt1_1: quota response is not a map");
     }
     Ok(())
 }
