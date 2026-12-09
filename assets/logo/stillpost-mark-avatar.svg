@@ -1,13 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- Stillpost org avatar: the seal alone, centred for GitHub's circular
-       crop. Waves omitted — they never survive the round mask at small
-       sizes. Full-colour engraving on the paper ground. -->
-  <rect width="512" height="512" fill="#F7F7F5"/>
-  <circle cx="256" cy="256" r="156" fill="none" stroke="#232746" stroke-width="7"
-          stroke-linecap="round" stroke-dasharray="0.5 17" opacity="0.85"/>
-  <circle cx="256" cy="256" r="138" fill="none" stroke="#232746" stroke-width="6"
-          stroke-linecap="round" stroke-dasharray="0.5 21" opacity="0.5"/>
-  <circle cx="256" cy="256" r="114" fill="none" stroke="#232746" stroke-width="28"/>
-  <circle cx="256" cy="256" r="76" fill="none" stroke="#7A8194" stroke-width="10"/>
-  <circle cx="256" cy="256" r="32" fill="#2E8B7A"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 460" width="460" height="460"><rect width="460" height="460" fill="#F7F7F5"/><g transform="translate(75,75) scale(1.55)"><path d="M137.6 141.9A68 68 0 1 1 137.6 58.1" fill="none" stroke="#232746" stroke-width="22" stroke-linecap="round"/><circle cx="84" cy="100" r="21" fill="#2E8B7A"/><g fill="none" stroke="#232746" stroke-width="10" stroke-linecap="round"><path d="M130 72q10-15 20 0t20 0t20 0"/><path d="M130 100q10-7 20 0t20 0t20 0"/><path d="M130 128H190"/></g></g></svg>

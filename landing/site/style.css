@@ -48,6 +48,8 @@ code, pre, kbd {
   text-decoration: none; letter-spacing: 0.01em;
 }
 .brand:hover { color: var(--blue); }
+.brand svg { height: 1.7rem; width: auto; display: block; }
+.brand { --sp-post: var(--teal); --sp-accent: var(--teal); }
 .crumb { color: var(--subtext0); font-size: 0.9rem; }
 .site-head nav { margin-left: auto; display: flex; gap: 1.1rem; flex-wrap: wrap; }
 .site-head nav a { color: var(--subtext1); text-decoration: none; font-size: 0.9rem; }

@@ -62,6 +62,7 @@ pub mod backup;
 pub mod discovery;
 #[cfg(feature = "spt1_1")]
 pub mod pad;
+pub mod stillcode;
 pub mod conformance;
 pub mod client;
 pub mod version;
