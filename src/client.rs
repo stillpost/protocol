@@ -57,6 +57,8 @@ pub const STATUS_SYNC_CONFLICT: u64 = 29;
 /// SPT/1.1 §8.3: empty slot or a requested generation outside the retained
 /// window.
 pub const STATUS_SYNC_NOT_FOUND: u64 = 30;
+/// Frozen C.3: the authenticated device may not do this.
+pub const STATUS_AUTHORIZATION_FAILED: u64 = 13;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -651,6 +653,15 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
         };
         json!({ "reason": body.map_get_uint(0).map(cbor::as_text).transpose()?.unwrap_or(""), "keys": keys })
     } else if status != 0 {
+        // SPT/1.1 §8.7: the REGISTER epoch-tombstone refusal discloses the
+        // minimum acceptable manifest epoch so a phrase-holder's fresh
+        // install can retry at the right epoch. The relay only builds this
+        // body after the manifest verified against the account root.
+        if op == OP_REGISTER && status == STATUS_AUTHORIZATION_FAILED {
+            if let Some(v) = body.map_get_uint(0).and_then(|v| cbor::as_uint(v).ok()) {
+                return Ok(json!({ "min_epoch": v }));
+            }
+        }
         Json::Null
     } else {
         match op {
