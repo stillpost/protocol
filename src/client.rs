@@ -2034,6 +2034,16 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
                 None => Ok(json!(null)),
             }
         }
+        // Where the ring of a Stillcode is in a greyscale frame, even when the
+        // code cannot be read yet: {cx, cy, r, conf} (pixels; conf 0..1 is how clearly the cells show), or null.
+        "stillcode_locate" => {
+            let (w, h) = (u(args, "w")? as usize, u(args, "h")? as usize);
+            let luma = crate::stillcode::b64_decode(s(args, "luma")?).ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
+            match crate::stillcode::locate(w, h, &luma) {
+                Some(l) => Ok(json!({ "cx": l.cx, "cy": l.cy, "r": l.r, "conf": l.conf })),
+                None => Ok(json!(null)),
+            }
+        }
         "open_peer" => open_peer(&args["identity"], &args["item"], &args["prekeys"], now()?),
         // SPT-012 (SPECIFICATION-1.1 §4): recovery phrase and container.
         #[cfg(feature = "spt1_1")]
