@@ -24,6 +24,28 @@ never reads them; the [web client](https://github.com/stillpost/client-web)
 embeds this core as WebAssembly. Both depend on this crate for the parts of
 the protocol that must not drift between implementations.
 
+## What comes after
+
+Something else is being written.
+
+It is not "SPT/2", and it is not an update: it is a clean break with its own
+name (the **Private Asynchronous Messaging Protocol**), its own wire, and
+nothing in common with this one except the people who will use it. The
+codename on our side is *Candida*. SPT/1 and SPT/1.1 stay as they are, frozen
+and maintained.
+
+What we are willing to say for now:
+
+- A relay that holds nothing it could be made to hand over.
+- Messages that do not need the internet to arrive.
+- Rooms whose members are known only to their members.
+- A specification written as an RFC from its first line, with the reasoning
+  in public and the claims meant to be checked by machines instead of taken
+  on trust.
+- A few answers to questions nobody has quite dared to ask a messenger yet.
+
+No dates. Watch this repository.
+
 ## Layout
 
 - `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (frozen
