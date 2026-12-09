@@ -1,13 +1,16 @@
 # Stillpost Protocol
 
-The Rust implementation of SPT/1, the wire protocol Stillpost speaks: the
-cryptographic core that seals and opens letters, verifies device manifests
-and profiles, derives safety codes, and runs the conformance vectors that
-keep every implementation of the protocol honest.
+The Rust implementation of the Stillpost wire protocol: the cryptographic
+core that seals and opens letters, verifies device manifests and profiles,
+derives safety codes, and runs the conformance vectors that keep every
+implementation of the protocol honest.
 
-The rendered, versioned specification is published at
-[stillpost.dev/spec/v1/](https://stillpost.dev/spec/v1/) — this repository
-is its single source of truth.
+The current protocol version is **SPT/1.1 (Boletus)** — a strictly additive
+continuation of the frozen SPT/1 specification. Its specification is
+published at [stillpost.dev/spec/v1.1/](https://stillpost.dev/spec/v1.1/)
+in review ahead of its freeze; the frozen 1.0 text remains at
+[stillpost.dev/spec/v1/](https://stillpost.dev/spec/v1/). This repository
+is the single source of truth for both.
 
 Everything here is library code with no network and no storage of its own.
 The [relay](https://github.com/stillpost/relay) moves sealed envelopes and
@@ -17,14 +20,17 @@ the protocol that must not drift between implementations.
 
 ## Layout
 
-- `SPECIFICATION.md` — the SPT/1 protocol. This is the normative
-  document: what a relay must accept, what a client must seal, and what
-  every implementation is held to by the conformance vectors.
-- `SPECIFICATION-1.1.md` — the SPT/1.1 continuation (draft): backup and
-  recovery (SPT-012), device revocation, and the other additive
-  capabilities the 1.0 freeze statement reserves. It structurally
-  mirrors the 1.0 document and is published alongside it at
-  [stillpost.dev/spec/v1.1/](https://stillpost.dev/spec/v1.1/).
+- `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (draft, in
+  review): the capability framework, SPT-012 backup and recovery, device
+  revocation, manifest refresh, last-resort delivery, Note-to-Self sync,
+  the primary-relay designation, metadata padding, registry cleanup, and
+  the additive relay services. It structurally mirrors the 1.0 document;
+  the 1.1 registries live in its Appendix A.
+- `SPECIFICATION.md` — the SPT/1 protocol (frozen 1.0, "Amanita"). This is
+  the normative baseline: what a relay must accept, what a client must
+  seal, and what every implementation is held to by the conformance
+  vectors. It is modified only by errata that do not change how any
+  released value is parsed.
 - `src/` — the crate: CBOR, COSE, CMS, envelopes, prekeys, groups, calls,
   pairing, profiles, attachments.
 - `tests/` — conformance tests against the vectors in `testvectors/`.
