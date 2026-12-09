@@ -76,7 +76,7 @@ in the frozen text changes meaning; the mapping is:
 | 7 | Last-resort delivery | Draft |
 | 8 | Note-to-Self sync | Draft |
 | 9 | Primary relay | Draft |
-| 10 | Metadata padding | Reserved |
+| 10 | Metadata padding | Draft |
 | 11 | Registry debt cleanup | Reserved |
 | 12 | Additive relay services | Reserved |
 
@@ -880,10 +880,78 @@ The `spt1_1` vector block MUST gain, from both implementations:
 
 ## 10. Metadata padding
 
-Reserved for Slice 5. Agreed design: letter-body padding inside the CMS
-encryption and last-chunk padding for attachments, one published bucket
-ladder (~1.4× steps), always-on with no user toggle; timing and cover
-traffic explicitly out of 1.1.
+Padding hides the exact size of letters and attachments from the relay.
+It is a client feature: the relay never decrypts peer content (§12.2),
+so padding costs it nothing and carries no capability code. Timing
+obfuscation and cover traffic are explicitly out of scope for 1.1.
+
+### 10.1 The bucket ladder
+
+The ladder is defined by exact integer arithmetic, so every
+implementation computes the same buckets:
+
+`B0 = 1024;  B(k+1) = ceil(7 * B(k) / 5)`
+
+A sender pads to the smallest bucket greater than or equal to the
+unpadded length. Padding stops at 2^24 octets (16 MiB): content at or
+above that is sent unpadded, where bucketing hides nothing meaningful.
+
+### 10.2 Letter bodies (content label 13)
+
+The peer-message content (§12.1) gains label 13: the padding, a byte
+string of zero octets. Receivers ignore it — the C.5 rule for
+unassigned labels already covers it — and it exists only so the
+deterministic-CBOR encoding of the content lands on a ladder bucket.
+
+A sender that pads:
+
+1. Encodes the content without label 13 and measures its length `L`.
+2. Targets `B`, the smallest bucket ≥ `L`.
+3. Adds label 13 with `n` zero octets, where `n` is the value that
+   makes the re-encoded content exactly `B` octets. The byte-string
+   head grows with `n`, so the sender solves for `n` directly; the rule
+   is the final encoded length, never the pad length.
+
+All peer content types are padded the same way, so the message type is
+not guessable from size. Senders that predate §10 simply omit label 13.
+
+### 10.3 Attachment last chunks (manifest label 11)
+
+The attachment manifest (§14.4) gains label 11: `padded_size`, a uint.
+The chunking profile is unchanged — chunk size and chunk count still
+derive from the true plaintext size. `padded_size` is the total the
+chunks occupy on the wire:
+
+- Absent: the file is unpadded (senders that predate §10, or files
+  whose last chunk needs no padding).
+- Present: `padded_size ≥ size` and `≤ chunk_count × chunk_size`, and
+  the last chunk's padded length — `padded_size − chunk_size ×
+  (chunk_count − 1)` — equals the smallest ladder bucket ≥ the true
+  tail length, with the ladder capped at the chunk size itself (a last
+  chunk never exceeds one chunk).
+
+The last chunk's plaintext is the true tail followed by zero octets up
+to the padded length. The chunk associated data (§14.3) binds the
+padded plaintext length of each chunk — full chunks bind the chunk
+size, the last chunk binds the padded length — so a truncated or
+extended chunk still fails authentication. A receiver decrypts the last
+chunk under the padded length and truncates it to the true tail
+(`size − chunk_size × (chunk_count − 1)`) before reassembly.
+
+The relay observes only ciphertext: full chunks are indistinguishable,
+and the last chunk lands on a bucket. File sizes are hidden to within
+one ladder step, which is exactly what this version claims — no more.
+
+### 10.4 Conformance vectors
+
+The `spt1_1` vector block MUST gain, from both implementations:
+
+- The ladder itself: the first 32 buckets and the bucket chosen for a
+  spread of lengths, identical across implementations.
+- A padded peer letter: a TEXT content whose encoding is exactly a
+  ladder bucket, sealed and opened byte-identically.
+- A padded attachment: a manifest carrying `padded_size`, the sealed
+  padded last chunk, and the opened-and-truncated tail.
 
 ## 11. Registry debt cleanup
 
@@ -986,3 +1054,15 @@ Additive to the frozen §31.5 registered extension keys:
 A relay advertising capability 3 (`PRIMARY_RELAY`, A.1) MUST accept and
 validate this key as §9.3 states; other relays treat it under their frozen
 §31.5 policy. The key is advisory and binds nothing on the wire (§9).
+
+### A.9 Padding registry (§10)
+
+Additive registries for metadata padding:
+
+| Registry | Entry | Meaning |
+|---|---|---|
+| Peer-message label (C.5) | 13 | Padding octets: a byte string of zero octets, sized so the encoded content lands on a ladder bucket (§10.2). Receivers ignore it. |
+| Attachment manifest label | 11 | `padded_size`: the total the chunks occupy on the wire (§10.3). Absent = unpadded. |
+
+Ladder: `B0 = 1024; B(k+1) = ceil(7·B(k)/5)`; padding stops at 2^24
+octets for letters and at the chunk size for attachment last chunks.
