@@ -59,9 +59,9 @@ exception:
   browser bundle; client-macos: `.zip` and `.dmg`; client-core: headers
   and libs summary).
 - **The protocol repo's releases are spec releases only** (`SPT/1`,
-  `SPT/1+errataN`, later `SPT/1.1`). Crate versions are tags without
-  release objects: the crate's own versioning never presents itself as
-  a release of the protocol.
+  `SPT/1+errataN`, later `SPT/1.1`). A crate version is a tag plus a
+  `cargo publish`: the crate lives on crates.io (`stillpost-core`),
+  never as a GitHub release object.
 - Release notes are **changelog-style**: they mirror the `vX.Y.Z`
   section of `CHANGELOG.md`, not GitHub's auto-generated commit list.
 - `CHANGELOG.md` in every repo follows the same shape: `## Unreleased`,
