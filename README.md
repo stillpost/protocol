@@ -9,9 +9,10 @@ The current protocol version is **SPT/1.1 (Boletus)** — a strictly additive
 continuation of the frozen SPT/1 specification. The crate speaks
 `SPT/1` with errata 1-3 applied and exposes the edition as constants
 (`SPT_PROTOCOL`, `SPT_ERRATA`, `SPT_MINOR`); erratas are prose
-alignments, so nothing parses differently between them. The `spt1-1`
-cargo feature (default on) gates the 1.1 additions; a strict-1.0 build
-turns it off. Its specification is
+alignments, so nothing parses differently between them. The `spt1_1`
+cargo feature (default on, implies `spt1`) gates the 1.1 additions; a
+strict-1.0 build opts out with `default-features = false, features =
+["spt1"]`. Its specification is
 published at [stillpost.dev/spec/v1.1/](https://stillpost.dev/spec/v1.1/)
 in review ahead of its freeze; the frozen 1.0 text remains at
 [stillpost.dev/spec/v1/](https://stillpost.dev/spec/v1/). This repository

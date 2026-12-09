@@ -6,7 +6,7 @@
 use serde_json::{json, Value as Json};
 
 use crate::cbor::{self, Value};
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 use crate::pad;
 use crate::crypto::{self, DecapKey, SignKey};
 use crate::envelope::{self, Class, Envelope};
@@ -184,7 +184,7 @@ pub fn generate() -> Result<Json> {
     });
     // The 1.1 vector blocks ride the spt1-1 feature: a strict-1.0 build
     // generates and verifies the 1.0 fixture set only.
-    #[cfg(feature = "spt1-1")]
+    #[cfg(feature = "spt1_1")]
     {
         extras["spt1_1"] = spt1_1_vector(&a, &ak)?;
         extras["backup"] = backup_vector()?;
@@ -272,7 +272,7 @@ fn verify_profile(j: &Json) -> Result<()> {
 
 pub fn verify(j: &Json) -> Result<()> {
     verify_profile(j)?;
-    #[cfg(feature = "spt1-1")]
+    #[cfg(feature = "spt1_1")]
     verify_pad(j)?;
     extras_verify(j)?;
     // 1. Identity derivations from seeds.
@@ -390,7 +390,7 @@ fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
 
 /// §10 metadata-padding vectors: the ladder, a padded TEXT content
 /// (byte-identical across implementations), and padded last chunks.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn pad_vector() -> Result<Json> {
     let mut ladder = vec![];
     let mut b = pad::PAD_BASE;
@@ -472,7 +472,7 @@ fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8],
 
 /// SPT-012 vector (SPECIFICATION-1.1 §4.8): fixed-salt/nonce containers, the
 /// phrase round-trip, and the payload — byte-identical across implementations.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn backup_vector() -> Result<Json> {
     const PASSPHRASE: &[u8] = b"correct horse battery staple";
     let entropy = [0xABu8; 32];
@@ -588,7 +588,7 @@ fn extras_generate() -> Result<(Json, Json, Json)> {
 /// §10 metadata padding: the ladder matches, the padded content is
 /// byte-identical and lands on a bucket, and the padded chunks open and
 /// truncate to the true tail.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn verify_pad(j: &Json) -> Result<()> {
     let p = j.get("pad").ok_or_else(|| Error::new("pad: vectors missing"))?;
     let mut ladder = vec![];
@@ -772,9 +772,9 @@ fn extras_verify(j: &Json) -> Result<()> {
     verify_descriptor_vector(j)?;
     verify_control_vector(j)?;
     verify_handle_probe_vector(j)?;
-    #[cfg(feature = "spt1-1")]
+    #[cfg(feature = "spt1_1")]
     verify_backup_vector(j)?;
-    #[cfg(feature = "spt1-1")]
+    #[cfg(feature = "spt1_1")]
     verify_spt1_1_vector(j)?;
     Ok(())
 }
@@ -819,7 +819,7 @@ fn verify_descriptor_vector(j: &Json) -> Result<()> {
 
 /// SPECIFICATION-1.1 §4.8: SPT-012 phrase round-trip, container decode,
 /// and the negatives.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn verify_backup_vector(j: &Json) -> Result<()> {
     let b = j.get("backup").ok_or_else(|| Error::new("backup: vector missing"))?;
     let entropy = unhex(b["entropy"].as_str().unwrap_or(""))?;
@@ -901,7 +901,7 @@ fn verify_handle_probe_vector(j: &Json) -> Result<()> {
 /// device, same epoch) with one device refreshed and one revoked, plus a
 /// flagged last-resort prekey record (§7.1) and a peer message marked
 /// with label 12 (§7.2). Byte shapes both implementations must agree on.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
     let account_id = hexfield(&json!({"a": a}), &["a", "account_id"])?;
     let sign_spki = unhex(a["signing_spki"].as_str().unwrap_or(""))?;
@@ -988,7 +988,7 @@ fn services_vector() -> Result<Json> {
 /// container round trip through the slot (§8.9). The blob reuses the backup
 /// fixture's seed-profile container (generation 3, §4.8) so the slot round
 /// trip ties the container vectors to the wire.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn sync_vector() -> Result<Json> {
     let bv = backup_vector()?;
     let blob = unhex(bv["container_seed"].as_str().unwrap_or(""))?;
@@ -1024,7 +1024,7 @@ fn sync_hex(pairs: &mut [(Value, Value)]) -> Result<String> {
 
 
 /// Verifies the SPT/1.1 vectors (§5-§8 wire shapes).
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     let v = j.get("spt1_1").ok_or_else(|| Error::new("spt1_1: vector missing"))?;
 

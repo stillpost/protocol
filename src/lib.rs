@@ -16,7 +16,8 @@
 //!
 //! # Feature flags
 //!
-//! `spt1-1` (default on) gates the 1.1 additions: the backup container
+//! `spt1` is the base edition; `spt1_1` (default on, implies `spt1`)
+//! gates the 1.1 additions: the backup container
 //! and recovery phrase (§4), sync ops (§8), manifest update (§5-6),
 //! the last-resort prekey flag (§7), metadata padding (§10), DNS
 //! discovery parsing (§13), and the matching conformance vectors. A
@@ -55,11 +56,11 @@ pub mod protocol;
 pub mod profile;
 pub mod group;
 pub mod attachment;
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 pub mod backup;
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 pub mod discovery;
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 pub mod pad;
 pub mod conformance;
 pub mod client;
