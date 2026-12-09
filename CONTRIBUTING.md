@@ -9,7 +9,7 @@ that nobody has to ask how something is done.
 
 | Repo | Language | Role |
 |---|---|---|
-| `protocol` | Rust | The wire protocol: the SPT/1 specifications and the reference core (`stillpost-core`) that seals and opens letters |
+| `protocol` | Rust | The wire protocol: the SPT/1 specifications and the reference crate (`stillpost`) that seals and opens letters |
 | `relay` | Go | The server that holds sealed letters until their recipients collect them |
 | `client-core` | Rust | The media core shared by native clients: SFrame, the call engine, QR codes |
 | `client-web` | Svelte | The browser client (wasm core) |
@@ -60,8 +60,24 @@ exception:
   and libs summary).
 - **The protocol repo's releases are spec releases only** (`SPT/1`,
   `SPT/1+errataN`, later `SPT/1.1`). A crate version is a tag plus a
-  `cargo publish`: the crate lives on crates.io (`stillpost-core`),
+  `cargo publish`: the crate lives on crates.io (`stillpost`),
   never as a GitHub release object.
+
+## Crate map (crates.io naming, and what is coming)
+
+- `stillpost` — this repo: the wire and crypto. CBOR, COSE, CMS,
+  envelopes, prekeys, conformance. It knows nothing about queues or UI.
+- `stillpost-client-core` — the [client-core](https://github.com/stillpost/client-core)
+  repo: media/SFrame helpers, QR, the C FFI surface. Transitional
+  scaffolding: when Candida arrives, its contents move into
+  `stillpost-client` and the crate is deprecated.
+- `stillpost-client` — reserved for Candida: the programmatic client
+  framework. A normal library to interact and work with the Stillpost
+  protocol against any relay — sessions, queues, sync, prekey upkeep,
+  sending and receiving — with no UI and no hosting. Hosting is not its
+  job (a relay speaks the protocol, it does not run a client), though a
+  relay itself may embed it: to act as a client, for self-tests, or for
+  handshakes and exchanges.
 - Release notes are **changelog-style**: they mirror the `vX.Y.Z`
   section of `CHANGELOG.md`, not GitHub's auto-generated commit list.
 - `CHANGELOG.md` in every repo follows the same shape: `## Unreleased`,
