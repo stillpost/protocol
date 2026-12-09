@@ -5,11 +5,10 @@ core that seals and opens letters, verifies device manifests and profiles,
 derives safety codes, and runs the conformance vectors that keep every
 implementation of the protocol honest.
 
-The current protocol version is **SPT/1.1 (Boletus)** — a strictly additive
-continuation of the frozen SPT/1 specification. The crate speaks
-`SPT/1` with errata 1-3 applied and exposes the edition as constants
-(`SPT_PROTOCOL`, `SPT_ERRATA`, `SPT_MINOR`); erratas are prose
-alignments, so nothing parses differently between them. The `spt1_1`
+The current protocol version is **Stillpost Protocol 1.1 (Boletus)** — a strictly
+additive continuation of the frozen 1.0 specification. The crate speaks
+version 1 with errata 1-3 applied and exposes the edition as constants;
+errata are prose alignments, so nothing parses differently between them. The `spt1_1`
 cargo feature (default on, implies `spt1`) gates the 1.1 additions; a
 strict-1.0 build opts out with `default-features = false, features =
 ["spt1"]`. Its specification is
@@ -28,10 +27,10 @@ the protocol that must not drift between implementations.
 
 Something else is being written.
 
-It is not "SPT/2", and it is not an update: it is a clean break with its own
+It is not a "version 2", and it is not an update: it is a clean break with its own
 name (the **Private Asynchronous Messaging Protocol**), its own wire, and
 nothing in common with this one except the people who will use it. The
-codename on our side is *Candida*. SPT/1 and SPT/1.1 stay as they are, frozen
+codename on our side is *Candida*. Versions 1.0 and 1.1 stay as they are, frozen
 and maintained.
 
 What we are willing to say for now:
@@ -48,14 +47,14 @@ No dates. Watch this repository.
 
 ## Layout
 
-- `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (frozen
-  1.1): the capability framework, SPT-012 backup and recovery, device
+- `SPECIFICATION-1.1.md` — the current 1.1 specification (frozen
+  1.1): the capability framework, backup and recovery, device
   revocation, manifest refresh, last-resort delivery, account sync,
   the primary-relay designation, metadata padding, registry cleanup,
   the additive relay services, DNS relay discovery, and read state in the
   device mirror. It structurally mirrors the 1.0 document;
   the 1.1 registries live in its Appendix A.
-- `SPECIFICATION.md` — the SPT/1 protocol (frozen 1.0, "Amanita"). This is
+- `SPECIFICATION.md` — the Stillpost Protocol 1.0 (frozen, "Amanita"). This is
   the normative baseline: what a relay must accept, what a client must
   seal, and what every implementation is held to by the conformance
   vectors. It is modified only by errata that do not change how any

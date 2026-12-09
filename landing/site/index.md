@@ -7,16 +7,16 @@ Every version of the Stillpost wire protocol, as published from the
 [protocol repository](https://github.com/stillpost/protocol) — the single
 source of truth. Rendered copies live here; the repository is normative.
 
-The current protocol version is **SPT/1.1 (Boletus)** — the complete
+The current protocol version is **Stillpost Protocol 1.1 (Boletus)** — the complete
 continuation of the frozen 1.0 text, now frozen itself. The
-wire and endpoints remain `SPT/1`: minor versions are strictly additive,
+wire and endpoints are unchanged: minor versions are strictly additive,
 and a 1.0 client interoperates with everything here.
 
-| Version | Identifier | Codename | Status | Document |
-|---|---|---|---|---|
-| 1.0 | `SPT/1` | Amanita | Frozen 1.0 | [Read the specification](/spec/v1/) |
-| **1.1** | `SPT/1` (minor) | **Boletus** | **Current — Frozen 1.1** | [Read the specification](/spec/v1.1/) |
-| ? | ? | Candida | Being written | Not yet |
+| Version | Codename | Status | Document |
+|---|---|---|---|
+| 1.0 | Amanita | Frozen 1.0 | [Read the specification](/spec/v1/) |
+| **1.1** | **Boletus** | **Current — Frozen 1.1** | [Read the specification](/spec/v1.1/) |
+| ? | Candida | Being written | Not yet |
 
 Versions carry a codename in the A–Z series of mushroom genera; the codename
 is a lane label, never a wire value — the descriptor and endpoints speak in
@@ -29,7 +29,7 @@ extend the current document set, major versions begin a new one.
 
 Something else is being written. It is not an update to this protocol but a
 clean break: the **Private Asynchronous Messaging Protocol**, with its own name,
-its own wire, and nothing in common with `SPT/1` except the people who will use
+its own wire, and nothing in common with this one except the people who will use
 it.
 
 For now we will say only this. A relay that holds nothing it could be made to
