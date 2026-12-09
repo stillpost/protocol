@@ -99,7 +99,7 @@ pub fn new_file(size: u64, digest: &str, name: &str, media_type: &str, expires_a
     });
     // §10.3: pad the last chunk to a ladder bucket, always on. A tail
     // that already sits on a bucket (or is a full chunk) stays unpadded.
-    #[cfg(feature = "spt1-1")]
+    #[cfg(feature = "spt1_1")]
     {
         let tail = size.saturating_sub(CHUNK_SIZE * (chunks - 1));
         if tail > 0 {
@@ -381,7 +381,7 @@ mod tests {
         // §10.3: the sealed chunk carries the padded tail; true_chunk
         // strips it back to the true tail.
         assert_eq!(true_chunk(&p, 0, open_chunk(&p, 0, &sealed).unwrap()), b"hello");
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         assert!(open_chunk(&p, 0, &sealed).unwrap().len() > 5, "the last chunk is padded");
     }
 }

@@ -577,16 +577,16 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         ]),
         OP_ACCOUNT_DELETE => map(vec![]),
         // SPT/1.1 §5.1: {0: [manifest COSE, one per device, same epoch]}.
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         OP_MANIFEST_UPDATE => map(vec![(0, vbytes_list(hex_list(body, "manifests")?))]),
         // SPT/1.1 §8.2: {0: generation (uint ≥ 1), 1: blob (bytes)}.
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         OP_SYNC_PUT => map(vec![
             (0, Value::Uint(u(body, "generation")?)),
             (1, vbytes(hx(body, "blob")?)),
         ]),
         // SPT/1.1 §8.3: {0: generation (uint, optional)}.
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         OP_SYNC_GET => match u_opt(body, "generation")? {
             Some(g) => map(vec![(0, Value::Uint(g))]),
             None => map(vec![]),
@@ -762,11 +762,11 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
             }
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
             OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
-            #[cfg(feature = "spt1-1")]
+            #[cfg(feature = "spt1_1")]
             OP_MANIFEST_UPDATE => json!({ "dropped": cbor::as_uint(mget(&body, 0)?)? }),
-            #[cfg(feature = "spt1-1")]
+            #[cfg(feature = "spt1_1")]
             OP_SYNC_PUT => json!({ "generation": cbor::as_uint(mget(&body, 0)?)? }),
-            #[cfg(feature = "spt1-1")]
+            #[cfg(feature = "spt1_1")]
             OP_SYNC_GET => json!({ "generation": cbor::as_uint(mget(&body, 0)?)?, "blob": mbytes(&body, 1)? }),
             OP_PUSH_REGISTER | OP_PAIRING_OPEN | OP_PAIRING_WRITE | OP_PAIRING_RESPOND | OP_DEVICE_ADD => {
                 json!({})
@@ -1334,7 +1334,7 @@ fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, f
     // no toggle, every content type (§10). Receivers ignore the label.
     if pm.pad.is_none() {
         let bare = protocol::encode_peer_message(&pm)?;
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         if let Some((_, n)) = crate::pad::pad_for(bare.len() as u64) {
             pm.pad = Some(vec![0u8; n as usize]);
         }
@@ -1825,9 +1825,9 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
             let plain = attachment::open_chunk(&args["manifest"], u(args, "index")?, sealed)?;
             // §10.3: the last chunk arrives padded; strip the zero tail
             // here so every caller reassembles against the true size.
-            #[cfg(feature = "spt1-1")]
+            #[cfg(feature = "spt1_1")]
             let plain = attachment::true_chunk(&args["manifest"], u(args, "index")?, plain);
-            #[cfg(not(feature = "spt1-1"))]
+            #[cfg(not(feature = "spt1_1"))]
             let plain = plain;
             Ok(frame(&json!({ "status": 0, "status_name": "OK" }), &plain))
         }
@@ -1977,16 +1977,16 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?.0.message_id))),
         "open_peer" => open_peer(&args["identity"], &args["item"], &args["prekeys"], now()?),
         // SPT-012 (SPECIFICATION-1.1 §4): recovery phrase and container.
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         "backup_phrase_from_seed" => {
             Ok(json!({ "phrase": crate::backup::phrase_from_seed(&hx(args, "seed")?)? }))
         }
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         "backup_seed_from_phrase" => {
             let seed = crate::backup::seed_from_phrase(s(args, "phrase")?)?;
             Ok(json!({ "seed": hex(&seed) }))
         }
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         "backup_write" => {
             let profile = u(args, "profile")?;
             let secret = backup_secret(profile, args)?;
@@ -1999,7 +1999,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             )?;
             Ok(json!({ "container": hex(&container) }))
         }
-        #[cfg(feature = "spt1-1")]
+        #[cfg(feature = "spt1_1")]
         "backup_open" => {
             let bytes = hx(args, "container")?;
             let (header, _) = crate::backup::peek_profile(&bytes)?;
@@ -2013,7 +2013,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
 
 /// The container secret per profile: the 32-octet root seed (hex) for the
 /// seed profile, the passphrase text for the passphrase profile.
-#[cfg(feature = "spt1-1")]
+#[cfg(feature = "spt1_1")]
 fn backup_secret(profile: u64, args: &Json) -> Result<Vec<u8>> {
     match profile {
         crate::backup::PROFILE_SEED => hx(args, "seed"),
