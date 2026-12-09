@@ -71,9 +71,9 @@ def render(svg, out):
 
 def main(outdir):
     os.makedirs(outdir, exist_ok=True)
-    foot = "SPT/1 · OPEN PROTOCOL · OPEN SOURCE"
+    foot = "OPEN PROTOCOL · OPEN SOURCE"
     render(card(1280, 640, ["The web client"], ["Encrypted letters, calls and files,", "entirely in the browser."], foot), f"{outdir}/og-web.png")
-    render(card(1280, 640, ["The SPT/1", "wire protocol"], ["The Rust core that seals and opens", "every letter."], foot), f"{outdir}/social-protocol.png")
+    render(card(1280, 640, ["Stillpost Protocol"], ["The Rust core that seals and opens", "every letter."], foot), f"{outdir}/social-protocol.png")
     render(card(1280, 640, ["The relay"], ["Holds sealed letters until their", "recipients collect them."], foot), f"{outdir}/social-relay.png")
     render(card(1200, 630, ["The private messenger that", "proves it in public."],
                 ["End-to-end encrypted messaging. Post-quantum cryptography.", "No phone numbers. Relays that carry sealed letters,", "and can never read one."],
