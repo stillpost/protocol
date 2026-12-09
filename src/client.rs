@@ -1124,6 +1124,9 @@ pub fn manifest_info(manifest_cose_hex: &str) -> Result<Json> {
     Ok(json!({
         "account_id": hex(&mf.account_id),
         "device_id": hex(&mf.device_id),
+        "signing_fingerprint": hex(&mf.signing_fingerprint),
+        "encryption_fingerprint": hex(&mf.encryption_fingerprint),
+        "created_at": mf.created_at,
         "epoch": mf.epoch,
         "status": mf.status,
         "valid_from": mf.valid_from,
