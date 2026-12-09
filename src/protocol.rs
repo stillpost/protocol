@@ -100,6 +100,10 @@ pub struct PeerMessage {
     /// flagged last-resort prekey. Receivers show the reduced-secrecy
     /// notice; senders that predate the section omit it.
     pub last_resort: Option<u64>,
+    /// SPT/1.1 §10.2 (additive label 13): zero-octet padding sized so
+    /// the encoded content lands on a ladder bucket. Receivers ignore
+    /// it; senders that predate the section omit it.
+    pub pad: Option<Vec<u8>>,
 }
 
 pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
@@ -142,6 +146,10 @@ pub fn encode_peer_message(p: &PeerMessage) -> Result<Vec<u8>> {
     if p.last_resort.unwrap_or(0) == 1 {
         pairs.push((Value::Uint(12), Value::Uint(1)));
     }
+    // SPT/1.1 §10.2: the padding rides last as a byte string of zeros.
+    if let Some(pad) = &p.pad {
+        pairs.push((Value::Uint(13), Value::Bytes(pad.clone())));
+    }
     cbor::encode(&Value::Map(pairs))
 }
 
@@ -161,6 +169,9 @@ pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
         recipient_device_id: m.map_get_uint(10).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         message_id: m.map_get_uint(11).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
         last_resort: m.map_get_uint(12).map(cbor::as_uint).transpose()?.or(None),
+        // §10.2: label 13 is padding; receivers ignore it. Parsed here
+        // only so a decoded map round-trips losslessly where needed.
+        pad: m.map_get_uint(13).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
     })
 }
 

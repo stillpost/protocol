@@ -1311,6 +1311,14 @@ fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, f
     if to.get("last_resort").map(|v| v == true).unwrap_or(false) {
         pm.last_resort = Some(1);
     }
+    // §10.2: land the encoded content on a ladder bucket — always on,
+    // no toggle, every content type (§10). Receivers ignore the label.
+    if pm.pad.is_none() {
+        let bare = protocol::encode_peer_message(&pm)?;
+        if let Some((_, n)) = crate::pad::pad_for(bare.len() as u64) {
+            pm.pad = Some(vec![0u8; n as usize]);
+        }
+    }
     let payload = protocol::encode_peer_message(&pm)?;
     let prekey = hx(to, "prekey_spki")?;
     let ek = crypto::parse_mlkem_spki(&prekey)?;
@@ -1795,6 +1803,9 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
             }
             let sealed = cbor::as_bytes(mget(&body, 0)?)?;
             let plain = attachment::open_chunk(&args["manifest"], u(args, "index")?, sealed)?;
+            // §10.3: the last chunk arrives padded; strip the zero tail
+            // here so every caller reassembles against the true size.
+            let plain = attachment::true_chunk(&args["manifest"], u(args, "index")?, plain);
             Ok(frame(&json!({ "status": 0, "status_name": "OK" }), &plain))
         }
         _ => bail!("client: unknown binary method {method}"),

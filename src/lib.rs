@@ -20,6 +20,7 @@ pub mod profile;
 pub mod group;
 pub mod attachment;
 pub mod backup;
+pub mod pad;
 pub mod conformance;
 pub mod client;
 pub mod version;

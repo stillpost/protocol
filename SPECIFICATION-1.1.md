@@ -915,12 +915,12 @@ A sender that pads:
 All peer content types are padded the same way, so the message type is
 not guessable from size. Senders that predate §10 simply omit label 13.
 
-### 10.3 Attachment last chunks (manifest label 11)
+### 10.3 Attachment last chunks (manifest label 19)
 
-The attachment manifest (§14.4) gains label 11: `padded_size`, a uint.
-The chunking profile is unchanged — chunk size and chunk count still
-derive from the true plaintext size. `padded_size` is the total the
-chunks occupy on the wire:
+The attachment manifest (§14.4) gains label 19: `padded_size`, a uint,
+inside the hashed core. The chunking profile is unchanged — chunk size
+and chunk count still derive from the true plaintext size.
+`padded_size` is the total the chunks occupy on the wire:
 
 - Absent: the file is unpadded (senders that predate §10, or files
   whose last chunk needs no padding).
@@ -1062,7 +1062,7 @@ Additive registries for metadata padding:
 | Registry | Entry | Meaning |
 |---|---|---|
 | Peer-message label (C.5) | 13 | Padding octets: a byte string of zero octets, sized so the encoded content lands on a ladder bucket (§10.2). Receivers ignore it. |
-| Attachment manifest label | 11 | `padded_size`: the total the chunks occupy on the wire (§10.3). Absent = unpadded. |
+| Attachment manifest label | 19 | `padded_size`: the total the chunks occupy on the wire (§10.3). Absent = unpadded. Part of the hashed manifest core. |
 
 Ladder: `B0 = 1024; B(k+1) = ceil(7·B(k)/5)`; padding stops at 2^24
 octets for letters and at the chunk size for attachment last chunks.
