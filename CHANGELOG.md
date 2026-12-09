@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Open Graph and social-preview images are now dark (Catppuccin Mocha) with the whole mark visible; `Stillpost.icon` (Icon Composer bundle, light/dark/tinted) added for the macOS app icon.
+
 - New logo: the broken seal (a postmark ring that opens to the right, a dot
   at its centre, three lines leaving through the gap that settle from a
   wave into a level line) and a lowercase `stillpost` wordmark drawn as
