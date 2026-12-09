@@ -75,7 +75,7 @@ in the frozen text changes meaning; the mapping is:
 | 6 | Manifest refresh | Draft |
 | 7 | Last-resort delivery | Draft |
 | 8 | Note-to-Self sync | Draft |
-| 9 | Primary relay | Reserved |
+| 9 | Primary relay | Draft |
 | 10 | Metadata padding | Reserved |
 | 11 | Registry debt cleanup | Reserved |
 | 12 | Additive relay services | Reserved |
@@ -790,7 +790,90 @@ generation 1).
 
 ## 9. Primary relay
 
-Reserved for Slice 4. Capability code 3.
+An account registered on several relays may designate one of them as its
+*primary*: the relay the account's owner treats as home. The designation
+travels inside the signed profile record (frozen §31) under the
+`relay.primary` key, so it inherits everything the profile machinery
+already provides — root-signed, sequence-gated, served through profile
+fetches and lookup bundles, verifiable by any client without trusting the
+serving relay. This section registers the key and defines what the
+capability code 3 commits a relay to.
+
+The designation is advisory by design. It binds nothing on the wire: a
+letter is still delivered through whatever relay the sender and recipient
+share, and no operation consults the designation. What it changes is
+client-side preference (§9.2) and what a relay that advertises
+`PRIMARY_RELAY` promises (§9.3). Inter-relay routing built on it is
+Candida's locator model (§15.3 of the product plan), not this version.
+
+### 9.1 The `relay.primary` key
+
+The key is registered here as a well-known extension key (frozen §31.5,
+additive): the account's preferred relay. The value is text:
+
+`{server id (64 lowercase hex octets)}@{host}`
+
+- The server id is the designated relay's descriptor server id (frozen
+  §7.2): 64 lowercase hex octets.
+- The host is the relay's DNS host name, as in an address.
+- The separator is the last `@`; neither part contains `@`, so the split
+  is unambiguous.
+- Total length ≤ 320 octets; the value MUST NOT contain C0/C1 control
+  characters or the bidirectional characters of frozen §31.4.
+
+A reader that cannot parse the value ignores the designation — it is a
+preference, never an anchor, so a malformed value is skipped, not an
+error.
+
+The designation is published on the designated relay's profile only: the
+account's profile on the relay it names. A profile on any other relay
+SHOULD NOT carry the key, so a reader always sees the designation
+anchored at the relay it names. Clients may change the designation at any
+time by publishing a higher sequence; the key may also be dropped by
+publishing a record without it.
+
+### 9.2 Reader behaviour
+
+A client that verifies a contact's profile (frozen §31.2) and finds a
+well-formed `relay.primary` records it as that contact's preferred relay.
+When the client holds its own account on that relay, it MAY prefer that
+address for new conversations and new letters to the contact; when it
+does not, or when the designation is absent or malformed, every address
+in the contact's entry remains equally usable. The preference is silently
+advisory: a failed or slow designated relay never blocks a letter, and
+clients MUST fall back to any shared relay.
+
+### 9.3 The `PRIMARY_RELAY` capability (code 3)
+
+A relay advertising capability 3 in its descriptor (§2.2) commits to:
+
+1. Accept the `relay.primary` key on every registered account's profile,
+   as if it were a core key of frozen §31.4 — the relay's own extension
+   policy (frozen §31.5) does not gate it.
+2. Validate the value against the §9.1 syntax and reject the whole record
+   on violation, per frozen §31.6.
+3. Serve the key in profile fetches and lookup bundles exactly as stored.
+4. Never rewrite, filter, or reinterpret the value.
+
+That is the whole of "honours". A relay does not act on the designation
+in delivery, queueing, or lookup ordering; the word is honored in the
+sense of preserved faithfully. A relay that does not advertise capability
+3 treats the key as an ordinary extension key under its frozen §31.5
+policy — it may reject it, and clients then re-sign without it (frozen
+§31.6), which is the same behaviour they already show for any unsupported
+extension key.
+
+### 9.4 Conformance vectors
+
+The `spt1_1` vector block MUST gain, from both implementations:
+
+- A profile record carrying a well-formed `relay.primary` value, signed
+  by the fixture root, byte-identical across implementations.
+- The rejected forms: a value with no `@`, a non-hex or short server id,
+  an over-length value, and a control character — each refused by a
+  relay advertising capability 3 under frozen §31.6 rules.
+- A reader-side fixture: the parsed server id and host for the accepted
+  value (the split on the last `@`).
 
 ## 10. Metadata padding
 
@@ -888,3 +971,15 @@ Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
 
 Codes are never reused. A future blob format for the slot registers here
 before any client may send it (§8.1).
+
+### A.8 Profile key registry (§9)
+
+Additive to the frozen §31.5 registered extension keys:
+
+| Key | Meaning | Value syntax |
+|---|---|---|
+| `relay.primary` | The account's preferred relay (§9) | `{server id (64 lowercase hex)}@{host}`, ≤ 320 octets, last-`@` split |
+
+A relay advertising capability 3 (`PRIMARY_RELAY`, A.1) MUST accept and
+validate this key as §9.3 states; other relays treat it under their frozen
+§31.5 policy. The key is advisory and binds nothing on the wire (§9).
