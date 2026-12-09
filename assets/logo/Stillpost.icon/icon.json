@@ -1,37 +1,13 @@
 {
   "fill": {
-    "solid": "srgb:0.96863,0.96863,0.96078,1.00000"
+    "solid": "srgb:0.24700,0.41900,0.91000,1.00000"
   },
-  "fill-specializations": [
-    {
-      "appearance": "dark",
-      "value": {
-        "solid": "srgb:0.20000,0.27000,0.58000,1.00000"
-      }
-    },
-    {
-      "appearance": "tinted",
-      "value": {
-        "solid": "gray:0.45000,1.00000"
-      }
-    }
-  ],
   "groups": [
     {
       "layers": [
         {
           "name": "mark",
           "image-name": "mark.svg",
-          "image-name-specializations": [
-            {
-              "appearance": "dark",
-              "value": "mark-dark.svg"
-            },
-            {
-              "appearance": "tinted",
-              "value": "mark-tinted.svg"
-            }
-          ],
           "glass": false
         }
       ],
