@@ -81,6 +81,7 @@ in the frozen text changes meaning; the mapping is:
 | 11 | Registry debt cleanup | Draft |
 | 12 | Additive relay services | Draft |
 | 13 | DNS relay discovery | Draft |
+| 14 | Read state in the device mirror | Draft |
 
 A section marked *Reserved* is agreed scope whose text has not been written.
 It MUST NOT be implemented before it reads Draft and its conformance vectors
@@ -1261,6 +1262,65 @@ The spt1_1 vector block carries the discovery parse cases: a forward
 record, a reverse record, and the malformed forms (missing version,
 bad `root=`, both roles present, malformed endpoint), each with the
 exact parse outcome. The wire has no vectors — DNS is environment.
+
+## 14. Read state in the device mirror
+
+SPT/1 §15.9 (frozen) defines the device mirror and lists read state among the
+facts it carries. It does not say how a device that has just joined, or has
+been offline, learns how far the account has already read. Without that, a
+backfill (§15.9's `sync-req` answer) delivers letters the account read long
+ago and the new device shows every conversation as unread. This section adds
+to the mirror body; it changes nothing the frozen text defines, and a device
+that ignores it is unaffected.
+
+### 14.1 The read watermark
+
+A conversation's **read watermark** is a Unix time: letters in it at or before
+that time have been read on some device of the account. It only moves forward.
+A device that has no watermark for a conversation derives one: the time of its
+last letter when nothing is unread, otherwise one second before the oldest
+unread letter.
+
+### 14.2 The `reads` field
+
+A mirror body of kind `read` MAY carry, besides the frozen `conv` and `at`, a
+`reads` array of `{ "conv": <contact account id>, "at": <watermark> }` objects,
+so one mirror can carry the watermarks of many conversations. A sender SHOULD
+put at most 100 entries in one mirror. A receiver that does not know `reads`
+ignores it.
+
+### 14.3 Receiver behaviour
+
+For each entry, a receiver raises its watermark for that conversation to
+`max(own, at)` and then recounts unread letters as those from the other party
+newer than the watermark. The recount, not the arrival order, decides the
+result: letters that arrive after the watermark, and a watermark that arrives
+after the letters, MUST give the same unread count. Letters of the account's
+own at or before the watermark may be marked read.
+
+### 14.4 When a device sends watermarks
+
+A device SHOULD send its watermarks (a) after the message batches when it
+answers a `sync-req`, (b) unprompted when it starts syncing, and (c)
+periodically while it is online, skipping a send when nothing changed since the
+last one. Mirrors are never retried (§15.9), so (b) and (c) are what recover a
+read event a sibling missed. Because watermarks only move forward and a receiver
+keeps the larger, repeating them is harmless. A device SHOULD also send the
+single-conversation form whenever its own watermark advances, including when
+no unread badge was ever raised.
+
+### 14.5 Security statement
+
+A mirror is sealed to the account's own devices like any peer message, so the
+relay learns nothing new. A malicious sibling cannot be told apart from a
+legitimate one and could only mark letters read, which every sibling may
+already do.
+
+### 14.6 Conformance
+
+The mirror body is JSON outside the CBOR conformance vectors; this section has
+none. Tests are behavioural: two receivers given the same letters and
+watermark in opposite orders reach the same unread count.
 
 ## Appendix A — Normative registries (SPT/1.1 additions)
 
