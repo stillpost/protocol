@@ -28,7 +28,7 @@ the protocol that must not drift between implementations.
 
 - `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (draft, in
   review): the capability framework, SPT-012 backup and recovery, device
-  revocation, manifest refresh, last-resort delivery, Note-to-Self sync,
+  revocation, manifest refresh, last-resort delivery, account sync,
   the primary-relay designation, metadata padding, registry cleanup, and
   the additive relay services. It structurally mirrors the 1.0 document;
   the 1.1 registries live in its Appendix A.

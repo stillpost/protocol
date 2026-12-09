@@ -24,8 +24,8 @@ Abstract
 Stillpost Protocol 1.1 extends the frozen SPT/1 specification with the
 continuation module agreed at the 1.0 freeze: the capability framework on
 descriptor label 12, the SPT-012 encrypted backup container and recovery phrase,
-device revocation, manifest refresh, last-resort delivery, Note-to-Self sync,
-the primary-relay designation, metadata-padding hooks, additive relay services
+device revocation, manifest refresh, last-resort delivery, account sync, the
+primary-relay designation, metadata-padding hooks, additive relay services
 (delivery-stream resume, quota visibility, Retry-After), and DNS relay discovery
 (SPT-013: two-way records decoupling the address domain from the relay's network
 endpoint).
@@ -78,7 +78,7 @@ C.6 (capability codes: none assigned)     §2 and Appendix A.1
 5   Device revocation                      Draft
 6   Manifest refresh                       Draft
 7   Last-resort delivery                   Draft
-8   Note-to-Self sync                      Draft
+8   Account sync                           Draft
 9   Primary relay                          Draft
 10  Metadata padding                       Draft
 11  Registry debt cleanup                  Draft
@@ -103,7 +103,7 @@ a retired code remains reserved forever.
 
 Code  Name               Meaning
 ----  -----------------  ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-1     NOTE_TO_SELF_SYNC  The relay offers the Note-to-Self sync service (§8).
+1     ACCOUNT_SYNC       The relay offers account sync: one encrypted slot per account (§8).
 2     DEVICE_REVOCATION  The relay implements §5–§7: it enforces device revocation (accepts root-signed manifest updates, rejects routing to revoked devices, honours the re-registration epoch tombstone), applies manifest refresh and expiry gating (§6), and offers and caps last-resort prekeys (§7).
 3     PRIMARY_RELAY      The relay accepts and honours the primary-relay designation (§9).
 
@@ -144,7 +144,7 @@ out, and a capability the client does not implement likewise.
 The advertisement is shown as version groups: the wire identifier SPT/1 (§2 of
 the frozen specification), then one group per minor version whose additions the
 descriptor advertises — today SPT/1.1, whose group holds the descriptor's
-capability codes with their registry names from A.6 (NOTE_TO_SELF_SYNC,
+capability codes with their registry names from A.6 (ACCOUNT_SYNC,
 DEVICE_REVOCATION, PRIMARY_RELAY). A relay that advertises no 1.1 additions
 shows no SPT/1.1 group. A major version beyond the descriptor's protocol_version
 (a future SPT/2) appears in this same scheme when the wire defines how a relay
@@ -217,14 +217,14 @@ error.
 The encrypted backup container is the single migration artifact of SPT/1.1
 (§3.2): user-facing backup export, device-to-device restore, and cross-version
 migration (1.0 → 1.1 → Candida) all travel through it. The same byte envelope
-serves all three: as a file the user exports, and as the Note-to-Self sync
-payload (§8) that gives single-device users a real recovery path.
+serves all three: as a file the user exports, and as the account sync payload
+(§8) that gives single-device users a real recovery path.
 
 Honesty framing (Appendix A discipline of the frozen text). The container
 protects confidentiality of its contents against someone who obtains the bytes
 but not the phrase or passphrase. It does not protect against a compromised
 device while logged in, and the sync copy lives on the relay under the account's
-Note-to-Self slot (ciphertext only; the relay cannot open it).
+sync slot (ciphertext only; the relay cannot open it).
 
 ### 4.1 Recovery phrase
 
@@ -258,7 +258,7 @@ A container is: the four ASCII octets SPBC, immediately followed by one
 deterministic-CBOR map (the header), immediately followed by the AEAD ciphertext
 of §4.4. Header and ciphertext are byte-contiguous; there is no framing or
 padding between them. The envelope is byte-identical whether it is exported as a
-file or stored in Note-to-Self.
+file or stored in the relay's sync slot.
 
 ### 4.3 Header
 
@@ -273,7 +273,7 @@ Label  Name     Type   Meaning
 4      nonce    bytes  12 random octets, fresh on every container write
 5      aead     uint   1 = AES-256-GCM
 6      created  uint   Unix seconds of the write; informational, never trusted for freshness
-7      gen      uint   Optional; the Note-to-Self sync generation this copy belongs to (§8). Absent in file exports
+7      gen      uint   Optional; the account sync generation this copy belongs to (§8). Absent in file exports
 
 Labels 0–6 are required. Receivers MUST reject a container whose magic differs,
 whose header does not decode canonically, or whose fmt they do not support
@@ -346,10 +346,10 @@ Keys state_version through groups are required; sync_state is optional.
 
 ### 4.7 Size budget
 
-- The container MUST be ≤ 512 KiB total (the Note-to-Self SYNC_PUT cap; file
-  exports use the same bound). A builder that cannot fit the payload MUST refuse
-  with a clear error naming what does not fit; it MUST NOT silently trim
-  contacts or settings.
+- The container MUST be ≤ 512 KiB total (the §8 SYNC_PUT cap; file exports use
+  the same bound). A builder that cannot fit the payload MUST refuse with a
+  clear error naming what does not fit; it MUST NOT silently trim contacts or
+  settings.
 - Excluded by design: message history, attachment content, per-device prekey
   secrets, group chain keys, call state.
 
@@ -585,8 +585,12 @@ because that is where a prekey is handed out:
    with the sender (PREKEYS_EXHAUSTED).
 4. Offers are capped per target device: at most 30 per hour, and at most 100
    over the life of one last-resort prekey (Appendix A.6). The relay counts
-   offers (lookups that returned the key), not letters, because the offer is the
-   event it can observe; past either cap the relay offers no prekey and the
+   offers, not letters, because the offer is the event it can observe, and
+   counts them per requesting account: a requester that was already offered the
+   key within the hour is served the same offer without it counting again, so
+   repeated lookups by one account cannot burn the caps (the cap bounds how many
+   distinct senders can use the reduced path, and an attacker needs that many
+   accounts to exhaust it). Past either cap the relay offers no prekey and the
    frozen outcome applies until the device publishes a replacement. The relay
    MUST NOT offer a last-resort prekey whose validity has lapsed. The caps
    protect the recipient's forward secrecy from becoming a permanent mode of
@@ -641,10 +645,10 @@ weaker than the normal path, which is why it is gated, capped, flagged, and
 rotated. The frozen §13.4 statement is unchanged: this mechanism does not add
 post-compromise security.
 
-8. Note-to-Self sync
---------------------
+8. Account sync
+---------------
 
-Note-to-Self sync gives an account a small, end-to-end encrypted slot on its own
+Account sync gives an account a small, end-to-end encrypted slot on its own
 relay that every device of the account can read and write. In this version the
 slot has one purpose, and it is load-bearing: the SPT-012 backup container (§4)
 lives here, so an account that loses every device can recover with nothing but
@@ -661,11 +665,10 @@ only blob format defined in this version is the backup container envelope of
 or any other unprotected data, in the slot. Any further blob format registers in
 Appendix C before a client may send it.
 
-The service is advertised with capability code 1 (NOTE_TO_SELF_SYNC, Appendix
-A.1) in the descriptor (§2.2). A client that stores or restores the container
-through the slot MUST verify the capability before first use and MUST treat its
-absence as "no sync": recovery then falls back to manual container import
-(§4.6).
+The service is advertised with capability code 1 (ACCOUNT_SYNC, Appendix A.1) in
+the descriptor (§2.2). A client that stores or restores the container through
+the slot MUST verify the capability before first use and MUST treat its absence
+as "no sync": recovery then falls back to manual container import (§4.6).
 
 Both operations are authenticated device operations (frozen C.2) and address the
 caller's own account only; the relay resolves the slot from the authenticated
@@ -688,6 +691,13 @@ Request body:
   generation. A relay MUST NOT overwrite the current generation with a
   lower-numbered or divergent write.
 - A blob above the size cap is INVALID_ENVELOPE.
+- A generation above 2^32 − 1, or more than 16 (the window) above the stored
+  highest generation, is INVALID_ENVELOPE and changes nothing. Without this
+  bound a single write at a huge generation would leave every honest write at or
+  below it, permanently SYNC_CONFLICT; with it an honest client can always
+  continue from the slot's current state (§8.4's "next free generation" is
+  always within reach, and a client a full window behind catches up in one
+  write). An empty slot accepts any generation up to the absolute cap.
 
 SYNC_PUT counts against the send rate limit (§24).
 
@@ -1137,7 +1147,11 @@ The keys:
   port), present only in the reverse record.
 - label= — an optional display name, at most 64 characters, present only in the
   reverse record. A client shows it only after the descriptor's server id has
-  matched root=; a spoofed label never reaches the user unverified.
+  matched root=; a spoofed label never reaches the user unverified. Characters
+  are printable ASCII (0x21–0x7E) only: any other character makes the record
+  malformed and ignored, so implementations never disagree about Unicode. The
+  scheme of endpoint= is compared ASCII case-insensitively for the same reason —
+  a non-ASCII look-alike (httpſ, a fullwidth ｈ) is not https.
 
 A record carrying both endpoint= and serves= is malformed and ignored, as is a
 record with any malformed pair (unknown keys are ignored; known keys with
@@ -1216,7 +1230,7 @@ status of their section.
 
 Code  Name               Status
 ----  -----------------  ----------------------------------------------
-1     NOTE_TO_SELF_SYNC  Reserved in frozen C.6; assigned by §2 (Draft)
+1     ACCOUNT_SYNC       Reserved in frozen C.6; assigned by §2 (Draft)
 2     DEVICE_REVOCATION  Draft
 3     PRIMARY_RELAY      Draft
 ≥4    (unassigned)       —
@@ -1276,13 +1290,13 @@ record's validity may not exceed the one-time prekey maximum.
 ### A.7 Sync registries (§8)
 
 Registry                                                                             Entry  Value
------------------------------------------------------------------------------------  -----  --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+-----------------------------------------------------------------------------------  -----  ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 Operation (additive to frozen C.2)                                                   23     SYNC_PUT — request 0 generation (uint ≥ 1), 1 blob (bytes ≤ 524288); response 0 stored generation (uint)
 Operation (additive to frozen C.2)                                                   24     SYNC_GET — request 0 generation (uint, optional); response 0 generation (uint), 1 blob (bytes)
 Status code (additive to frozen C.3, which ends at 27; 28 is §5's MANIFEST_EXPIRED)  29     SYNC_CONFLICT — a write at or below the current generation with different bytes (§8.2)
 Status code (additive)                                                               30     SYNC_NOT_FOUND — empty slot or requested generation outside the retained window (§8.3)
 REGISTER failure body (§8.7)                                                         0      minimum acceptable manifest epoch (uint); disclosed only after the manifest verifies against the account root
-Constants (§8)                                                                       —      blob cap 524288 octets; retained generations 16; retention until account deletion; SYNC_PUT on the send rate limit, SYNC_GET on the control rate limit; §6.2 expiry gate applies
+Constants (§8)                                                                       —      blob cap 524288 octets; retained generations 16; generation at most 2^32 − 1 and at most 16 above the stored highest (INVALID_ENVELOPE otherwise); retention until account deletion; SYNC_PUT on the send rate limit, SYNC_GET on the control rate limit; §6.2 expiry gate applies
 
 Codes are never reused. A future blob format for the slot registers here before
 any client may send it (§8.1).

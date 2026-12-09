@@ -375,7 +375,7 @@ pub struct Descriptor {
     pub vapid_public_key: String,
     /// Optional relay services (label 12), uint64 codes; 1..63 fixed by the
     /// specification series, 64 upward extension-assigned. Empty = none.
-    /// Code 1 is reserved for the Note-to-Self sync service.
+    /// Code 1 is reserved for the account sync service.
     pub capabilities: Vec<u64>,
 }
 

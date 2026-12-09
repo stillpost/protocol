@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Capability 1 is renamed `ACCOUNT_SYNC` (was `NOTE_TO_SELF_SYNC`), and §8
+  is titled "Account sync". The slot holds the account's encrypted backup
+  container and is what every device of an account reads and writes; the
+  old name suggested it only carried letters to yourself. The code (1),
+  the operations and the wire are unchanged.
+
 - SPT/1.1 pre-freeze audit corrections to `SPECIFICATION-1.1.md`: §11.1
   no longer calls operations 9/10 unassigned (they are `PROFILE_PUBLISH`
   and `PROFILE_AVATAR`) and states the frozen retirements correctly
