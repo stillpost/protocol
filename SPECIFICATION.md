@@ -777,8 +777,6 @@ Read receipts are distinct from delivery acknowledgements. They are OPTIONAL and
 
 An account's devices share conversation state through device-mirror messages: peer envelopes of content type 5 (Appendix C.4) addressed to the account's other devices only, never to a contact. A mirror carries content and facts (message, edit, retract, reaction, read state, attachment references), not outbox bookkeeping, and is never retried: the next mirror supersedes it. Its lifetime is 600 seconds (§24) and its body is UTF-8 JSON text — the one peer body outside the CBOR convention, frozen as shipped. Mirrors are sealed exactly like any peer message, so the relay learns only routing metadata for them.
 
-When a device answers a new device's backfill request it SHOULD also send, after the message batches, the account's read watermark for each conversation (the time up to which letters have been read on any device). A receiver raises its own watermark for the conversation to that time and recounts unread letters against it, so that backfilled letters the account has already read do not appear as unread; the result MUST NOT depend on whether the letters or the watermark arrive first. A device SHOULD also send its watermarks, unprompted, when it starts syncing and periodically while it is online (a mirror is never retried, so a missed read event is otherwise lost); watermarks only move forward and a receiver keeps the larger, so repeating them is harmless.
-
 ## 16. One-to-one calls and media encryption
 
 ### 16.1 Signalling
