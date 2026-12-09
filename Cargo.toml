@@ -4,7 +4,7 @@ version = "0.3.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.85"
-description = "The Stillpost cryptographic core: CBOR, COSE, CMS, envelopes, prekeys, groups, calls, pairing, profiles, attachments — the shared implementation behind the Stillpost clients."
+description = "The Stillpost protocol crate: CBOR, COSE, CMS, envelopes, prekeys, groups, calls, pairing, profiles, attachments — implements SPT/1 (errata 3) with the strictly additive SPT/1.1 (Boletus) features."
 repository = "https://github.com/stillpost/protocol"
 
 [lib]
