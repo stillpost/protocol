@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- README and landing: a short teaser for what comes after, and the text says
+  "Stillpost Protocol" instead of "SPT" (specification text and code keep
+  their identifiers).
+- Uses `stillcode` 0.1.9 (tilt, blur, perspective, lens and rotation
+  tolerant decoding) and exposes the `stillcode_locate` operation (ring
+  position and read confidence) next to layout, encode and decode.
+
 - SPT/1.1 (Boletus) is frozen (`SPT/1.1` tag, 10 December 2026): every section of
   `SPECIFICATION-1.1.md` reads Frozen. Wording pass: internal process terms
   and codename-only phrasing removed from the normative text, the abstract
