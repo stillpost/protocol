@@ -13,6 +13,19 @@
 //! strictly additive SPT/1.1 (Boletus) features. The edition is exposed
 //! as constants for callers that want to assert what they are talking:
 //! [`SPT_PROTOCOL`], [`SPT_ERRATA`], [`SPT_MINOR`].
+//!
+//! # Feature flags
+//!
+//! `spt1-1` (default on) gates the 1.1 additions: the backup container
+//! and recovery phrase (§4), sync ops (§8), manifest update (§5-6),
+//! the last-resort prekey flag (§7), metadata padding (§10), DNS
+//! discovery parsing (§13), and the matching conformance vectors. A
+//! strict-1.0 build (`--no-default-features`) refuses the 1.1
+//! operations at the API and falls back to 1.0 behaviour on the wire;
+//! receive-side parsing stays tolerant in both builds, because 1.1
+//! additions are ignorable by design. Erratas are prose alignments, so
+//! there is no feature per errata — the level is the [`SPT_ERRATA`]
+//! constant.
 
 pub mod error;
 pub mod cbor;
@@ -42,8 +55,11 @@ pub mod protocol;
 pub mod profile;
 pub mod group;
 pub mod attachment;
+#[cfg(feature = "spt1-1")]
 pub mod backup;
+#[cfg(feature = "spt1-1")]
 pub mod discovery;
+#[cfg(feature = "spt1-1")]
 pub mod pad;
 pub mod conformance;
 pub mod client;
