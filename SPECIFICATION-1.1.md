@@ -74,7 +74,7 @@ in the frozen text changes meaning; the mapping is:
 | 5 | Device revocation | Draft |
 | 6 | Manifest refresh | Draft |
 | 7 | Last-resort delivery | Draft |
-| 8 | Note-to-Self sync | Reserved |
+| 8 | Note-to-Self sync | Draft |
 | 9 | Primary relay | Reserved |
 | 10 | Metadata padding | Reserved |
 | 11 | Registry debt cleanup | Reserved |
@@ -610,9 +610,183 @@ unchanged: this mechanism does not add post-compromise security.
 
 ## 8. Note-to-Self sync
 
-Reserved for Slice 3. Agreed scope: `SYNC_PUT`/`SYNC_GET`, 16 generations,
-512 KiB, capability code 1; the SPT-012 container is stored in the
-account's own slot (§4).
+Note-to-Self sync gives an account a small, end-to-end encrypted slot on its
+own relay that every device of the account can read and write. In this
+version the slot has one purpose, and it is load-bearing: the SPT-012 backup
+container (§4) lives here, so an account that loses every device can recover
+with nothing but its recovery phrase and its relay address (§8.7). The slot
+is deliberately a single blob, not a database; anything richer waits for a
+later version.
+
+### 8.1 Service shape and capability
+
+A relay that implements this section stores, for each local account, one
+*sync slot*: a chain of at most 16 *generations* of a single opaque blob,
+ordered by a client-chosen generation counter. The relay never interprets
+blob contents. The only blob format defined in this version is the backup
+container envelope of §4.2, which carries its own AEAD protection; a client
+MUST NOT place plaintext, or any other unprotected data, in the slot. Any
+further blob format registers in Appendix C before a client may send it.
+
+The service is advertised with capability code 1 (`NOTE_TO_SELF_SYNC`,
+Appendix A.1) in the descriptor (§2.2). A client that stores or restores the
+container through the slot MUST verify the capability before first use and
+MUST treat its absence as "no sync": recovery then falls back to manual
+container import (§4.6).
+
+Both operations are authenticated device operations (frozen C.2) and
+address the caller's own account only; the relay resolves the slot from the
+authenticated account, never from the body.
+
+### 8.2 The `SYNC_PUT` operation (op 23)
+
+Request body:
+
+`{0: generation (uint ≥ 1), 1: blob (bytes, ≤ 524288 octets)}`
+
+- A generation above the stored highest is accepted: the blob becomes the
+  current generation, generations beyond the 16-generation window are
+  discarded, and the relay answers `{0: stored generation (uint)}`.
+- A write whose generation equals the current one and whose bytes are
+  identical is an idempotent success with the same response.
+- A write whose generation is at or below the current one and whose bytes
+  differ from the current blob is refused with `SYNC_CONFLICT` (29) and an
+  empty body. The client then fetches (§8.3), merges or rebases, and retries
+  at a higher generation. A relay MUST NOT overwrite the current generation
+  with a lower-numbered or divergent write.
+- A blob above the size cap is `INVALID_ENVELOPE`.
+
+`SYNC_PUT` counts against the send rate limit (§24).
+
+### 8.3 The `SYNC_GET` operation (op 24)
+
+Request body: `{0: generation (uint, optional)}`. Response body:
+`{0: generation (uint), 1: blob (bytes)}`.
+
+- With label 0 absent, or equal to the current generation, the relay serves
+  the current blob.
+- With an older generation that is still inside the retained window, the
+  relay serves that generation's blob.
+- An empty slot, or a requested generation outside the window, is
+  `SYNC_NOT_FOUND` (30).
+
+`SYNC_GET` counts against the control rate limit (§24). The §6.2 expiry
+gate applies to both operations: a device behind a lapsed manifest can
+neither read nor write the slot until its account publishes a fresh
+manifest.
+
+### 8.4 Concurrency and the generation window
+
+The generation counter is the only ordering; there are no server
+timestamps. Two devices that both write generation *N*: the first commit
+wins, and the loser receives `SYNC_CONFLICT` and must rebase. This is
+deliberate last-writer-wins at generation granularity — the container
+regenerates from local state, so a rebased write loses nothing that matters.
+Clients SHOULD follow a read-modify-write cycle: `SYNC_GET`, merge,
+`SYNC_PUT` at the next free generation.
+
+The relay retains the most recent 16 generations per account and prunes
+older ones on each accepted write. A device that has fallen more than 16
+behind can no longer fetch the exact generation it knew, but it can always
+fetch the current one and rebase; nothing in the design depends on history
+older than the window.
+
+### 8.5 Limits and retention
+
+| Property | Value |
+|---|---|
+| Blob cap | 524288 octets (matches the §4.7 container budget plus margin) |
+| Retained generations | 16 (8 MiB worst case per account) |
+| Retention | until account deletion; no TTL |
+| Quota | generations count toward the account's storage quota (§24) |
+
+Deletion of the account removes the slot; the contents are gone by design
+and are not recoverable afterwards (§17.3).
+
+### 8.6 The backup container slot
+
+The container envelope stored in the slot is byte-identical to the exported
+file (§4.2), including the `SPBC` magic. Key binding follows §4.4: the slot
+copy MUST use the seed-derived profile, so the recovery phrase alone unlocks
+it. The passphrase-derived profile exists for file export; a
+passphrase-protected container MUST NOT be stored in the slot, because a
+recovery that holds only the phrase could not open it.
+
+Clients SHOULD refresh the slot after material local changes (contacts,
+settings, device changes, manifest epochs) and again on graceful sign-out,
+debounced to at most one write per 60 seconds. When storing the container,
+the client SHOULD set the envelope's `gen` header label (§4.3, label 7) to
+the generation it is about to write, so a fetched copy is self-describing.
+A client that never writes
+the slot still functions; it simply has no cloud-side recovery.
+
+### 8.7 Fresh-install recovery
+
+This section specifies the recovery flow deferred from §4: a device with
+nothing but the phrase and the relay address rejoins the account.
+
+1. The user supplies the 24-word phrase (§4.1) and the relay address of the
+   account to recover. The phrase carries no relay hint; clients ask for
+   both, and recovery on a different relay yields a different account there
+   (the slot is per root and per relay).
+2. The client derives the root seed (§4.1), generates a fresh device
+   keypair, and `REGISTER`s with a manifest at epoch 1.
+3. If the account root has an epoch tombstone (§5.3) at or above the
+   offered epoch, `REGISTER` fails with `AUTHORIZATION_FAILED` and a body
+   `{0: minimum epoch (uint)}` — the lowest epoch the relay will accept.
+   The body is disclosed only after the manifest has verified against the
+   account root, so only the phrase holder learns it. The client retries at
+   the stated epoch.
+4. Registration re-joins the existing account when the root matches (frozen
+   behaviour): the relay keeps the account's username even though the fresh
+   client did not know it.
+5. The client then `SYNC_GET`s the current blob, decrypts it with the
+   seed-derived profile (§4.4), validates the header and
+   `state_version` (§4.3, §4.6), and restores. Restoration follows §4.6
+   exactly; the recovered device ends as a normal active device of the
+   recovered account, and it refreshes the slot afterwards so its own
+   changes are covered.
+6. If the slot is empty (`SYNC_NOT_FOUND`), the blob fails to decrypt, or
+   validation fails, the account itself still recovers — identity and
+   username come from the root — but without contacts and settings. The
+   client proceeds as a fresh device and offers manual container import
+   (§4.6). A wrong phrase surfaces as a registration or decryption failure,
+   never as silent partial recovery.
+7. A deleted account leaves the tombstone in place (§5.3) and takes the
+   slot with it. The phrase holder may open a new account under the same
+   root at an epoch above the tombstone, on any relay; the old data is
+   gone by design.
+
+### 8.8 Security statement
+
+The relay stores only ciphertext, and the seed-derived key means possession
+of the phrase is both necessary and sufficient to open the slot. That is
+the point of the design: the slot weakens nothing the phrase does not
+already weaken, per the frozen recovery-secret clause. Any ACTIVE device of
+the account can write the slot, which is within the existing device-trust
+model; a compromised device can overwrite the container with junk, and the
+16-generation window bounds how much history such a write destroys, but it
+cannot be prevented cryptographically without introducing a second trust
+root, which this version does not do. Recovery from an exported file
+remains available independently. The slot contents authenticate nothing and
+are part of no anchor; the frozen anchor set is unchanged.
+
+### 8.9 Conformance vectors
+
+The `spt1_1` vector block MUST gain, from both implementations:
+
+- `SYNC_PUT` at generation 1 and then 2, with the stored generation echoed.
+- An idempotent re-put of the current generation.
+- A divergent write at the current generation → status 29.
+- `SYNC_GET` of the latest, of a specific in-window generation, and of a
+  pruned generation → status 30.
+- The 16-generation window rolling over (generation 17 discards
+generation 1).
+- An oversize blob refusal.
+- A `REGISTER` tombstone refusal disclosing the minimum epoch, and a
+  successful retry at that epoch.
+- A seed-profile container round trip through the slot, byte-identical on
+  fetch (tying the §4.8 vectors to the wire).
 
 ## 9. Primary relay
 
@@ -633,10 +807,10 @@ registration completed.
 ## 12. Additive relay services
 
 Reserved for Slice 6. Agreed design: stream resume tokens (stateless HMAC,
-10-minute TTL, degrade-never-error), op 23 `QUOTA_GET` (`{0: used_bytes,
-1: quota_bytes}`), and the optional `retry_after_seconds` field on
-`RATE_LIMITED` (client-clamped to ≤ 300 s). No capability codes; clients
-probe and fall back.
+10-minute TTL, degrade-never-error), op 25 `QUOTA_GET` (`{0: used_bytes,
+1: quota_bytes}` — renumbered from 23, which §8 took for `SYNC_PUT`), and
+the optional `retry_after_seconds` field on `RATE_LIMITED` (client-clamped
+to ≤ 300 s). No capability codes; clients probe and fall back.
 
 ## Appendix A — Normative registries (SPT/1.1 additions)
 
@@ -679,8 +853,9 @@ status of their section.
 
 ### A.4 Reserved registries
 
-The stream-resume labels and `QUOTA_GET` (op 23) register here as §12
-freezes. Codes are never reused.
+The stream-resume labels and `QUOTA_GET` (op 25; renumbered from 23 when
+§8 claimed op 23 for `SYNC_PUT`) register here as §12 freezes. Codes are
+never reused.
 
 ### A.5 Revocation and refresh registries (§5, §6)
 
@@ -699,3 +874,17 @@ freezes. Codes are never reused.
 
 Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
 (§7.4).
+
+### A.7 Sync registries (§8)
+
+| Registry | Entry | Value |
+|---|---|---|
+| Operation (additive to frozen C.2) | 23 | `SYNC_PUT` — request `0` generation (uint ≥ 1), `1` blob (bytes ≤ 524288); response `0` stored generation (uint) |
+| Operation (additive to frozen C.2) | 24 | `SYNC_GET` — request `0` generation (uint, optional); response `0` generation (uint), `1` blob (bytes) |
+| Status code (additive to frozen C.3, which ends at 27; 28 is §5's `MANIFEST_EXPIRED`) | 29 | `SYNC_CONFLICT` — a write at or below the current generation with different bytes (§8.2) |
+| Status code (additive) | 30 | `SYNC_NOT_FOUND` — empty slot or requested generation outside the retained window (§8.3) |
+| `REGISTER` failure body (§8.7) | 0 | minimum acceptable manifest epoch (uint); disclosed only after the manifest verifies against the account root |
+| Constants (§8) | — | blob cap 524288 octets; retained generations 16; retention until account deletion; `SYNC_PUT` on the send rate limit, `SYNC_GET` on the control rate limit; §6.2 expiry gate applies |
+
+Codes are never reused. A future blob format for the slot registers here
+before any client may send it (§8.1).
