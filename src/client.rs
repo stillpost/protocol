@@ -43,9 +43,20 @@ pub const OP_ACCOUNT_DELETE: u64 = 21;
 /// SPT/1.1 §5.1: publishes the complete root-signed manifest set (one
 /// manifest per device, same epoch); revocation and refresh ride it.
 pub const OP_MANIFEST_UPDATE: u64 = 22;
+/// SPT/1.1 §8.2: stores one sync-slot generation (Note-to-Self; the backup
+/// container lives there).
+pub const OP_SYNC_PUT: u64 = 23;
+/// SPT/1.1 §8.3: fetches one sync-slot generation.
+pub const OP_SYNC_GET: u64 = 24;
 /// SPT/1.1 §6.2: the account's manifest has lapsed; only MANIFEST_UPDATE
 /// (and LOOKUP) are accepted.
 pub const STATUS_MANIFEST_EXPIRED: u64 = 28;
+/// SPT/1.1 §8.2: a sync write at or below the current generation whose
+/// bytes differ from it.
+pub const STATUS_SYNC_CONFLICT: u64 = 29;
+/// SPT/1.1 §8.3: empty slot or a requested generation outside the retained
+/// window.
+pub const STATUS_SYNC_NOT_FOUND: u64 = 30;
 
 const CONTROL_TTL: u64 = 300;
 const MANIFEST_VALIDITY: u64 = 30 * 86400;
@@ -80,6 +91,9 @@ pub fn status_name(s: u64) -> &'static str {
         25 => "TRANSFER_QUOTA",
         26 => "TRANSFER_NOT_FOUND",
         27 => "PAIRING_NOT_FOUND",
+        28 => "MANIFEST_EXPIRED",
+        29 => "SYNC_CONFLICT",
+        30 => "SYNC_NOT_FOUND",
         _ => "INTERNAL_ERROR",
     }
 }
@@ -103,9 +117,13 @@ fn hx_opt(j: &Json, k: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 fn u(j: &Json, k: &str) -> Result<u64> {
-    j.get(k)
-        .and_then(Json::as_u64)
-        .ok_or_else(|| Error::new(format!("client: missing integer field {k}")))
+    match u_opt(j, k)? {
+        Some(v) => Ok(v),
+        None => bail!("client: missing integer field {k}"),
+    }
+}
+fn u_opt(j: &Json, k: &str) -> Result<Option<u64>> {
+    Ok(j.get(k).and_then(Json::as_u64))
 }
 fn hex_list(j: &Json, k: &str) -> Result<Vec<Vec<u8>>> {
     match j.get(k) {
@@ -549,6 +567,18 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             (1, vbytes(hx(body, "response")?)),
         ]),
         OP_ACCOUNT_DELETE => map(vec![]),
+        // SPT/1.1 §5.1: {0: [manifest COSE, one per device, same epoch]}.
+        OP_MANIFEST_UPDATE => map(vec![(0, vbytes_list(hex_list(body, "manifests")?))]),
+        // SPT/1.1 §8.2: {0: generation (uint ≥ 1), 1: blob (bytes)}.
+        OP_SYNC_PUT => map(vec![
+            (0, Value::Uint(u(body, "generation")?)),
+            (1, vbytes(hx(body, "blob")?)),
+        ]),
+        // SPT/1.1 §8.3: {0: generation (uint, optional)}.
+        OP_SYNC_GET => match u_opt(body, "generation")? {
+            Some(g) => map(vec![(0, Value::Uint(g))]),
+            None => map(vec![]),
+        },
         _ => bail!("client: unknown operation {op}"),
     };
     let (blob, request_id) = build_control(&sender, relay, op, cbody, now)?;
@@ -704,6 +734,9 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
             }
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
             OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
+            OP_MANIFEST_UPDATE => json!({ "dropped": cbor::as_uint(mget(&body, 0)?)? }),
+            OP_SYNC_PUT => json!({ "generation": cbor::as_uint(mget(&body, 0)?)? }),
+            OP_SYNC_GET => json!({ "generation": cbor::as_uint(mget(&body, 0)?)?, "blob": mbytes(&body, 1)? }),
             OP_PUSH_REGISTER | OP_PAIRING_OPEN | OP_PAIRING_WRITE | OP_PAIRING_RESPOND | OP_DEVICE_ADD => {
                 json!({})
             }
