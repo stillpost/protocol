@@ -2005,6 +2005,35 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
                 None => Ok(json!(null)),
             }
         }
+        // Stillcode (the `stillcode` crate): the scannable circular code. A client
+        // convenience, not wire protocol; the same ops serve every client.
+        "stillcode_layout" => {
+            let tracks: Vec<Json> = crate::stillcode::layout()
+                .iter()
+                .map(|t| json!({ "r": t.r, "angles": t.angles }))
+                .collect();
+            Ok(json!({
+                "gap_half_deg": crate::stillcode::GAP_HALF_DEG, "ring_r": crate::stillcode::RING_R,
+                "ring_w": crate::stillcode::RING_W, "dot_r": crate::stillcode::DOT_R,
+                "cell_on_r": crate::stillcode::CELL_ON_R, "cell_off_r": crate::stillcode::CELL_OFF_R,
+                "max_payload": crate::stillcode::MAX_PAYLOAD, "tracks": tracks,
+            }))
+        }
+        "stillcode_encode" => {
+            let kind = u(args, "kind")? as u8;
+            let rows = crate::stillcode::encode(kind, &hx(args, "data")?).map_err(Error::new)?;
+            let tracks: Vec<String> = rows.iter().map(|r| r.iter().map(|&b| if b { '1' } else { '0' }).collect()).collect();
+            Ok(json!({ "tracks": tracks }))
+        }
+        // A greyscale frame, base64 of w*h bytes. Null when no code reads.
+        "stillcode_decode" => {
+            let (w, h) = (u(args, "w")? as usize, u(args, "h")? as usize);
+            let luma = crate::stillcode::b64_decode(s(args, "luma")?).ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
+            match crate::stillcode::decode(w, h, &luma) {
+                Some(d) => Ok(json!({ "kind": d.kind, "data": hex(&d.payload) })),
+                None => Ok(json!(null)),
+            }
+        }
         "open_peer" => open_peer(&args["identity"], &args["item"], &args["prekeys"], now()?),
         // SPT-012 (SPECIFICATION-1.1 §4): recovery phrase and container.
         #[cfg(feature = "spt1_1")]
