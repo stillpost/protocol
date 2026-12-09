@@ -5,6 +5,14 @@
 //! independent implementation that the Go relay is cross-verified against
 //! (plan §10 Phase 0 exit gate). It has no I/O and no platform
 //! dependencies beyond a CSPRNG, so it builds for native targets and WASM.
+//!
+//! # Protocol edition
+//!
+//! This build implements SPT/1 with errata 1-3 applied (all three are
+//! prose alignments; nothing parses differently between them) plus the
+//! strictly additive SPT/1.1 (Boletus) features. The edition is exposed
+//! as constants for callers that want to assert what they are talking:
+//! [`SPT_PROTOCOL`], [`SPT_ERRATA`], [`SPT_MINOR`].
 
 pub mod error;
 pub mod cbor;
@@ -12,6 +20,21 @@ pub mod der;
 pub mod crypto;
 
 pub use error::{Error, Result};
+
+/// The protocol identifier this build speaks: `SPT/1`. Major versions are
+/// separate protocols; minor versions are additive (see [`SPT_MINOR`]).
+pub const SPT_PROTOCOL: &str = "SPT/1";
+
+/// The frozen specification edition this build implements: errata 3.
+/// Erratas are prose alignments only — no value parses differently
+/// between errata levels, so this is a statement of record, not a
+/// behaviour switch.
+pub const SPT_ERRATA: u32 = 3;
+
+/// The highest minor version of SPT/1 this build implements additions
+/// from: 1 (the SPT/1.1 continuation, Boletus). Strictly additive; a
+/// 1.0 peer interoperates unchanged.
+pub const SPT_MINOR: u32 = 1;
 pub mod cose;
 pub mod cms;
 pub mod envelope;
