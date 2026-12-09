@@ -808,17 +808,20 @@ Candida's locator model (§15.3 of the product plan), not this version.
 
 ### 9.1 The `relay.primary` key
 
-The key is registered here as a well-known extension key (frozen §31.5,
-additive): the account's preferred relay. The value is text:
+The key is registered here as a well-known extension key (additive to
+the frozen §31.5 registry): the account's preferred relay. The value is
+text:
 
-`{server id (64 lowercase hex octets)}@{host}`
+`{server id (96 hex octets)}@{host}[:port]`
 
 - The server id is the designated relay's descriptor server id (frozen
-  §7.2): 64 lowercase hex octets.
-- The host is the relay's DNS host name, as in an address.
-- The separator is the last `@`; neither part contains `@`, so the split
-  is unambiguous.
-- Total length ≤ 320 octets; the value MUST NOT contain C0/C1 control
+  §7.2): 96 hex octets — the SHA-384 fingerprint of the relay's root
+  SPKI, the same value clients pin.
+- The host is the relay's DNS host name, as in an address; a
+  development relay MAY carry a port suffix.
+- The value splits on the first `@`; neither part contains `@`, so the
+  split is unambiguous.
+- Total length ≤ 512 octets; the value MUST NOT contain C0/C1 control
   characters or the bidirectional characters of frozen §31.4.
 
 A reader that cannot parse the value ignores the designation — it is a
@@ -978,7 +981,7 @@ Additive to the frozen §31.5 registered extension keys:
 
 | Key | Meaning | Value syntax |
 |---|---|---|
-| `relay.primary` | The account's preferred relay (§9) | `{server id (64 lowercase hex)}@{host}`, ≤ 320 octets, last-`@` split |
+| `relay.primary` | The account's preferred relay (§9) | `{server id (96 hex octets)}@{host}[:port]`, ≤ 512 octets, first-`@` split |
 
 A relay advertising capability 3 (`PRIMARY_RELAY`, A.1) MUST accept and
 validate this key as §9.3 states; other relays treat it under their frozen
