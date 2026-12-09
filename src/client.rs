@@ -535,7 +535,13 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             map(p)
         }
         OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
-        OP_SUBSCRIBE | OP_ICE_SERVERS => map(vec![]),
+        // §12.1: the SUBSCRIBE request may carry the relay's resume token
+        // (label 0) on reconnect; a plain subscribe sends an empty body.
+        OP_SUBSCRIBE => match hx_opt(body, "resume_token")? {
+            Some(t) => map(vec![(0, vbytes(t))]),
+            None => map(vec![]),
+        },
+        OP_ICE_SERVERS => map(vec![]),
         OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
         // §20: an absent subscription document removes it.
         OP_PUSH_REGISTER => match body.get("subscription").and_then(Json::as_str) {
@@ -727,6 +733,13 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                 let mut out = json!({ "items": items });
                 if let Some(n) = body.map_get_uint(1) {
                     out["prekeys_left"] = json!(cbor::as_uint(n)?);
+                }
+                // SPT/1.1 §12.1: the relay's fresh resume token (label 2,
+                // SUBSCRIBE only); clients carry it opaquely.
+                if op == OP_SUBSCRIBE {
+                    if let Some(t) = body.map_get_uint(2) {
+                        out["resume_token"] = json!(hex(cbor::as_bytes(t)?));
+                    }
                 }
                 out
             }

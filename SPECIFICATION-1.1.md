@@ -77,8 +77,8 @@ in the frozen text changes meaning; the mapping is:
 | 8 | Note-to-Self sync | Draft |
 | 9 | Primary relay | Draft |
 | 10 | Metadata padding | Draft |
-| 11 | Registry debt cleanup | Reserved |
-| 12 | Additive relay services | Reserved |
+| 11 | Registry debt cleanup | Draft |
+| 12 | Additive relay services | Draft |
 
 A section marked *Reserved* is agreed scope whose text has not been written.
 It MUST NOT be implemented before it reads Draft and its conformance vectors
@@ -955,16 +955,120 @@ The `spt1_1` vector block MUST gain, from both implementations:
 
 ## 11. Registry debt cleanup
 
-Reserved for Slice 6. Retired codes formally marked; capability framework
-registration completed.
+SPT/1.0 froze its registries with a set of assignments that lived in the
+reference implementation and in review findings rather than in the document
+itself (finding 14: operation codes, status numbers, and descriptor labels
+that the prose used without registering). This section repays that debt and
+closes the 1.1 registry work.
+
+### 11.1 Retired codes, formally marked
+
+The following codes are RETIRED. They are never reused; an implementation
+MUST treat them as reserved and refuse them deterministically.
+
+| Registry | Code | Retired name | Note |
+|---|---|---|---|
+| Content type (C.4) | 3 | CALL_KEY | superseded by the call-signal content type (C.4 type 8) |
+| Content type (C.4) | 4 | VOICE_NOTE_1 | replaced by the attachment content type with a media type |
+| Operation (§12.2) | 8, 9, 10 | (unassigned gap) | reserved gap between the core and extended operations |
+| Control label (§15.1 of 1.0) | 6, 7 | WEBAUTHN_ATTESTATION, WEBAUTHN_CLIENT_DATA | the retired WebAuthn enrolment bodies |
+
+### 11.2 The complete 1.1 registry delta
+
+Appendix A of this document is the COMPLETE list of assignments SPT/1.1
+adds or changes. An implementation follows the registries, not the prose:
+where a prose section and a registry disagree, the registry wins (the
+frozen document's own rule, carried into 1.1). Every registry entry cites
+the section that defines its semantics.
+
+The 1.1 delta, in full:
+
+- Operation 22 MANIFEST_UPDATE; 23 SYNC_PUT; 24 SYNC_GET; 25 QUOTA_GET
+  (§12.2).
+- Status 28 MANIFEST_EXPIRED; 29 SYNC_CONFLICT; 30 SYNC_NOT_FOUND.
+- Descriptor label 12 CAPABILITIES (§2.1) and capability codes 1-3.
+- Peer-content label 12 LAST_RESORT (§7.2) and label 13 PADDING (§10.2).
+- Attachment manifest label 19 PADDED_SIZE (§10.3).
+- Profile key `relay.primary` (§9.2, registered as a well-known §31.5
+  extension key in A.8).
+- The REGISTER minimum-epoch disclosure body (§4.5) and the sync
+  constants (§8: one slot, 16 generations, 524288-octet blob cap).
+- The three relay-service shapes of §12 (SUBSCRIBE resume token,
+  QUOTA_GET body, RATE_LIMITED body).
+
+### 11.3 Conformance
+
+The spt1_1 vector block carries one case per registered shape above; a
+conforming implementation reproduces each byte-identically.
 
 ## 12. Additive relay services
 
-Reserved for Slice 6. Agreed design: stream resume tokens (stateless HMAC,
-10-minute TTL, degrade-never-error), op 25 `QUOTA_GET` (`{0: used_bytes,
-1: quota_bytes}` — renumbered from 23, which §8 took for `SYNC_PUT`), and
-the optional `retry_after_seconds` field on `RATE_LIMITED` (client-clamped
-to ≤ 300 s). No capability codes; clients probe and fall back.
+Three relay behaviours that need no capability codes and no migration:
+clients probe and fall back. None of them changes what a relay stores,
+signs, or forwards; a 1.0 relay that ignores them all remains conformant.
+
+### 12.1 Stream resume tokens
+
+A WebSocket stream that drops mid-session (§15.6 of 1.0) reconnects with a
+new SUBSCRIBE. Delivery is at-least-once, so nothing is lost — but a
+resume token lets the relay recognise the returning session cheaply.
+
+The SUBSCRIBE request body (§15.5 of 1.0) gains one OPTIONAL entry:
+
+- label 0: RESUME_TOKEN, an octet string; the token the relay last issued
+  to this device, carried opaquely.
+
+The SUBSCRIBE response body is the 1.0 fetch-response body (`{0: items,
+1: prekeys_left}`); it gains one OPTIONAL entry:
+
+- label 2: RESUME_TOKEN, a fresh token the client MAY present on its next
+  reconnect.
+
+A relay that supports resume tokens mints one on every successful
+SUBSCRIBE: `exp` (4 octets, big-endian Unix seconds, now + 600) followed
+by HMAC-SHA-384 over
+`"Stillpost SPT/1.1 stream resume" || account_id || device_id || exp`,
+keyed with a key derived from the relay's service signing key. The token
+is client-opaque: a client stores it and presents it verbatim; it never
+parses or validates it.
+
+On a SUBSCRIBE whose presented token verifies (correct HMAC, unexpired,
+matching the authenticated account and device), the relay MAY reorder its
+backlog push for cheaper resumption. On a token that is absent, expired,
+or fails verification, the relay proceeds exactly as if no token had been
+presented and MUST NOT return an error: degrade-never-error. The token
+confers no authority; it is meaningful only for the device it names, and
+possession of one lets an attacker achieve nothing except a stream that
+starts marginally faster.
+
+### 12.2 QUOTA_GET (operation 25)
+
+`QUOTA_GET` reports the requesting account's transfer-storage usage
+against its quota (§14 of 1.0 defines the quota; a relay with no quota
+configured reports it as unlimited).
+
+- Request: an empty control body.
+- Response status 0 (OK) with body `{0: used_bytes, 1: quota_bytes}`;
+  `used_bytes` is the account's current unexpired attachment storage,
+  `quota_bytes` the cap, with 0 meaning unlimited.
+
+The operation is authenticated like every other registered operation and
+fails identically when unauthenticated. A relay that does not implement it
+answers UNSUPPORTED_OPERATION (the §30.1 rule); clients probe once per
+relay and hide their quota display when the probe fails.
+
+### 12.3 retry_after_seconds on RATE_LIMITED
+
+A response with status 19 (RATE_LIMITED) MAY carry a body:
+
+- label 0: RETRY_AFTER_SECONDS, the number of seconds after which the
+  same request is likely to succeed.
+
+A relay that can compute a meaningful delay SHOULD include it; a relay
+that cannot sends RATE_LIMITED with no body, exactly as in 1.0. A client
+that receives the body clamps it to at most 300 seconds before scheduling
+its retry and MUST NOT treat the body's absence differently from a
+present-but-clamped value.
 
 ## Appendix A — Normative registries (SPT/1.1 additions)
 
@@ -1066,3 +1170,15 @@ Additive registries for metadata padding:
 
 Ladder: `B0 = 1024; B(k+1) = ceil(7·B(k)/5)`; padding stops at 2^24
 octets for letters and at the chunk size for attachment last chunks.
+
+### A.10 Relay services (§12)
+
+| Registry | Entry | Meaning |
+|---|---|---|
+| Operation | 25 | `QUOTA_GET`: report the account's transfer-storage usage and quota (§12.2). |
+| SUBSCRIBE request body label | 0 | `resume_token`, opaque octet string presented on reconnect (§12.1). Optional. |
+| SUBSCRIBE response body label | 2 | `resume_token`, opaque octet string to present on the next reconnect (§12.1). Optional; labels 0-1 are the fetch-response pair. |
+| RATE_LIMITED body label | 0 | `retry_after_seconds` (§12.3). Optional; clients clamp to ≤ 300 s. |
+
+The resume token's minting (HMAC construction, 600-second TTL) is
+relay-internal; clients treat the token as opaque.
