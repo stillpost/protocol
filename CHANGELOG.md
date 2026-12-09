@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Crate renamed `stillpost` (was `stillpost-core`; the 0.3.0 upload is
+  yanked). Protocol edition constants: `SPT_PROTOCOL`, `SPT_ERRATA` (3),
+  `SPT_MINOR` (1).
+
 - SPT/1.1 §10 metadata padding: the bucket ladder (1024 then ×1.4, exact
   integer arithmetic), letter content label 13 (zero-octet padding,
   always on, every content type), and attachment manifest label 19
