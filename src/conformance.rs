@@ -756,12 +756,49 @@ fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
             "signing_spki": hex(&sign_spki),
         },
         "peer_message_last_resort": hex(&flagged_pm),
+        "sync": sync_vector()?,
     }))
+}
+
+/// SPT/1.1 §8 vectors: sync control bodies, responses, and the seed-profile
+/// container round trip through the slot (§8.9). The blob reuses the backup
+/// fixture's seed-profile container (generation 3, §4.8) so the slot round
+/// trip ties the container vectors to the wire.
+fn sync_vector() -> Result<Json> {
+    let bv = backup_vector()?;
+    let blob = unhex(bv["container_seed"].as_str().unwrap_or(""))?;
+    let sync_gen = bv["generation"].as_u64().unwrap_or(0);
+    let put_request = sync_hex(&mut vec![
+        (Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone())),
+    ])?;
+    let get_request_latest = sync_hex(&mut vec![])?;
+    let get_request_gen = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(1))])?;
+    let put_response = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(sync_gen))])?;
+    let get_response = sync_hex(&mut vec![
+        (Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone())),
+    ])?;
+    let register_min_epoch = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(12))])?;
+    Ok(json!({
+        "generation": sync_gen,
+        "blob": hex(&blob),
+        "put_request": put_request,
+        "get_request_latest": get_request_latest,
+        "get_request_gen": get_request_gen,
+        "put_response": put_response,
+        "get_response": get_response,
+        "register_min_epoch": register_min_epoch,
+    }))
+}
+
+fn sync_hex(pairs: &mut [(Value, Value)]) -> Result<String> {
+    Ok(hex(&cbor::encode(&Value::Map(pairs.to_vec()))?))
 }
 
 
 
-/// Verifies the SPT/1.1 vectors (§5-§7 wire shapes).
+/// Verifies the SPT/1.1 vectors (§5-§8 wire shapes).
 fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     let v = j.get("spt1_1").ok_or_else(|| Error::new("spt1_1: vector missing"))?;
 
@@ -810,6 +847,47 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     )?)?;
     if pm.last_resort != Some(1) {
         bail!("spt1_1: peer message label 12 must be 1");
+    }
+
+    // SPT/1.1 §8 sync shapes (§8.9): control bodies, responses, the
+    // REGISTER min-epoch body, and the container round trip.
+    let sy = v.get("sync").ok_or_else(|| Error::new("spt1_1: sync missing"))?;
+    let sync_gen = sy["generation"].as_u64().ok_or_else(|| Error::new("spt1_1: sync generation missing"))?;
+    let blob = unhex(sy["blob"].as_str().unwrap_or(""))?;
+    let dec = |name: &str, key: &str| -> Result<Value> {
+        let raw = unhex(sy[key].as_str().ok_or_else(|| Error::new(format!("spt1_1: sync {key} missing")))?)?;
+        cbor::decode(&raw).map_err(|e| Error::new(format!("spt1_1: sync {name}: {e}")))
+    };
+    let uint_at = |m: &Value, label: u64| -> Result<u64> {
+        cbor::as_uint(m.map_get_uint(label).ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?)
+    };
+    let bytes_at = |m: &Value, label: u64| -> Result<Vec<u8>> {
+        cbor::as_bytes(m.map_get_uint(label).ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?).map(|b| b.to_vec())
+    };
+    let put = dec("put_request", "put_request")?;
+    if uint_at(&put, 0)? != sync_gen || bytes_at(&put, 1)? != blob {
+        bail!("spt1_1: sync put_request fields differ from the vector");
+    }
+    if !cbor::as_map(&dec("get_request_latest", "get_request_latest")?)?.is_empty() {
+        bail!("spt1_1: sync get_request_latest must be empty");
+    }
+    if uint_at(&dec("get_request_gen", "get_request_gen")?, 0)? != 1 {
+        bail!("spt1_1: sync get_request_gen must request generation 1");
+    }
+    if uint_at(&dec("put_response", "put_response")?, 0)? != sync_gen {
+        bail!("spt1_1: sync put_response generation differs");
+    }
+    let gr = dec("get_response", "get_response")?;
+    if uint_at(&gr, 0)? != sync_gen || bytes_at(&gr, 1)? != blob {
+        bail!("spt1_1: sync get_response fields differ from the vector");
+    }
+    if uint_at(&dec("register_min_epoch", "register_min_epoch")?, 0)? == 0 {
+        bail!("spt1_1: register_min_epoch body must carry a nonzero epoch");
+    }
+    let entropy = [0xABu8; 32];
+    let (_, hdr) = crate::backup::open_container(&blob, &entropy)?;
+    if hdr.get("gen").and_then(Json::as_u64) != Some(sync_gen) {
+        bail!("spt1_1: sync blob gen differs from the vector");
     }
     Ok(())
 }
