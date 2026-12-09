@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-- SPECIFICATION-1.1.md §14 (Draft): read watermarks in the device mirror, so a
+- SPT/1.1 (Boletus) is frozen (`SPT/1.1` tag, 10 December 2026): every section of
+  `SPECIFICATION-1.1.md` reads Frozen. Wording pass: internal process terms
+  and codename-only phrasing removed from the normative text, the abstract
+  now lists the read-state module, and §14.6 states its conformance as
+  behavioural.
+- SPECIFICATION-1.1.md §14: read watermarks in the device mirror, so a
   new device is not flooded with unread. The frozen `SPECIFICATION.md` is not
   touched (an earlier edit to its §15.9 was reverted and moved here).
 

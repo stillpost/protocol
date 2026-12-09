@@ -4,8 +4,8 @@
 **Protocol identifier:** `SPT/1` (minor version 1.1)  
 **Specification series:** `SPT-001` through `SPT-018`, continued  
 **Version:** 1.1  
-**Status:** Draft 1.1  
-**Date:** 8 December 2026
+**Status:** Frozen 1.1  
+**Date:** 10 December 2026
 
 This document is the SPT/1.1 continuation specification. It is **strictly
 additive** on top of the frozen SPT/1 specification ("Frozen 1.0", 8 December
@@ -26,7 +26,8 @@ phrase, device revocation, manifest refresh, last-resort delivery,
 account sync, the primary-relay designation, metadata-padding hooks,
 additive relay services (delivery-stream resume, quota visibility,
 Retry-After), and DNS relay discovery (SPT-013: two-way records decoupling
-the address domain from the relay's network endpoint).
+the address domain from the relay's network endpoint), and the read watermarks that
+keep unread counts right when a device joins or has been offline.
 
 Nothing in 1.1 changes how any 1.0 value is parsed. A 1.0 client
 interoperates with a 1.1 relay, and a 1.1 client degrades gracefully against
@@ -69,19 +70,19 @@ in the frozen text changes meaning; the mapping is:
 
 | § | Module | Status |
 |---|---|---|
-| 2 | Capability framework | Draft |
-| 3 | Client upgrade and migration contract | Draft |
-| 4 | SPT-012 backup and recovery | Draft |
-| 5 | Device revocation | Draft |
-| 6 | Manifest refresh | Draft |
-| 7 | Last-resort delivery | Draft |
-| 8 | Account sync | Draft |
-| 9 | Primary relay | Draft |
-| 10 | Metadata padding | Draft |
-| 11 | Registry debt cleanup | Draft |
-| 12 | Additive relay services | Draft |
-| 13 | DNS relay discovery | Draft |
-| 14 | Read state in the device mirror | Draft |
+| 2 | Capability framework | Frozen |
+| 3 | Client upgrade and migration contract | Frozen |
+| 4 | SPT-012 backup and recovery | Frozen |
+| 5 | Device revocation | Frozen |
+| 6 | Manifest refresh | Frozen |
+| 7 | Last-resort delivery | Frozen |
+| 8 | Account sync | Frozen |
+| 9 | Primary relay | Frozen |
+| 10 | Metadata padding | Frozen |
+| 11 | Registry debt cleanup | Frozen |
+| 12 | Additive relay services | Frozen |
+| 13 | DNS relay discovery | Frozen |
+| 14 | Read state in the device mirror | Frozen |
 
 A section marked *Reserved* is agreed scope whose text has not been written.
 It MUST NOT be implemented before it reads Draft and its conformance vectors
@@ -168,8 +169,8 @@ frozen descriptor vector covers the absent-label case.
 ## 3. Client upgrade and migration contract
 
 This section is client-behaviour normative text; it defines no wire bytes.
-Its purpose is to make the 1.0 → 1.1 → Candida upgrade road deterministic
-before any Boletus client code ships.
+Its purpose is to make the 1.0 → 1.1 → Candida (SPT/2) upgrade road deterministic
+before any SPT/1.1 (Boletus) client code ships.
 
 ### 3.1 Vault state version
 
@@ -186,7 +187,7 @@ before any Boletus client code ships.
 ### 3.2 The container is the only road
 
 - Between different clients (web ↔ macOS) and between protocol versions
-  (1.0 ↔ 1.1, 1.1 ↔ Candida), migration happens **only** through the
+  (1.0 ↔ 1.1, and 1.1 ↔ SPT/2, “Candida”), migration happens **only** through the
   SPT-012 encrypted container (§4). Clients MUST NOT read, import, or
   convert another client's or another version's raw vault storage, and
   MUST NOT grow per-client converters.
@@ -217,7 +218,7 @@ update suggestion, never as an error.
 
 The encrypted backup container is the single migration artifact of SPT/1.1
 (§3.2): user-facing backup export, device-to-device restore, and
-cross-version migration (1.0 → 1.1 → Candida) all travel through it. The
+cross-version migration (1.0 → 1.1 → SPT/2, “Candida”) all travel through it. The
 same byte envelope serves all three: as a file the user exports, and as
 the account sync payload (§8) that gives single-device users a real
 recovery path.
@@ -349,8 +350,9 @@ optional.
   group cryptography through the group protocol's own flow for new
   devices of an existing member; the container carries enough metadata
   (§4.5, `groups`) for the client to show and re-enter its groups. The
-  group-device re-keying flow is specified with the group slices and is a
-  **known open item** for Slices 2 and 3.
+  group-device re-keying flow is not specified in 1.1 and is a **known open
+  item**: a restored device re-enters its groups only through the means the
+  frozen text already defines.
 - A restore MUST NOT silently merge into an existing non-empty vault: the
   client asks (replace / merge-and-keep-mine / cancel), and says plainly
   what each does.
@@ -382,7 +384,7 @@ script:
 
 ## 5. Device revocation
 
-Status: Draft (Slice 2). This section activates the revocation flows the
+Status: Frozen. This section activates the revocation flows the
 frozen §17.2 reserved; it changes no frozen wire value. The `DEVICE_ADD`
 operation (frozen C.2 op 19) already carries the manifest and prekeys a new
 device needs; revocation is the other half of the same authority.
@@ -500,7 +502,7 @@ support they require from a relay.
 
 ## 6. Manifest refresh
 
-Status: Draft (Slice 2). Refresh re-extends the validity interval of an
+Status: Frozen. Refresh re-extends the validity interval of an
 account's manifest before it lapses; it rides the same operation as
 revocation (§5.1) and reuses the same root signature.
 
@@ -552,7 +554,7 @@ client published 30-day manifests while the frozen text recommended 7.
 
 ## 7. Last-resort delivery
 
-Status: Draft (Slice 2). This section activates the reserved mode of the
+Status: Frozen. This section activates the reserved mode of the
 frozen §13.3: a device whose one-time prekey pool is empty can still
 receive, under a disclosed, bounded, relay-enforced reuse of a separate
 flagged prekey. It is the sole and narrow exception to the frozen rule
@@ -865,7 +867,7 @@ letter is still delivered through whatever relay the sender and recipient
 share, and no operation consults the designation. What it changes is
 client-side preference (§9.2) and what a relay that advertises
 `PRIMARY_RELAY` promises (§9.3). Inter-relay routing built on it is
-Candida's locator model (§15.3 of the product plan), not this version.
+the SPT/2 (Candida) locator model, not this version.
 
 ### 9.1 The `relay.primary` key
 
@@ -1018,7 +1020,7 @@ The `spt1_1` vector block MUST gain, from both implementations:
 
 SPT/1.0 froze its registries with a set of assignments that lived in the
 reference implementation and in review findings rather than in the document
-itself (finding 14: operation codes, status numbers, and descriptor labels
+itself (operation codes, status numbers, and descriptor labels
 that the prose used without registering). This section repays that debt and
 closes the 1.1 registry work.
 
@@ -1249,7 +1251,7 @@ Results are cached for the DNS TTL, clamped client-side to between
 
 Root-key rotation grace (a list of acceptable `root=` values), multiple
 endpoints per identity, and re-resolution on the descriptor-refresh
-cadence are Candida material. SVCB/HTTPS records (RFC 9460) are the
+cadence are SPT/2 (Candida) material. SVCB/HTTPS records (RFC 9460) are the
 carrier a future version may adopt — native port, ALPN, and ECH hints
 in a structured record — with the fingerprint in a service parameter;
 nothing in this section constrains that migration, and TXT remains
@@ -1318,22 +1320,24 @@ already do.
 
 ### 14.6 Conformance
 
-The mirror body is JSON outside the CBOR conformance vectors; this section has
-none. Tests are behavioural: two receivers given the same letters and
-watermark in opposite orders reach the same unread count.
+This section defines no bytes of its own: the mirror body is JSON (frozen
+§15.9) and sits outside the CBOR conformance vectors, so no CBOR
+vector applies and conformance is behavioural:
+two receivers given the same letters and the same watermark in opposite orders
+MUST reach the same unread count, and a receiver that has never heard of
+`reads` MUST behave exactly as before.
 
 ## Appendix A — Normative registries (SPT/1.1 additions)
 
-Frozen values live here when their section freezes; Draft entries carry the
-status of their section.
+Every entry here is frozen with its section.
 
 ### A.1 Capability codes (descriptor label 12)
 
 | Code | Name | Status |
 |---|---|---|
-| 1 | `ACCOUNT_SYNC` | Reserved in frozen C.6; assigned by §2 (Draft) |
-| 2 | `DEVICE_REVOCATION` | Draft |
-| 3 | `PRIMARY_RELAY` | Draft |
+| 1 | `ACCOUNT_SYNC` | Reserved in frozen C.6; assigned by §2 |
+| 2 | `DEVICE_REVOCATION` | Frozen |
+| 3 | `PRIMARY_RELAY` | Frozen |
 | ≥4 | (unassigned) | — |
 
 ### A.2 Backup container constants (§4)

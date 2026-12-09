@@ -14,7 +14,7 @@ cargo feature (default on, implies `spt1`) gates the 1.1 additions; a
 strict-1.0 build opts out with `default-features = false, features =
 ["spt1"]`. Its specification is
 published at [stillpost.dev/spec/v1.1/](https://stillpost.dev/spec/v1.1/)
-in review ahead of its freeze; the frozen 1.0 text remains at
+and is frozen; the frozen 1.0 text remains at
 [stillpost.dev/spec/v1/](https://stillpost.dev/spec/v1/). This repository
 is the single source of truth for both.
 
@@ -26,11 +26,12 @@ the protocol that must not drift between implementations.
 
 ## Layout
 
-- `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (draft, in
-  review): the capability framework, SPT-012 backup and recovery, device
+- `SPECIFICATION-1.1.md` — the current SPT/1.1 specification (frozen
+  1.1): the capability framework, SPT-012 backup and recovery, device
   revocation, manifest refresh, last-resort delivery, account sync,
-  the primary-relay designation, metadata padding, registry cleanup, and
-  the additive relay services. It structurally mirrors the 1.0 document;
+  the primary-relay designation, metadata padding, registry cleanup,
+  the additive relay services, DNS relay discovery, and read state in the
+  device mirror. It structurally mirrors the 1.0 document;
   the 1.1 registries live in its Appendix A.
 - `SPECIFICATION.md` — the SPT/1 protocol (frozen 1.0, "Amanita"). This is
   the normative baseline: what a relay must accept, what a client must
