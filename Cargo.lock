@@ -595,9 +595,9 @@ checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 
 [[package]]
 name = "stillcode"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9cabb9a26b47e77cdab01ffd7f49ca84f871881173dc33d3777213c44f4868a"
+checksum = "1a0020cd5ddc0c5702afb546a2a518c10aefdccbccfa062ee5fe6f1b67f27af6"
 
 [[package]]
 name = "stillpost"
