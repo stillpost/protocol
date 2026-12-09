@@ -179,6 +179,21 @@ def main():
            '</style>' % (INK, INK_D, SEAL_D) + mark("currentColor", "currentColor", SEAL, "var(--d,%s)" % SEAL) + '</svg>')
     write("favicon.svg", fav)
 
+    # ---- favicon rasters per colour scheme (mobile browsers and any client
+    # that ignores the SVG's media query), tight crop on a square, plus a
+    # single-colour icon for Android's themed (monochrome) app icons ------
+    def fav_square(ring, dot):
+        return svg(200, 200, mark(ring, ring, dot, dot), pad=0)
+    for scheme, (r_, d_) in {"light": (INK, SEAL), "dark": (INK_D, SEAL_D)}.items():
+        write(f"favicon-{scheme}.svg", fav_square(r_, d_).replace('viewBox="0 0 200 200"', 'viewBox="-4 14 208 172"').replace('width="200" height="200"', 'width="208" height="172"'))
+        for n in (32, 48):
+            subprocess.run(["resvg", os.path.join(HERE, f"favicon-{scheme}.svg"), os.path.join(HERE, f"favicon-{scheme}-{n}.png"), "-w", str(n), "-h", str(n), "--resources-dir", HERE], check=True)
+    # monochrome: opaque black shapes on transparent, inside the 66% safe zone
+    mono = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">'
+            '<g transform="translate(110,121) scale(1.5)">' + mark("#000", "#000", "#000", "#000") + '</g></svg>')
+    write("icon-monochrome.svg", mono)
+    subprocess.run(["resvg", os.path.join(HERE, "icon-monochrome.svg"), os.path.join(HERE, "icon-monochrome-512.png"), "-w", "512", "-h", "512"], check=True)
+
     # ---- avatar (circular crop for GitHub etc.) --------------------
     av = (f'<rect width="460" height="460" fill="{PAPER}"/>'
           f'<g transform="translate(75,75) scale(1.55)">{mark(INK, INK, SEAL)}</g>')
