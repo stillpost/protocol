@@ -182,6 +182,7 @@ pub fn generate() -> Result<Json> {
         "cbor_vector": hex(&cbor_vector()?),
         "profile_a": profile_vectors(&ak.root, &root_spki, &a_id)?.0,
         "profile_a_envelope_aad": profile_vectors(&ak.root, &root_spki, &a_id)?.1,
+        "relay_primary": relay_primary_vectors(),
     }))
 }
 
@@ -192,8 +193,27 @@ fn profile_records() -> Json {
     json!({
         "name": PROFILE_NAME, "description": "Line one.\nLine two — ok.",
         "url": "https://example.org/z", "com.x": "zoe_a", "org.mastodon": "zoe@example.social",
+        "relay.primary": format!("{}@relay.example.org", hex(&crypto::fingerprint(b"relay"))),
         "avatar": {"media_type": "image/webp", "digest": hex(&crypto::fingerprint(b"avatar")), "length": 6},
     })
+}
+
+/// §9 primary-relay vectors: the rejected forms (no @, short/non-hex or
+/// overlong server id, empty host, a control character) and the reader-side
+/// split of the accepted value.
+fn relay_primary_vectors() -> Json {
+    let id = hex(&crypto::fingerprint(b"relay"));
+    let bad = vec![
+        "relay.example.org".to_string(),
+        format!("{}@relay.example.org", &id[..94]),
+        format!("{}z@relay.example.org", &id[..95]),
+        format!("{}@", id),
+        format!("{}@-bad-.example.org", id),
+        format!("{}@relay..example.org", id),
+        format!("{}@relay.example.org\u{0007}", id),
+        format!("{}{}@relay.example.org", id, id),
+    ];
+    json!({ "bad": bad, "split": { "server_id": id, "host": "relay.example.org" } })
 }
 
 /// Valid profile (sequence 3) and the same payload under the envelope AAD.
@@ -213,6 +233,29 @@ fn verify_profile(j: &Json) -> Result<()> {
     }
     if !p["ignored"].as_array().is_some_and(|a| a.is_empty()) {
         bail!("profile: validator rejected keys: {}", p["ignored"]);
+    }
+    // §9 primary relay: the accepted value round-trips and splits on the
+    // first @; every rejected form is refused by the validator.
+    let prim = &j["relay_primary"];
+    let id = hex(&crypto::fingerprint(b"relay"));
+    if p["records"]["relay.primary"] != Json::String(format!("{}@relay.example.org", id)) {
+        bail!("profile: relay.primary missing from the verified record");
+    }
+    if prim["split"]["server_id"] != Json::String(id.clone())
+        || prim["split"]["host"] != Json::String("relay.example.org".into())
+    {
+        bail!("profile: relay.primary split differs");
+    }
+    for bad in prim["bad"].as_array().ok_or_else(|| Error::new("profile: no relay_primary bad vector"))? {
+        let Some(v) = bad.as_str() else { bail!("profile: bad vector not a string") };
+        if crate::profile::valid_value("relay.primary", v) {
+            bail!("profile: rejected form accepted: {v:?}");
+        }
+    }
+    // The port form is accepted: any 1-5 digit port, no range check
+    // (the reference validator's behaviour, pinned here).
+    if !crate::profile::valid_value("relay.primary", &format!("{}@relay.example.org:8443", id)) {
+        bail!("profile: port form rejected");
     }
     if crate::profile::verify(&root, &hexfield(j, &["profile_a_envelope_aad"])?).is_ok() {
         bail!("profile: envelope-AAD signature verified as a profile");

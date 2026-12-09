@@ -87,7 +87,7 @@ pub fn valid_value(k: &str, v: &str) -> bool {
                     Some((u, h)) => charset(u, 1, 64, b"_.-") && dns_name(h),
                     None => false,
                 },
-                // The relay this account prefers (§15.1): <96-hex server id>@<host>[:port].
+                // The relay this account prefers (SPECIFICATION-1.1 §9): <96-hex server id>@<host>[:port].
                 // Advisory only — a relay outage must never make an account unreachable.
                 "relay.primary" => match v.split_once('@') {
                     Some((id, host)) => {
