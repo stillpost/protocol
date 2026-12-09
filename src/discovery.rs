@@ -146,6 +146,26 @@ mod tests {
     }
 
     #[test]
+    fn unicode_is_refused() {
+        // §13.4: the label is ASCII graphic only and the endpoint scheme is
+        // ASCII case-insensitive. The Go mirror used Unicode-aware tests and
+        // accepted these records — keep both sides on the ASCII rule.
+        for bad in [
+            rec("v=spt1 root=<R> serves=x.example label=Stillpöst"),
+            rec("v=spt1 root=<R> serves=x.example label=Stillpost 🙂"),
+            rec("v=spt1 root=<R> endpoint=httpſ://x.example"),
+            rec("v=spt1 root=<R> endpoint=ｈttps://x.example"),
+            rec("v=spt1 root=<R> serves=exämple.org"),
+        ] {
+            let b = bad.clone();
+            assert!(parse_discovery(&[b]).is_none(), "accepted {bad}");
+        }
+        // ASCII case folding still works, and a plain non-ASCII byte in the
+        // scheme is refused, not folded.
+        assert!(parse_discovery(&[rec("v=spt1 root=<R> endpoint=HtTpS://x.example")]).is_some());
+    }
+
+    #[test]
     fn malformed_forms_fall_through() {
         for bad in [
             "endpoint=https://x.example".to_string(),                // no version gate

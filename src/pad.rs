@@ -19,7 +19,7 @@ pub fn pad_bucket(len: u64) -> Option<u64> {
     }
     let mut b = PAD_BASE;
     while b < len {
-        b = (7 * b + 4) / 5; // exact ceil(7b/5) in integers
+        b = (7 * b).div_ceil(5); // exact ceil(7b/5) in integers
     }
     Some(b)
 }
@@ -70,7 +70,7 @@ pub fn pad_for(bare: u64) -> Option<(u64, u64)> {
         if let Some(n) = pad_len(bare, b) {
             return Some((b, n));
         }
-        b = (7 * b + 4) / 5;
+        b = (7 * b).div_ceil(5);
         if b > PAD_CEILING {
             return None;
         }
@@ -85,13 +85,13 @@ mod tests {
     fn ladder_is_monotone_and_exact() {
         let mut b = PAD_BASE;
         for _ in 0..64 {
-            let next = (7 * b + 4) / 5;
+            let next = (7 * b).div_ceil(5);
             assert!(next > b);
             b = next;
         }
         assert_eq!(pad_bucket(1), Some(PAD_BASE));
         assert_eq!(pad_bucket(PAD_BASE), Some(PAD_BASE));
-        assert_eq!(pad_bucket(PAD_BASE + 1), Some((7 * PAD_BASE + 4) / 5));
+        assert_eq!(pad_bucket(PAD_BASE + 1), Some((7 * PAD_BASE).div_ceil(5)));
         assert_eq!(pad_bucket(PAD_CEILING), None);
     }
 

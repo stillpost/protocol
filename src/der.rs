@@ -156,7 +156,7 @@ pub fn parse(data: &[u8]) -> Result<(Node, &[u8])> {
         bail!("der: high-tag-number form not permitted");
     }
     if l & 0x80 != 0 {
-        let n = (l & 0x7f) as usize;
+        let n = l & 0x7f;
         if n > 4 || data.len() < 2 + n {
             bail!("der: bad long-form length");
         }
@@ -284,7 +284,7 @@ mod tests {
         assert!(rest.is_empty());
         let kids = n.expect_seq().unwrap();
         assert!(kids[0].is_oid("2.16.840.1.101.3.4.3.19"));
-        assert!(kids[0].is_alg_id("2.16.840.1.101.3.4.3.19") == false); // raw OID node, not AlgID
+        assert!(!kids[0].is_alg_id("2.16.840.1.101.3.4.3.19")); // raw OID node, not AlgID
         assert_eq!(kids[1].uint().unwrap(), 32);
     }
 }

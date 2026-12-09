@@ -37,7 +37,7 @@ pub const PEER_CONTENT_REACTION: u64 = 10;
 /// Anyone may share a pack; receivers import it into their own collection.
 pub const PEER_CONTENT_PACK: u64 = 11;
 
-fn get<'a>(m: &'a Value, label: u64) -> Result<&'a Value> {
+fn get(m: &Value, label: u64) -> Result<&Value> {
     match m.map_get_uint(label) {
         Some(v) => Ok(v),
         None => bail!("protocol: missing label {label}"),

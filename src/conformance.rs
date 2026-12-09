@@ -428,6 +428,15 @@ fn discovery_cases() -> Result<Json> {
             case("both_roles", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org serves=example.org".replace("ROOT", ROOT).as_str()], json!(null)),
             case("malformed_endpoint", vec!["v=spt1 root=ROOT endpoint=relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
             case("bad_label", vec!["v=spt1 root=ROOT serves=example.org label=".replace("ROOT", ROOT).as_str()], json!(null)),
+            // Unicode edges (§13.4): the label is ASCII graphic only and the
+            // endpoint scheme is ASCII case-insensitive. The Go parser used
+            // a Unicode-aware test here and disagreed with Rust.
+            case("label_non_ascii", vec!["v=spt1 root=ROOT serves=example.org label=Stillpöst".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("label_emoji", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost 🙂".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("label_nbsp", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost\u{a0}x".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("endpoint_scheme_fold", vec!["v=spt1 root=ROOT endpoint=httpſ://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("endpoint_scheme_non_ascii", vec!["v=spt1 root=ROOT endpoint=ｈttps://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("serves_non_ascii", vec!["v=spt1 root=ROOT serves=exämple.org".replace("ROOT", ROOT).as_str()], json!(null)),
             case("no_records", Vec::<&str>::new(), json!(null)),
     ]))
 }
@@ -438,7 +447,7 @@ fn pad_vector() -> Result<Json> {
     let mut b = pad::PAD_BASE;
     for _ in 0..32 {
         ladder.push(b);
-        b = (7 * b + 4) / 5;
+        b = (7 * b).div_ceil(5);
     }
     let mut buckets = vec![];
     for len in [1u64, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000, 20_000_000, 30_000_000] {
@@ -503,7 +512,7 @@ fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8],
             base_url: "https://relay.example.test".into(), extensions: vec![],
             profile: None, vapid_public_key: String::new(), capabilities: caps.to_vec(),
         };
-        Ok(cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?)
+        cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)
     };
     Ok(json!({
         "descriptor_cose": hex(&mk(&[])?), "server_id": hex(&server_id), "base_url": "https://relay.example.test",
@@ -521,9 +530,9 @@ fn backup_vector() -> Result<Json> {
     let phrase = crate::backup::phrase_from_seed(&entropy)?;
     let payload = json!({
         "state_version": 1,
-        "account": {"account_id": hex(&vec![0xA1u8; 48]), "root_spki": hex(&vec![0xA2u8; 44]), "manifest_epoch": 7},
+        "account": {"account_id": hex(&[0xA1u8; 48]), "root_spki": hex(&[0xA2u8; 44]), "manifest_epoch": 7},
         "contacts": [
-            {"account_id": hex(&vec![0xB1u8; 48]), "root_spki": hex(&vec![0xB2u8; 44]), "addresses": {"relay.example.test": "sam"}, "nickname": "Sam", "verified": 1, "blocked": 0},
+            {"account_id": hex(&[0xB1u8; 48]), "root_spki": hex(&[0xB2u8; 44]), "addresses": {"relay.example.test": "sam"}, "nickname": "Sam", "verified": 1, "blocked": 0},
         ],
         "settings": {"appearance.theme": "mocha", "compression.target_kib": 512},
         "conversations_meta": [
@@ -637,7 +646,7 @@ fn verify_pad(j: &Json) -> Result<()> {
     let mut b = pad::PAD_BASE;
     for _ in 0..32 {
         ladder.push(b);
-        b = (7 * b + 4) / 5;
+        b = (7 * b).div_ceil(5);
     }
     let want: Vec<u64> = p["ladder"].as_array().ok_or_else(|| Error::new("pad: no ladder"))?.iter().filter_map(|v| v.as_u64()).collect();
     if want != ladder {
@@ -975,7 +984,7 @@ fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
 
     // Peer message with label 12 (last-resort flag).
     let a_id = account_id.clone();
-    let conv = crypto::conversation_id(&a_id, &vec![0xB2u8; 48])?;
+    let conv = crypto::conversation_id(&a_id, &[0xB2u8; 48])?;
     let pm = protocol::encode_peer_message(&protocol::PeerMessage {
         conversation_id: conv,
         content_type: protocol::PEER_CONTENT_TEXT,
@@ -1036,18 +1045,14 @@ fn sync_vector() -> Result<Json> {
     let bv = backup_vector()?;
     let blob = unhex(bv["container_seed"].as_str().unwrap_or(""))?;
     let sync_gen = bv["generation"].as_u64().unwrap_or(0);
-    let put_request = sync_hex(&mut vec![
-        (Value::Uint(0), Value::Uint(sync_gen)),
-        (Value::Uint(1), Value::Bytes(blob.clone())),
-    ])?;
-    let get_request_latest = sync_hex(&mut vec![])?;
-    let get_request_gen = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(1))])?;
-    let put_response = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(sync_gen))])?;
-    let get_response = sync_hex(&mut vec![
-        (Value::Uint(0), Value::Uint(sync_gen)),
-        (Value::Uint(1), Value::Bytes(blob.clone())),
-    ])?;
-    let register_min_epoch = sync_hex(&mut vec![(Value::Uint(0), Value::Uint(12))])?;
+    let put_request = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone()))])?;
+    let get_request_latest = sync_hex(&mut [])?;
+    let get_request_gen = sync_hex(&mut [(Value::Uint(0), Value::Uint(1))])?;
+    let put_response = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen))])?;
+    let get_response = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone()))])?;
+    let register_min_epoch = sync_hex(&mut [(Value::Uint(0), Value::Uint(12))])?;
     Ok(json!({
         "generation": sync_gen,
         "blob": hex(&blob),

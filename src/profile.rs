@@ -202,7 +202,7 @@ pub fn verify(root_spki: &[u8], record: &[u8]) -> Result<Json> {
             _ => bail!("profile: unknown top-level label"),
         }
     }
-    let get = |l: u64| m.map_get_uint(l).ok_or_else(|| crate::Error::new(&format!("profile: missing label {l}")));
+    let get = |l: u64| m.map_get_uint(l).ok_or_else(|| crate::Error::new(format!("profile: missing label {l}")));
     if cbor::as_uint(get(0)?)? != 1 {
         bail!("profile: unsupported version");
     }

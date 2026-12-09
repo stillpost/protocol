@@ -190,7 +190,7 @@ fn value_to_json(v: &Value) -> Json {
         }
     }
 }
-fn mget<'a>(m: &'a Value, k: u64) -> Result<&'a Value> {
+fn mget(m: &Value, k: u64) -> Result<&Value> {
     m.map_get_uint(k).ok_or_else(|| Error::new(format!("client: response missing label {k}")))
 }
 fn mbytes(m: &Value, k: u64) -> Result<String> {
@@ -1226,8 +1226,8 @@ pub fn manifest_update(id_j: &Json, entries: &Json, epoch: u64, now: u64, validi
         let mf = protocol::Manifest {
             account_id: id.account_id.clone(),
             device_id: device,
-            signing_fingerprint: unhex(&s(e, "signing_fingerprint")?)?,
-            encryption_fingerprint: unhex(&s(e, "encryption_fingerprint")?)?,
+            signing_fingerprint: unhex(s(e, "signing_fingerprint")?)?,
+            encryption_fingerprint: unhex(s(e, "encryption_fingerprint")?)?,
             created_at: u(e, "created_at")?,
             epoch,
             status,
@@ -1269,6 +1269,7 @@ pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, 
 }
 
 /// A 1:1 attachment letter (§14): manifest + locations, optional caption.
+#[allow(clippy::too_many_arguments)] // mirrors the FFI call's argument list one to one
 pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json, caption: &str, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
@@ -1367,9 +1368,11 @@ fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, f
 
 /// Verifies and decrypts a fetched peer envelope (§12.3). `item` is one
 /// fetch item (envelope plus sender bundle); `prekeys` is this device's
-/// list of private prekeys ({seed}). The sender chain is verified before
+/// list of private prekeys ({seed}, optionally last_resort: true for the
+/// flagged reusable one, §7.1). The sender chain is verified before
 /// any decryption. Returns the message and the prekey SKI consumed, which
-/// the caller must then delete (§13.2).
+/// the caller must then delete (§13.2) — except the flagged one, which is
+/// reusable (§7.2).
 pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let (env, root_spki, sender_account) = verify_peer_outer(&id, item, now)?;
@@ -1381,12 +1384,17 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
     }
     let ski = cms::recipient_ski(&env.cms)?;
     let mut opened = None;
+    let mut opened_last_resort = false;
     if let Json::Array(list) = prekeys {
         for p in list {
             let seed = hx(p, "seed")?;
             let dk = crypto::mlkem_from_seed(&seed)?;
             if crypto::fingerprint(&crypto::mlkem_spki(&dk)) == ski {
                 opened = Some(cms::decrypt(&env.cms, &ski, &dk)?);
+                // §7.3: the notice keys on the recipient's own knowledge —
+                // a letter opened under this device's flagged prekey is
+                // reduced-secrecy even if the sender omitted label 12.
+                opened_last_resort = p.get("last_resort").map(|v| v == true).unwrap_or(false);
                 break;
             }
         }
@@ -1435,7 +1443,13 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
         "reply_to": pm.reply_to.map(|r| hex(&r)),
         "created_at": pm.created_at,
         "prekey_ski": hex(&ski),
-        "last_resort": pm.last_resort.unwrap_or(0) == 1,
+        // §7.3: label 12 from the sender, OR the fact that this letter
+        // opened under the device's own flagged prekey. A sender that
+        // omits the label cannot suppress the notice.
+        "last_resort": pm.last_resort.unwrap_or(0) == 1 || opened_last_resort,
+        // Which prekey actually opened it: the flagged one is reusable
+        // (§7.2), so the caller must not consume it.
+        "opened_last_resort": opened_last_resort,
     }))
 }
 
@@ -2106,6 +2120,55 @@ mod tests {
         let code = safety_code(&ida, &idb).unwrap();
         assert_eq!(code, safety_code(&idb, &ida).unwrap());
         assert_eq!(code.len(), 12 * 5 + 11);
+    }
+
+    #[test]
+    fn last_resort_notice_keys_on_the_recipients_own_prekey() {
+        // §7.3: the receiver shows the notice when the letter opened under
+        // the device's flagged prekey, even if the sender omitted label 12
+        // (a sender cannot suppress the notice); an ordinary prekey with
+        // no label stays silent.
+        let now = 1_796_040_000;
+        let a = new_identity().unwrap();
+        let b = new_identity().unwrap();
+        let mfa = manifest(&a, now, 1).unwrap();
+        let flagged = new_prekey(&b, now, 3600, true).unwrap();
+        let ordinary = new_prekey(&b, now, 3600, false).unwrap();
+        let item = |sealed: &Json| {
+            json!({
+                "envelope": sealed["envelope"], "sender_username": "alice",
+                "sender_root_spki": a["root_spki"], "sender_manifest": mfa["manifest"],
+                "sender_signing_spki": a["signing_spki"],
+            })
+        };
+        // Sealed to the flagged prekey WITHOUT the disclosure flag.
+        let to = json!({
+            "account_id": b["account_id"], "device_id": b["device_id"],
+            "prekey_spki": flagged["spki"], "server_id": null,
+        });
+        let sealed = seal_text(&a, &to, "last resort", None, now, 600, None).unwrap();
+        let opened = open_peer(
+            &b,
+            &item(&sealed),
+            &json!([{"seed": flagged["seed"], "last_resort": true}]),
+            now,
+        )
+        .unwrap();
+        assert_eq!(opened["last_resort"], true);
+
+        // Same letter, but the device no longer considers the prekey
+        // flagged (e.g. after rotation): no notice from the label alone.
+        let opened = open_peer(&b, &item(&sealed), &json!([{"seed": flagged["seed"]}]), now).unwrap();
+        assert_eq!(opened["last_resort"], false);
+
+        // Ordinary prekey, sender sets label 12 explicitly: notice on.
+        let to = json!({
+            "account_id": b["account_id"], "device_id": b["device_id"],
+            "prekey_spki": ordinary["spki"], "server_id": null, "last_resort": true,
+        });
+        let sealed = seal_text(&a, &to, "disclosed", None, now, 600, None).unwrap();
+        let opened = open_peer(&b, &item(&sealed), &json!([{"seed": ordinary["seed"]}]), now).unwrap();
+        assert_eq!(opened["last_resort"], true);
     }
 
     /// Full groups extension flow through the client API (§32.1).
