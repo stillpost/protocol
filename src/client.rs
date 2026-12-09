@@ -351,7 +351,7 @@ pub fn manifest(id_j: &Json, now: u64, epoch: u64) -> Result<Json> {
         signing_fingerprint: crypto::fingerprint(&id.signing_spki),
         encryption_fingerprint: crypto::fingerprint(&id.encryption_spki),
         created_at: now,
-        epoch: 1,
+        epoch,
         status: 0,
         valid_from: now,
         valid_until: now + MANIFEST_VALIDITY,
@@ -2016,7 +2016,7 @@ mod tests {
         let now = 1_796_040_000;
         let a = new_identity().unwrap();
         let b = new_identity().unwrap();
-        let mfa = manifest(&a, now).unwrap();
+        let mfa = manifest(&a, now, 1).unwrap();
         let pk = new_prekey(&b, now, 3600, false).unwrap();
         let to = json!({
             "account_id": b["account_id"], "device_id": b["device_id"],
@@ -2035,7 +2035,7 @@ mod tests {
 
         // A forged sender bundle (C's root claiming to be A) fails closed.
         let c = new_identity().unwrap();
-        let mfc = manifest(&c, now).unwrap();
+        let mfc = manifest(&c, now, 1).unwrap();
         let forged = json!({
             "envelope": sealed["envelope"], "sender_root_spki": c["root_spki"],
             "sender_manifest": mfc["manifest"], "sender_signing_spki": a["signing_spki"],
@@ -2058,8 +2058,8 @@ mod tests {
     fn group_end_to_end() {
         let now = 1_796_040_000;
         let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
-        let mfa = manifest(&a, now).unwrap();
-        let mfc = manifest(&c, now).unwrap();
+        let mfa = manifest(&a, now, 1).unwrap();
+        let mfc = manifest(&c, now, 1).unwrap();
         let gid = hex(&crypto::random_vec(48).unwrap());
         let mem = |x: &Json, role: u64| json!({ "account_id": x["account_id"], "server_id": hex(&[5; 48]), "host": "r.test", "username": "u", "role": role });
         let st = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
@@ -2103,7 +2103,7 @@ mod tests {
         // D is a member, so it legitimately holds A's chain, and seals with it
         // under its own signature. Only the chain-owner binding stops this.
         let d = new_identity().unwrap();
-        let mfd = manifest(&d, now).unwrap();
+        let mfd = manifest(&d, now, 1).unwrap();
         let st_d = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
             "members": [mem(&a, 1), mem(&b, 0), mem(&d, 0)] })).unwrap();
         let md = seal_group(&d, &chain, "pretending to be A", &rb, now, 600).unwrap();
@@ -2131,9 +2131,9 @@ mod tests {
     fn call_signalling() {
         let now = 1_796_040_000;
         let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
-        let mfa = manifest(&a, now).unwrap();
-        let mfb = manifest(&b, now).unwrap();
-        let mfc = manifest(&c, now).unwrap();
+        let mfa = manifest(&a, now, 1).unwrap();
+        let mfb = manifest(&b, now, 1).unwrap();
+        let mfc = manifest(&c, now, 1).unwrap();
         let pk = new_prekey(&b, now, 3600, false).unwrap();
         let item = |x: &Json, mf: &Json, env: &Json| json!({
             "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
