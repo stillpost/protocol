@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- SPT/1.1 §10 metadata padding: the bucket ladder (1024 then ×1.4, exact
+  integer arithmetic), letter content label 13 (zero-octet padding,
+  always on, every content type), and attachment manifest label 19
+  (`padded_size`) with last-chunk padding. Receivers ignore both labels;
+  the relay never decrypts peer content, so this is a client feature
+  with no capability code.
 - §9 Primary relay draft (`SPECIFICATION-1.1.md`): the `relay.primary`
   profile key registered (Appendix A.8), capability 3 semantics —
   spec text only, no code yet.
