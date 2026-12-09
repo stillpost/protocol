@@ -23,9 +23,10 @@ Stillpost Protocol 1.1 extends the frozen SPT/1 specification with the
 continuation module agreed at the 1.0 freeze: the capability framework on
 descriptor label 12, the SPT-012 encrypted backup container and recovery
 phrase, device revocation, manifest refresh, last-resort delivery,
-Note-to-Self sync, the primary-relay designation, metadata-padding hooks, and
+Note-to-Self sync, the primary-relay designation, metadata-padding hooks,
 additive relay services (delivery-stream resume, quota visibility,
-Retry-After).
+Retry-After), and DNS relay discovery (SPT-013: two-way records decoupling
+the address domain from the relay's network endpoint).
 
 Nothing in 1.1 changes how any 1.0 value is parsed. A 1.0 client
 interoperates with a 1.1 relay, and a 1.1 client degrades gracefully against
@@ -79,6 +80,7 @@ in the frozen text changes meaning; the mapping is:
 | 10 | Metadata padding | Draft |
 | 11 | Registry debt cleanup | Draft |
 | 12 | Additive relay services | Draft |
+| 13 | DNS relay discovery | Draft |
 
 A section marked *Reserved* is agreed scope whose text has not been written.
 It MUST NOT be implemented before it reads Draft and its conformance vectors
@@ -1081,6 +1083,118 @@ that receives the body clamps it to at most 300 seconds before scheduling
 its retry and MUST NOT treat the body's absence differently from a
 present-but-clamped value.
 
+## 13. DNS relay discovery
+
+Module SPT-013. The identity of a Stillpost account is its address
+(`user@host`), and the host in that address has so far had to be the
+relay's own network host. This section decouples the two with a DNS
+record, so a relay can move, scale, or hide behind a different name
+while addresses stay stable — and so an operator who is handed an
+endpoint URL learns which address domain it serves.
+
+Discovery is a locator service with an identity hint, nothing more. DNS
+is untrusted routing: every fact a record asserts is re-verified against
+the root-signed descriptor, and the fingerprint ceremony of the frozen
+specification (§31.5) remains the only trust anchor. No capability code
+is assigned; a client that does not implement discovery behaves exactly
+as in 1.0.
+
+### 13.1 The two records
+
+Discovery is two-way. Both records live under the underscore name
+`_spt1.` prefixed to the host they describe, as TXT, and their values
+are space-separated `key=value` pairs:
+
+- **Forward** (on the IDENTITY host — the domain in addresses):
+  `_spt1.<identity-host>  TXT  "v=spt1 root=<hex> endpoint=<origin>"`
+  It says: the relay serving this address domain is reachable at the
+  given origin.
+- **Reverse** (on the ENDPOINT host — where the relay actually runs):
+  `_spt1.<endpoint-host>  TXT  "v=spt1 root=<hex> serves=<identity-host>
+  [label=<display name>]"`
+  It says: this endpoint serves addresses in the given identity domain.
+
+The keys:
+
+- `v=spt1` — the protocol gate. A record whose first pair is not
+  `v=spt1` is ignored entirely.
+- `root=` — the relay's root-key fingerprint, 96 lowercase hex octets
+  (the descriptor's server id, §2 of the frozen specification). Both
+  records carry it, and it is what makes the record an identity hint
+  rather than a blind redirect.
+- `endpoint=` — an HTTPS origin (`https://host[:port]`), present only in
+  the forward record.
+- `serves=` — an identity host name (letters, digits, hyphens, dots; no
+  scheme, no port), present only in the reverse record.
+- `label=` — an optional display name, at most 64 characters, present
+  only in the reverse record. A client shows it only after the
+  descriptor's server id has matched `root=`; a spoofed label never
+  reaches the user unverified.
+
+A record carrying both `endpoint=` and `serves=` is malformed and
+ignored, as is a record with any malformed pair (unknown keys are
+ignored; known keys with malformed values make the whole record
+ignored). Among several valid records the client takes the first in the
+answer; the answer's TXT strings are concatenated per record before
+parsing.
+
+### 13.2 The lookup walk
+
+When a client is given a host `H` to add as a relay, it queries
+`_spt1.H` (TXT), then:
+
+1. **No usable record** — H is treated as in 1.0: it is both identity
+   host and endpoint. This is the fallback for every 1.0 relay and for
+   every failure below; discovery is purely additive.
+2. **A forward record** — H is an identity host. The client connects at
+   the record's `endpoint=` and keeps H as the address domain; addresses
+   remain `user@H`. It then queries the reverse record at the endpoint
+   host and requires agreement: the reverse `serves=` is H and the
+   reverse `root=` equals the forward `root=`.
+3. **A reverse record** — H is an endpoint host. The client connects at
+   H directly, and the record's `serves=` becomes the address domain:
+   accounts created there are `user@<serves>`, never
+   `user@H`. It then queries the forward record at the `serves=` host
+   and requires the same agreement in the other direction.
+4. **Disagreement** — if both records are present and disagree (on the
+   host pair or on `root=`), the client refuses the discovered
+   connection with a clear error rather than falling back silently:
+   incoherent records are a misconfiguration at best.
+
+In every discovered case the client then fetches the descriptor from
+the endpoint and requires:
+
+- the descriptor's server id equals `root=` from the record(s); and
+- the descriptor's `base_url` equals the identity host.
+
+Either mismatch refuses the relay with a clear error. The user-facing
+fingerprint ceremony afterwards is unchanged — DNS has made the wrong
+relay refuse earlier and louder, not replaced the anchor.
+
+Lookups ride the platform's usual resolver; a web client, which has no
+raw DNS, resolves over DNS-over-HTTPS (a public JSON resolver is a
+valid means — it is untrusted routing exactly like the OS resolver).
+Results are cached for the DNS TTL, clamped client-side to between
+60 seconds and one hour.
+
+### 13.3 Out of scope for 1.1
+
+Root-key rotation grace (a list of acceptable `root=` values), multiple
+endpoints per identity, and re-resolution on the descriptor-refresh
+cadence are Candida material. SVCB/HTTPS records (RFC 9460) are the
+carrier a future version may adopt — native port, ALPN, and ECH hints
+in a structured record — with the fingerprint in a service parameter;
+nothing in this section constrains that migration, and TXT remains
+valid alongside it. Clients MAY validate DNSSEC when their platform
+offers it; MUST NOT require it.
+
+### 13.4 Conformance
+
+The spt1_1 vector block carries the discovery parse cases: a forward
+record, a reverse record, and the malformed forms (missing version,
+bad `root=`, both roles present, malformed endpoint), each with the
+exact parse outcome. The wire has no vectors — DNS is environment.
+
 ## Appendix A — Normative registries (SPT/1.1 additions)
 
 Frozen values live here when their section freezes; Draft entries carry the
@@ -1193,3 +1307,14 @@ octets for letters and at the chunk size for attachment last chunks.
 
 The resume token's minting (HMAC construction, 600-second TTL) is
 relay-internal; clients treat the token as opaque.
+
+### A.11 DNS discovery (§13)
+
+| Registry | Entry | Meaning |
+|---|---|---|
+| DNS TXT name | `_spt1.<identity-host>` | The forward record: `v=spt1 root=<hex> endpoint=<origin>` (§13.1). |
+| DNS TXT name | `_spt1.<endpoint-host>` | The reverse record: `v=spt1 root=<hex> serves=<identity-host> [label=<name>]` (§13.1). |
+
+No capability code: discovery is additive and its absence is the 1.0
+behaviour. The records are published in the operator's DNS zone; the
+relay never reads or serves them.
