@@ -114,7 +114,10 @@ pub fn new_file(size: u64, digest: &str, name: &str, media_type: &str, expires_a
     Ok(m)
 }
 
-fn chunk_params(m: &Json, index: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, u64)> {
+/// (file key, nonce base, associated-data prefix, plaintext length) of one chunk.
+type ChunkParams = (Vec<u8>, Vec<u8>, Vec<u8>, u64);
+
+fn chunk_params(m: &Json, index: u64) -> Result<ChunkParams> {
     let count = ju(m, "chunk_count")?;
     let size = ju(m, "size")?;
     if index >= count {
@@ -151,15 +154,14 @@ pub fn seal_chunk(m: &Json, index: u64, plaintext: &[u8]) -> Result<Vec<u8>> {
     let (key, nonce, aad, len) = chunk_params(m, index)?;
     let count = ju(m, "chunk_count")?;
     let mut plain = plaintext.to_vec();
-    if index + 1 == count {
-        if m.get("padded_size").and_then(Json::as_u64).is_some() {
+    if index + 1 == count
+        && m.get("padded_size").and_then(Json::as_u64).is_some() {
             let tail = ju(m, "size")? - CHUNK_SIZE * index;
             if plain.len() as u64 != tail {
                 bail!("attachment: chunk {index} must be {tail} bytes");
             }
             plain.resize(len as usize, 0);
         }
-    }
     if plain.len() as u64 != len {
         bail!("attachment: chunk {index} must be {len} bytes");
     }

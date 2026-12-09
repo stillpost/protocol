@@ -55,7 +55,7 @@ pub struct Envelope {
 }
 
 fn len_is(v: &Option<Vec<u8>>, n: usize) -> bool {
-    v.as_ref().map_or(true, |b| b.len() == n)
+    v.as_ref().is_none_or(|b| b.len() == n)
 }
 
 impl Envelope {

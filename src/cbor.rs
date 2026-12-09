@@ -122,7 +122,7 @@ fn encode_map(pairs: &[(Value, Value)], depth: usize, out: &mut Vec<u8>, budget:
 }
 
 fn head(out: &mut Vec<u8>, major: u8, n: u64) {
-    let m = (major as u8) << 5;
+    let m = major << 5;
     if n < 24 {
         out.push(m | n as u8);
     } else if n < 256 {

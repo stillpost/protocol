@@ -185,7 +185,7 @@ pub fn build_container_sealed(
     let plaintext = cbor::encode(&json_to_cbor(payload)?)?;
     let mut aad = MAGIC.to_vec();
     aad.extend_from_slice(&header_bytes);
-    let ct = seal(&cek, &nonce, &plaintext, &aad)?;
+    let ct = seal(&cek, nonce, &plaintext, &aad)?;
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&header_bytes);
     out.extend_from_slice(&ct);
