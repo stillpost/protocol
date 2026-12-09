@@ -1975,6 +1975,22 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         // Parse-only: the message ID of an envelope, so a client can
         // acknowledge (discard) one that failed verification.
         "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?.0.message_id))),
+        // SPT/1.1 §13: the discovery record parser. The lookup itself
+        // rides the client's platform; this is the pure string work.
+        #[cfg(feature = "spt1_1")]
+        "discovery_parse" => {
+            let recs: Vec<String> = args
+                .get("records")
+                .and_then(Json::as_array)
+                .map(|a| a.iter().filter_map(Json::as_str).map(String::from).collect())
+                .unwrap_or_default();
+            match crate::discovery::parse_discovery(&recs) {
+                Some(d) => Ok(json!({
+                    "root": d.root, "endpoint": d.endpoint, "serves": d.serves, "label": d.label,
+                })),
+                None => Ok(json!(null)),
+            }
+        }
         "open_peer" => open_peer(&args["identity"], &args["item"], &args["prekeys"], now()?),
         // SPT-012 (SPECIFICATION-1.1 §4): recovery phrase and container.
         #[cfg(feature = "spt1_1")]

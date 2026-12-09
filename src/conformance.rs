@@ -391,6 +391,48 @@ fn manifest_json(v: &Json, file_id: &str, size: u64, digest: &str) -> Json {
 /// §10 metadata-padding vectors: the ladder, a padded TEXT content
 /// (byte-identical across implementations), and padded last chunks.
 #[cfg(feature = "spt1_1")]
+#[cfg(feature = "spt1_1")]
+fn discovery_cases() -> Result<Json> {
+    // §13.4: the record parser's shapes. The root is a fixed 96-hex
+    // fingerprint; the cases cover both roles, the tolerated forms, and
+    // the malformed ones. The lookup itself has no vectors — DNS is
+    // environment — so every client that wants discovery parses through
+    // this core function and inherits these cases.
+    const ROOT: &str = "402eb96376a4d1d95e94fab89ad88cae8c4f30a7cbac077696bcae89cbba39f1e8cf7f79c05a7801d7395c4fa83845af";
+    let case = |name: &str, records: Vec<&str>, out: Json| {
+        json!({
+            "name": name,
+            "records": records,
+            "out": out,
+        })
+    };
+    let hit = |root: &str, endpoint: Option<&str>, serves: Option<&str>, label: Option<&str>| {
+        json!({
+            "root": root,
+            "endpoint": endpoint.map(String::from),
+            "serves": serves.map(String::from),
+            "label": label.map(String::from),
+        })
+    };
+    Ok(json!([
+        case("forward", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
+            case("forward_extra_keys", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org future=whatever".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
+            case("forward_root_upper", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", &ROOT.to_uppercase()).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
+            case("reverse", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost".replace("ROOT", ROOT).as_str()], hit(ROOT, None, Some("example.org"), Some("Stillpost"))),
+            case("reverse_no_label", vec!["v=spt1 root=ROOT serves=example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, None, Some("example.org"), None)),
+            case("first_valid_wins", vec!["not a record", "v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
+            case("missing_version", vec!["root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("unknown_version", vec!["v=spt2 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("bad_root", vec!["v=spt1 root=402e endpoint=https://relay.example.org"], json!(null)),
+            case("missing_root", vec!["v=spt1 endpoint=https://relay.example.org"], json!(null)),
+            case("both_roles", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org serves=example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("malformed_endpoint", vec!["v=spt1 root=ROOT endpoint=relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("bad_label", vec!["v=spt1 root=ROOT serves=example.org label=".replace("ROOT", ROOT).as_str()], json!(null)),
+            case("no_records", Vec::<&str>::new(), json!(null)),
+    ]))
+}
+
+#[cfg(feature = "spt1_1")]
 fn pad_vector() -> Result<Json> {
     let mut ladder = vec![];
     let mut b = pad::PAD_BASE;
@@ -964,6 +1006,7 @@ fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
         "peer_message_last_resort": hex(&flagged_pm),
         "sync": sync_vector()?,
         "services": services_vector()?,
+        "discovery": discovery_cases()?,
     }))
 }
 
@@ -1025,6 +1068,40 @@ fn sync_hex(pairs: &mut [(Value, Value)]) -> Result<String> {
 
 /// Verifies the SPT/1.1 vectors (§5-§8 wire shapes).
 #[cfg(feature = "spt1_1")]
+/// SPT/1.1 §13: the discovery parse cases (§13.4). The lookup itself has
+/// no vectors — DNS is environment — so the cases pin the pure string
+/// work every client that wants discovery inherits from the core.
+#[cfg(feature = "spt1_1")]
+fn verify_discovery_cases(d: &Json) -> Result<()> {
+    for c in d.as_array().ok_or_else(|| Error::new("discovery: no cases"))? {
+        let records: Vec<String> = c["records"]
+            .as_array()
+            .ok_or_else(|| Error::new("discovery: records missing"))?
+            .iter()
+            .filter_map(|v| v.as_str())
+            .map(String::from)
+            .collect();
+        let got = crate::discovery::parse_discovery(&records);
+        let want = c["out"].get("root").map(|_| c["out"].clone());
+        let name = c["name"].as_str().unwrap_or("?");
+        match (&got, want) {
+            (None, None) => {}
+            (Some(g), Some(w)) => {
+                let same = g.root == w["root"].as_str().unwrap_or("")
+                    && g.endpoint.as_deref() == w["endpoint"].as_str()
+                    && g.serves.as_deref() == w["serves"].as_str()
+                    && g.label.as_deref() == w["label"].as_str();
+                if !same {
+                    bail!("discovery: case {name} parse mismatch");
+                }
+            }
+            _ => bail!("discovery: case {name} presence mismatch"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(feature = "spt1_1")]
 fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     let v = j.get("spt1_1").ok_or_else(|| Error::new("spt1_1: vector missing"))?;
 
@@ -1074,6 +1151,9 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     if pm.last_resort != Some(1) {
         bail!("spt1_1: peer message label 12 must be 1");
     }
+
+    // SPT/1.1 §13: the discovery parse cases.
+    verify_discovery_cases(v.get("discovery").ok_or_else(|| Error::new("spt1_1: discovery missing"))?)?;
 
     // SPT/1.1 §8 sync shapes (§8.9): control bodies, responses, the
     // REGISTER min-epoch body, and the container round trip.
