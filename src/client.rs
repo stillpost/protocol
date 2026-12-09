@@ -341,8 +341,9 @@ pub fn new_identity() -> Result<Json> {
     identity_from_seeds(rs, ss, es, dev)
 }
 
-/// Root-signed device manifest for this device (§5.7).
-pub fn manifest(id_j: &Json, now: u64) -> Result<Json> {
+/// Root-signed device manifest for this device (§5.7). `epoch` defaults to
+/// 1; recovery re-registrations pass the tombstone-disclosed minimum (§8.7).
+pub fn manifest(id_j: &Json, now: u64, epoch: u64) -> Result<Json> {
     let id = ident(id_j)?;
     let payload = protocol::encode_manifest(&Manifest {
         account_id: id.account_id.clone(),
@@ -1808,7 +1809,7 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
     let now = || u(args, "now");
     match method {
         "new_identity" => new_identity(),
-        "manifest" => manifest(&args["identity"], now()?),
+        "manifest" => manifest(&args["identity"], now()?, args.get("epoch").and_then(Json::as_u64).unwrap_or(1)),
         "new_prekey" => new_prekey(&args["identity"], now()?, u(args, "ttl")?, args.get("last_resort").map(|v| v == true).unwrap_or(false)),
         "verify_descriptor" => verify_descriptor(s(args, "descriptor")?, now()?),
         "verify_contact" => verify_contact(
