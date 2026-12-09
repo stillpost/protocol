@@ -127,6 +127,14 @@
 <li><a href="#123-retry_after_seconds-on-rate_limited">12.3 retry_after_seconds on RATE_LIMITED</a></li>
 </ul>
 </li>
+<li><a href="#13-dns-relay-discovery">13. DNS relay discovery</a>
+<ul>
+<li><a href="#131-the-two-records">13.1 The two records</a></li>
+<li><a href="#132-the-lookup-walk">13.2 The lookup walk</a></li>
+<li><a href="#133-out-of-scope-for-11">13.3 Out of scope for 1.1</a></li>
+<li><a href="#134-conformance">13.4 Conformance</a></li>
+</ul>
+</li>
 <li><a href="#appendix-a--normative-registries-spt11-additions">Appendix A — Normative registries (SPT/1.1 additions)</a>
 <ul>
 <li><a href="#a1-capability-codes-descriptor-label-12">A.1 Capability codes (descriptor label 12)</a></li>
@@ -139,6 +147,7 @@
 <li><a href="#a8-profile-key-registry-9">A.8 Profile key registry (§9)</a></li>
 <li><a href="#a9-padding-registry-10">A.9 Padding registry (§10)</a></li>
 <li><a href="#a10-relay-services-12">A.10 Relay services (§12)</a></li>
+<li><a href="#a11-dns-discovery-13">A.11 DNS discovery (§13)</a></li>
 </ul>
 </li>
 </ul>
@@ -164,9 +173,10 @@ parsed (§30.4 of the frozen text). The authoritative normative registries for
 continuation module agreed at the 1.0 freeze: the capability framework on
 descriptor label 12, the SPT-012 encrypted backup container and recovery
 phrase, device revocation, manifest refresh, last-resort delivery,
-Note-to-Self sync, the primary-relay designation, metadata-padding hooks, and
+Note-to-Self sync, the primary-relay designation, metadata-padding hooks,
 additive relay services (delivery-stream resume, quota visibility,
-Retry-After).</p>
+Retry-After), and DNS relay discovery (SPT-013: two-way records decoupling
+the address domain from the relay's network endpoint).</p>
 <p>Nothing in 1.1 changes how any 1.0 value is parsed. A 1.0 client
 interoperates with a 1.1 relay, and a 1.1 client degrades gracefully against
 a 1.0 relay: capabilities it does not recognise are ignored, operations it
@@ -282,6 +292,11 @@ in the frozen text changes meaning; the mapping is:</p>
 <td>Additive relay services</td>
 <td>Draft</td>
 </tr>
+<tr>
+<td>13</td>
+<td>DNS relay discovery</td>
+<td>Draft</td>
+</tr>
 </tbody>
 </table>
 <p>A section marked <em>Reserved</em> is agreed scope whose text has not been written.
@@ -311,7 +326,7 @@ reused; a retired code remains reserved forever.</p>
 <tr>
 <td>2</td>
 <td><code>DEVICE_REVOCATION</code></td>
-<td>The relay enforces device revocation (§5): it accepts root-signed manifest updates, rejects routing to revoked devices, and honours the re-registration epoch tombstone.</td>
+<td>The relay implements §5–§7: it enforces device revocation (accepts root-signed manifest updates, rejects routing to revoked devices, honours the re-registration epoch tombstone), applies manifest refresh and expiry gating (§6), and offers and caps last-resort prekeys (§7).</td>
 </tr>
 <tr>
 <td>3</td>
@@ -704,6 +719,12 @@ needs to enumerate devices it can no longer see. A relay MUST NOT create,
 edit, or merge manifests itself, and MUST NOT accept a partial set of
 active devices: the operation carries every active device's manifest or
 none of them. Delta updates are out of scope for this version.</p>
+<p>A revoked device does not block <code>DEVICE_ADD</code>: the replacement for a
+compromised device joins through the ordinary §17.1 flow at the next epoch,
+while the revoked device keeps the status and manifest the relay stored for
+it. A relay MUST process <code>MANIFEST_UPDATE</code> and <code>DEVICE_ADD</code> for one account
+serially, so that the epoch check, the coverage check and the stores of each
+are one atomic step.</p>
 <p>A manifest update may combine refresh (§6) with revocation in one epoch: an
 epoch that changes only validity values is a refresh; an epoch that changes
 statuses is a revocation or expiry; both are the same operation.</p>
@@ -810,7 +831,9 @@ proceeds; relays gate per §6.2.</li>
 <h3 id="64-validity-values">6.4 Validity values</h3>
 <p>The frozen text's &quot;seven days RECOMMENDED&quot; (§5.7) is untouched. This
 version adds one bound: a relay MUST reject a <code>MANIFEST_UPDATE</code> whose
-self-declared validity interval exceeds 30 days. Together with §6.3's
+self-declared validity interval exceeds 30 days, is empty, or has already
+lapsed (a set that could not un-expire the account is not a refresh).
+Together with §6.3's
 cadence this formally retires the 1.0 client's practical drift, in which a
 client published 30-day manifests while the frozen text recommended 7.</p>
 <h2 id="7-last-resort-delivery">7. Last-resort delivery</h2>
@@ -835,38 +858,61 @@ that does not understand the flag treats the record as an ordinary
 prekey, which is harmless — see §7.2's gating.</li>
 </ul>
 <h3 id="72-relay-enforced-gating">7.2 Relay-enforced gating</h3>
-<p>The relay, not the sender, decides when last-resort delivery happens:</p>
+<p>The relay, not the sender, decides when last-resort delivery happens, and
+it decides at bundle assembly — when it answers a <code>LOOKUP</code> (frozen C.2
+op 2) — because that is where a prekey is handed out:</p>
 <ol>
-<li>A <code>SEND</code> targeting a device with unreserved one-time prekeys behaves
+<li>A <code>LOOKUP</code> for a device that has unreserved one-time prekeys behaves
 exactly as before: the relay reserves one, no flag involved.</li>
 <li>When zero unreserved one-time prekeys exist for the target device, the
-relay atomically reserves the device's last-resort prekey instead. A
-letter sealed to it is delivered like any other, marked by the sender
-with the disclosure label (§7.3).</li>
-<li>The sender's client flow is unchanged in the normal case. A sender that
-still fails with <code>PREKEYS_EXHAUSTED</code> (a relay without this section, or
-a device that published no last-resort key) retries once with the
-last-resort flag set; the relay re-checks the pool server-side before
-honouring it, so a sender cannot force the reduced-secrecy path while a
-one-time prekey exists.</li>
-<li>Last-resort deliveries are rate-capped per target device: at most 30
-letters per hour per target (Appendix A.6). The cap protects the
-recipient's forward secrecy from becoming a permanent mode of operation.</li>
+relay offers the device's last-resort prekey instead, in the same
+device-entry fields, with the entry marked as last-resort (device-entry
+label 6 = 1, Appendix A.6; absent means an ordinary one-time prekey).
+Unlike a
+one-time prekey it is not consumed: it is shared by every sender it is
+offered to until it is rotated. A letter sealed to it is delivered like
+any other, marked by the sender with the disclosure label (§7.3).</li>
+<li>There is no <code>SEND</code> flag and no sender request for the reduced path: a
+sender can only use the last-resort prekey if the relay offered it, so
+a sender cannot force the reduced-secrecy path while a one-time prekey
+exists. A device that published no last-resort prekey, or a relay
+without this section, yields the frozen outcome: no prekey is offered
+and the letter stays queued with the sender (<code>PREKEYS_EXHAUSTED</code>).</li>
+<li>Offers are capped per target device: at most 30 per hour, and at most
+100 over the life of one last-resort prekey (Appendix A.6). The relay
+counts offers (lookups that returned the key), not letters, because
+the offer is the event it can observe; past either cap the relay offers
+no prekey and the frozen outcome applies until the device publishes a
+replacement. The relay MUST NOT offer a last-resort prekey whose
+validity has lapsed. The caps protect the recipient's forward secrecy
+from becoming a permanent mode of operation.</li>
 </ol>
 <h3 id="73-disclosure">7.3 Disclosure</h3>
 <p>A sender that seals a letter to a flagged last-resort prekey sets peer label
-12 (Appendix A.6) on the inner payload. A receiver MUST show that letter
-with a reduced-forward-secrecy notice — the sender had no one-time prekey
-of ours to burn; this letter is readable by whoever holds this device's
-last-resort key for its validity window. There is no silent path to this
-state: no flag, no notice, no exception.</p>
+12 (Appendix A.6) on the inner payload. The label is the sender's
+statement and is therefore not what the recipient relies on: a receiver
+MUST show a letter with a reduced-forward-secrecy notice whenever the
+prekey it was opened with is the device's own last-resort prekey (the
+device knows which of its prekeys that is, and the envelope names the
+prekey used), and also when label 12 is present. A sender that omits the
+label cannot suppress the notice. The notice says: the sender had no
+one-time prekey of ours to burn; this letter is readable by whoever holds
+this device's last-resort key for its validity window. There is no silent
+path to this state: no flag, no notice, no exception.</p>
 <p>Appendix A's honesty table gains the row: last-resort delivery trades one
 bounded window of forward secrecy for guaranteed delivery, disclosed per
 letter, capped, and rotated.</p>
 <h3 id="74-rotation-and-lifecycle">7.4 Rotation and lifecycle</h3>
 <ul>
-<li>A device rotates its last-resort prekey after 24 hours or 100 reuses,
-whichever comes first. The relay tracks reuse counts.</li>
+<li>A device rotates its last-resort prekey after 24 hours (its validity
+interval) or 100 offers (§7.2), whichever comes first. The relay tracks
+offer counts and stops offering the key at either bound, so a device that
+is offline at the bound simply stops being reachable by the reduced path
+until it returns and publishes a replacement.</li>
+<li>A relay replaces a device's last-resort prekey when it receives a new
+flagged record for that device through <code>PREKEY_UPLOAD</code>; one-time pool
+uploads leave it untouched. At most one last-resort prekey per device is
+held.</li>
 <li>An old last-resort private key is retained on the device until the
 retention window of letters sealed to it closes, then destroyed exactly
 like a consumed one-time prekey's key.</li>
@@ -880,7 +926,9 @@ transferred between devices and is excluded from the SPT-012 container
 <h3 id="75-security-statement">7.5 Security statement</h3>
 <p>During a reuse window, every letter sealed to the current last-resort
 prekey is decryptable by whoever captures the device and its keys — bounded
-at 24 hours and 100 letters, and disclosed on every such letter. This is a
+by the device's 24-hour rotation and the relay's 100-offer cap, with the
+relay refusing any flagged record whose validity exceeds the one-time
+prekey maximum of frozen §13.1, and disclosed on every such letter. This is a
 strict improvement over the frozen outcome, in which those letters are not
 delivered at all; it is strictly weaker than the normal path, which is why
 it is gated, capped, flagged, and rotated. The frozen §13.4 statement is
@@ -1137,7 +1185,7 @@ by the fixture root, byte-identical across implementations.</li>
 an over-length value, and a control character — each refused by a
 relay advertising capability 3 under frozen §31.6 rules.</li>
 <li>A reader-side fixture: the parsed server id and host for the accepted
-value (the split on the last <code>@</code>).</li>
+value (the split on the first <code>@</code>, §9.1).</li>
 </ul>
 <h2 id="10-metadata-padding">10. Metadata padding</h2>
 <p>Padding hides the exact size of letters and attachments from the relay.
@@ -1220,31 +1268,34 @@ MUST treat them as reserved and refuse them deterministically.</p>
 </thead>
 <tbody>
 <tr>
-<td>Content type (C.4)</td>
+<td>Content type (frozen C.4)</td>
 <td>3</td>
-<td>CALL_KEY</td>
-<td>superseded by the call-signal content type (C.4 type 8)</td>
+<td>(retired voice-note type)</td>
+<td>superseded by <code>ATTACHMENT</code> (type 2, frozen §14.8)</td>
 </tr>
 <tr>
-<td>Content type (C.4)</td>
+<td>Content type (frozen C.4)</td>
 <td>4</td>
-<td>VOICE_NOTE_1</td>
-<td>replaced by the attachment content type with a media type</td>
+<td>(retired call-key type)</td>
+<td>superseded by the call signalling of frozen §16.7</td>
 </tr>
 <tr>
-<td>Operation (§12.2)</td>
-<td>8, 9, 10</td>
-<td>(unassigned gap)</td>
-<td>reserved gap between the core and extended operations</td>
+<td>Operation (frozen C.2)</td>
+<td>8</td>
+<td>(retired passkey assertion)</td>
+<td>never reused</td>
 </tr>
 <tr>
-<td>Control label (§15.1 of 1.0)</td>
+<td><code>REGISTER</code> body label (frozen C.2)</td>
 <td>6, 7</td>
-<td>WEBAUTHN_ATTESTATION, WEBAUTHN_CLIENT_DATA</td>
-<td>the retired WebAuthn enrolment bodies</td>
+<td>(retired WebAuthn enrolment bodies)</td>
+<td>never reused</td>
 </tr>
 </tbody>
 </table>
+<p>These rows restate retirements the frozen text already makes; they add no
+new retirement. Operations 9 (<code>PROFILE_PUBLISH</code>) and 10 (<code>PROFILE_AVATAR</code>)
+are assigned in frozen C.2 and are NOT retired.</p>
 <h3 id="112-the-complete-11-registry-delta">11.2 The complete 1.1 registry delta</h3>
 <p>Appendix A of this document is the COMPLETE list of assignments SPT/1.1
 adds or changes. An implementation follows the registries, not the prose:
@@ -1253,15 +1304,17 @@ frozen document's own rule, carried into 1.1). Every registry entry cites
 the section that defines its semantics.</p>
 <p>The 1.1 delta, in full:</p>
 <ul>
-<li>Operation 22 MANIFEST_UPDATE; 23 SYNC_PUT; 24 SYNC_GET; 25 QUOTA_GET
-(§12.2).</li>
-<li>Status 28 MANIFEST_EXPIRED; 29 SYNC_CONFLICT; 30 SYNC_NOT_FOUND.</li>
+<li>Operation 22 MANIFEST_UPDATE (§5.1); 23 SYNC_PUT (§8.2); 24 SYNC_GET
+(§8.3); 25 QUOTA_GET (§12.2).</li>
+<li>Status 28 MANIFEST_EXPIRED (§6.2); 29 SYNC_CONFLICT; 30 SYNC_NOT_FOUND
+(§8).</li>
 <li>Descriptor label 12 CAPABILITIES (§2.1) and capability codes 1-3.</li>
-<li>Peer-content label 12 LAST_RESORT (§7.2) and label 13 PADDING (§10.2).</li>
+<li>Prekey-record label 6 LAST_RESORT flag (§7.1).</li>
+<li>Peer-content label 12 LAST_RESORT (§7.3) and label 13 PADDING (§10.2).</li>
 <li>Attachment manifest label 19 PADDED_SIZE (§10.3).</li>
-<li>Profile key <code>relay.primary</code> (§9.2, registered as a well-known §31.5
+<li>Profile key <code>relay.primary</code> (§9.1, registered as a well-known §31.5
 extension key in A.8).</li>
-<li>The REGISTER minimum-epoch disclosure body (§4.5) and the sync
+<li>The REGISTER minimum-epoch disclosure body (§8.7) and the sync
 constants (§8: one slot, 16 generations, 524288-octet blob cap).</li>
 <li>The three relay-service shapes of §12 (SUBSCRIBE resume token,
 QUOTA_GET body, RATE_LIMITED body).</li>
@@ -1327,6 +1380,114 @@ that cannot sends RATE_LIMITED with no body, exactly as in 1.0. A client
 that receives the body clamps it to at most 300 seconds before scheduling
 its retry and MUST NOT treat the body's absence differently from a
 present-but-clamped value.</p>
+<h2 id="13-dns-relay-discovery">13. DNS relay discovery</h2>
+<p>Module SPT-013. The identity of a Stillpost account is its address
+(<code>user@host</code>), and the host in that address has so far had to be the
+relay's own network host. This section decouples the two with a DNS
+record, so a relay can move, scale, or hide behind a different name
+while addresses stay stable — and so an operator who is handed an
+endpoint URL learns which address domain it serves.</p>
+<p>Discovery is a locator service with an identity hint, nothing more. DNS
+is untrusted routing: every fact a record asserts is re-verified against
+the root-signed descriptor, and the fingerprint ceremony of the frozen
+specification (§31.5) remains the only trust anchor. No capability code
+is assigned; a client that does not implement discovery behaves exactly
+as in 1.0.</p>
+<h3 id="131-the-two-records">13.1 The two records</h3>
+<p>Discovery is two-way. Both records live under the underscore name
+<code>_spt1.</code> prefixed to the host they describe, as TXT, and their values
+are space-separated <code>key=value</code> pairs:</p>
+<ul>
+<li><strong>Forward</strong> (on the IDENTITY host — the domain in addresses):
+<code>_spt1.&lt;identity-host&gt;  TXT  &quot;v=spt1 root=&lt;hex&gt; endpoint=&lt;origin&gt;&quot;</code>
+It says: the relay serving this address domain is reachable at the
+given origin.</li>
+<li><strong>Reverse</strong> (on the ENDPOINT host — where the relay actually runs):
+<code>_spt1.&lt;endpoint-host&gt;  TXT  &quot;v=spt1 root=&lt;hex&gt; serves=&lt;identity-host&gt; [label=&lt;display name&gt;]&quot;</code>
+It says: this endpoint serves addresses in the given identity domain.</li>
+</ul>
+<p>The keys:</p>
+<ul>
+<li><code>v=spt1</code> — the protocol gate. A record whose first pair is not
+<code>v=spt1</code> is ignored entirely.</li>
+<li><code>root=</code> — the relay's root-key fingerprint, 96 lowercase hex octets
+(the descriptor's server id, §2 of the frozen specification). Both
+records carry it, and it is what makes the record an identity hint
+rather than a blind redirect.</li>
+<li><code>endpoint=</code> — an HTTPS origin (<code>https://host[:port]</code>), present only in
+the forward record.</li>
+<li><code>serves=</code> — an identity host name (letters, digits, hyphens, dots; no
+scheme, no port), present only in the reverse record.</li>
+<li><code>label=</code> — an optional display name, at most 64 characters, present
+only in the reverse record. A client shows it only after the
+descriptor's server id has matched <code>root=</code>; a spoofed label never
+reaches the user unverified.</li>
+</ul>
+<p>A record carrying both <code>endpoint=</code> and <code>serves=</code> is malformed and
+ignored, as is a record with any malformed pair (unknown keys are
+ignored; known keys with malformed values make the whole record
+ignored). Among several valid records the client takes the first in the
+answer; the answer's TXT strings are concatenated per record before
+parsing.</p>
+<h3 id="132-the-lookup-walk">13.2 The lookup walk</h3>
+<p>When a client is given a host <code>H</code> to add as a relay, it queries
+<code>_spt1.H</code> (TXT), then:</p>
+<ol>
+<li><strong>No usable record</strong> — H is treated as in 1.0: it is both identity
+host and endpoint. This is the fallback for every 1.0 relay and for
+every failure below; discovery is purely additive.</li>
+<li><strong>A forward record</strong> — H is an identity host. The client connects at
+the record's <code>endpoint=</code> and keeps H as the address domain; addresses
+remain <code>user@H</code>. It then queries the reverse record at the endpoint
+host and requires agreement: the reverse <code>serves=</code> is H and the
+reverse <code>root=</code> equals the forward <code>root=</code>.</li>
+<li><strong>A reverse record</strong> — H is an endpoint host. The client connects at
+H directly, and the record's <code>serves=</code> becomes the address domain:
+accounts created there are <code>user@&lt;serves&gt;</code>, never
+<code>user@H</code>. It then queries the forward record at the <code>serves=</code> host
+and requires the same agreement in the other direction. Here the
+forward record is REQUIRED, not merely checked when present: it is the
+identity domain's own statement that this endpoint is theirs, and
+without it anyone could publish a reverse record claiming to serve a
+domain they do not control. A missing, unparseable or non-matching
+forward record refuses the discovered connection exactly like a
+disagreement (step 4). (In step 2 the reverse record is the endpoint
+operator's consent and its absence is tolerated: the identity-domain
+owner is entitled to point their own domain anywhere, and the
+descriptor and fingerprint checks below still apply.)</li>
+<li><strong>Disagreement</strong> — if both records are present and disagree (on the
+host pair or on <code>root=</code>), the client refuses the discovered
+connection with a clear error rather than falling back silently:
+incoherent records are a misconfiguration at best.</li>
+</ol>
+<p>In every discovered case the client then fetches the descriptor from
+the endpoint and requires:</p>
+<ul>
+<li>the descriptor's server id equals <code>root=</code> from the record(s); and</li>
+<li>the descriptor's <code>base_url</code> equals the identity host.</li>
+</ul>
+<p>Either mismatch refuses the relay with a clear error. The user-facing
+fingerprint ceremony afterwards is unchanged — DNS has made the wrong
+relay refuse earlier and louder, not replaced the anchor.</p>
+<p>Lookups ride the platform's usual resolver; a web client, which has no
+raw DNS, resolves over DNS-over-HTTPS (a public JSON resolver is a
+valid means — it is untrusted routing exactly like the OS resolver).
+Results are cached for the DNS TTL, clamped client-side to between
+60 seconds and one hour.</p>
+<h3 id="133-out-of-scope-for-11">13.3 Out of scope for 1.1</h3>
+<p>Root-key rotation grace (a list of acceptable <code>root=</code> values), multiple
+endpoints per identity, and re-resolution on the descriptor-refresh
+cadence are Candida material. SVCB/HTTPS records (RFC 9460) are the
+carrier a future version may adopt — native port, ALPN, and ECH hints
+in a structured record — with the fingerprint in a service parameter;
+nothing in this section constrains that migration, and TXT remains
+valid alongside it. Clients MAY validate DNSSEC when their platform
+offers it; MUST NOT require it.</p>
+<h3 id="134-conformance">13.4 Conformance</h3>
+<p>The spt1_1 vector block carries the discovery parse cases: a forward
+record, a reverse record, and the malformed forms (missing version,
+bad <code>root=</code>, both roles present, malformed endpoint), each with the
+exact parse outcome. The wire has no vectors — DNS is environment.</p>
 <h2 id="appendix-a--normative-registries-spt11-additions">Appendix A — Normative registries (SPT/1.1 additions)</h2>
 <p>Frozen values live here when their section freezes; Draft entries carry the
 status of their section.</p>
@@ -1422,9 +1583,9 @@ BIP 39 document; credit the Bitcoin BIP-39 authors).</li>
 constant, both implementations): <code>produce front turtle firm rival still push install produce front turtle firm rival still push install produce front turtle firm rival still push infant</code>.</li>
 </ul>
 <h3 id="a4-reserved-registries">A.4 Reserved registries</h3>
-<p>The stream-resume labels and <code>QUOTA_GET</code> (op 25; renumbered from 23 when
-§8 claimed op 23 for <code>SYNC_PUT</code>) register here as §12 freezes. Codes are
-never reused.</p>
+<p>None remain open. The stream-resume labels and <code>QUOTA_GET</code> (op 25;
+renumbered from 23 when §8 claimed op 23 for <code>SYNC_PUT</code>) are registered in
+A.10. Codes are never reused.</p>
 <h3 id="a5-revocation-and-refresh-registries-5-6">A.5 Revocation and refresh registries (§5, §6)</h3>
 <table>
 <thead>
@@ -1443,12 +1604,17 @@ never reused.</p>
 <tr>
 <td>Status code (additive to frozen C.3, which ends at 27)</td>
 <td>28</td>
-<td><code>MANIFEST_EXPIRED</code> — the account's manifest has lapsed; only <code>MANIFEST_UPDATE</code> (and <code>LOOKUP</code>) accepted (§6.2)</td>
+<td><code>MANIFEST_EXPIRED</code> — the account's manifest has lapsed; <code>MANIFEST_UPDATE</code> is always accepted, <code>SEND</code>, prekey uploads and stream subscriptions are refused, every other authenticated operation MAY be (§6.2)</td>
+</tr>
+<tr>
+<td>Validity bound (§6.4)</td>
+<td>—</td>
+<td>a <code>MANIFEST_UPDATE</code> manifest's validity interval may not exceed 30 days, and must be non-empty</td>
 </tr>
 <tr>
 <td>Rate constant (§7.2)</td>
 <td>—</td>
-<td>30 last-resort letters per hour per target device</td>
+<td>30 last-resort offers per hour per target device, 100 per last-resort prekey</td>
 </tr>
 </tbody>
 </table>
@@ -1468,14 +1634,20 @@ never reused.</p>
 <td>last-resort flag (uint; absent/0 = ordinary one-time prekey, 1 = last-resort prekey)</td>
 </tr>
 <tr>
+<td><code>LOOKUP</code> device entry (additive to frozen C.2 op 2 device-entry labels 0–5)</td>
+<td>6</td>
+<td>the offered prekey is the last-resort prekey (uint 1; absent = ordinary one-time prekey)</td>
+</tr>
+<tr>
 <td>Peer message (additive to frozen C.5, labels 0–11)</td>
 <td>12</td>
 <td>last-resort disclosure (uint 1 = sealed to the recipient's flagged last-resort prekey)</td>
 </tr>
 </tbody>
 </table>
-<p>Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
-(§7.4).</p>
+<p>Lifecycle constants: the device rotates after 24 hours; the relay stops
+offering the key after 100 offers or 30 offers in any hour (§7.2, §7.4);
+a flagged record's validity may not exceed the one-time prekey maximum.</p>
 <h3 id="a7-sync-registries-8">A.7 Sync registries (§8)</h3>
 <table>
 <thead>
@@ -1600,6 +1772,31 @@ octets for letters and at the chunk size for attachment last chunks.</p>
 </table>
 <p>The resume token's minting (HMAC construction, 600-second TTL) is
 relay-internal; clients treat the token as opaque.</p>
+<h3 id="a11-dns-discovery-13">A.11 DNS discovery (§13)</h3>
+<table>
+<thead>
+<tr>
+<th>Registry</th>
+<th>Entry</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DNS TXT name</td>
+<td><code>_spt1.&lt;identity-host&gt;</code></td>
+<td>The forward record: <code>v=spt1 root=&lt;hex&gt; endpoint=&lt;origin&gt;</code> (§13.1).</td>
+</tr>
+<tr>
+<td>DNS TXT name</td>
+<td><code>_spt1.&lt;endpoint-host&gt;</code></td>
+<td>The reverse record: <code>v=spt1 root=&lt;hex&gt; serves=&lt;identity-host&gt; [label=&lt;name&gt;]</code> (§13.1).</td>
+</tr>
+</tbody>
+</table>
+<p>No capability code: discovery is additive and its absence is the 1.0
+behaviour. The records are published in the operator's DNS zone; the
+relay never reads or serves them.</p>
 </main>
 <footer class="site-foot">
   <div class="wrap">
