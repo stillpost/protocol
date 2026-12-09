@@ -698,7 +698,7 @@ older than the window.
 | Blob cap | 524288 octets (matches the §4.7 container budget plus margin) |
 | Retained generations | 16 (8 MiB worst case per account) |
 | Retention | until account deletion; no TTL |
-| Quota | generations count toward the account's storage quota (§24) |
+| Quota | the 16-generation window bounds slot storage at 8 MiB per account; a relay MAY also count it toward the storage quota (§24) |
 
 Deletion of the account removes the slot; the contents are gone by design
 and are not recoverable afterwards (§17.3).
