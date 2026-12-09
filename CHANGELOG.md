@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- SPT/1.1 pre-freeze audit corrections to `SPECIFICATION-1.1.md`: §11.1
+  no longer calls operations 9/10 unassigned (they are `PROFILE_PUBLISH`
+  and `PROFILE_AVATAR`) and states the frozen retirements correctly
+  (content types 3/4, operation 8, `REGISTER` labels 6/7); §11.2
+  cross-references fixed and prekey-record label 6 added; §9.4 splits on
+  the first `@` like §9.1; §7 now decides last-resort at `LOOKUP` (no
+  `SEND` flag), registers `LOOKUP` device-entry label 6, counts offers
+  not letters, and makes the receiver's notice depend on its own prekey
+  rather than the sender's label 12; capability 2 covers §5–§7; §6.4
+  refuses empty/lapsed/over-30-day sets; §5.1 lets `DEVICE_ADD` proceed
+  past a revoked device and requires `MANIFEST_UPDATE`/`DEVICE_ADD` to be
+  serial; §13.2 step 3 requires the identity domain's forward record.
+- §7.2: last-resort offers are counted per requesting account (repeat lookups by one account count once within the hour).
+- §8.2: `SYNC_PUT` generation bounded (≤ 2^32 − 1 and ≤ 16 above the stored highest), so one write cannot make the slot unwritable.
+- Core: `open_peer` reports `opened_last_resort` and ORs it into
+  `last_resort` (§7.3); a flagged prekey is never consumed.
+
 - 0.3.1: crate renamed `stillpost` (was `stillpost-core`; that 0.3.0
   upload is yanked). Protocol edition constants: `SPT_PROTOCOL`,
   `SPT_ERRATA` (3), `SPT_MINOR` (1).

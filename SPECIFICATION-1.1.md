@@ -100,7 +100,7 @@ reused; a retired code remains reserved forever.
 | Code | Name | Meaning |
 |---|---|---|
 | 1 | `NOTE_TO_SELF_SYNC` | The relay offers the Note-to-Self sync service (§8). |
-| 2 | `DEVICE_REVOCATION` | The relay enforces device revocation (§5): it accepts root-signed manifest updates, rejects routing to revoked devices, and honours the re-registration epoch tombstone. |
+| 2 | `DEVICE_REVOCATION` | The relay implements §5–§7: it enforces device revocation (accepts root-signed manifest updates, rejects routing to revoked devices, honours the re-registration epoch tombstone), applies manifest refresh and expiry gating (§6), and offers and caps last-resort prekeys (§7). |
 | 3 | `PRIMARY_RELAY` | The relay accepts and honours the primary-relay designation (§9). |
 
 ### 2.2 Advertisement rules
@@ -414,6 +414,13 @@ edit, or merge manifests itself, and MUST NOT accept a partial set of
 active devices: the operation carries every active device's manifest or
 none of them. Delta updates are out of scope for this version.
 
+A revoked device does not block `DEVICE_ADD`: the replacement for a
+compromised device joins through the ordinary §17.1 flow at the next epoch,
+while the revoked device keeps the status and manifest the relay stored for
+it. A relay MUST process `MANIFEST_UPDATE` and `DEVICE_ADD` for one account
+serially, so that the epoch check, the coverage check and the stores of each
+are one atomic step.
+
 A manifest update may combine refresh (§6) with revocation in one epoch: an
 epoch that changes only validity values is a refresh; an epoch that changes
 statuses is a revocation or expiry; both are the same operation.
@@ -536,7 +543,9 @@ device's certificate is currently trusted for new traffic.
 
 The frozen text's "seven days RECOMMENDED" (§5.7) is untouched. This
 version adds one bound: a relay MUST reject a `MANIFEST_UPDATE` whose
-self-declared validity interval exceeds 30 days. Together with §6.3's
+self-declared validity interval exceeds 30 days, is empty, or has already
+lapsed (a set that could not un-expire the account is not a refresh).
+Together with §6.3's
 cadence this formally retires the 1.0 client's practical drift, in which a
 client published 30-day manifests while the frozen text recommended 7.
 
@@ -566,32 +575,53 @@ ML-KEM-1024 prekey:
 
 ### 7.2 Relay-enforced gating
 
-The relay, not the sender, decides when last-resort delivery happens:
+The relay, not the sender, decides when last-resort delivery happens, and
+it decides at bundle assembly — when it answers a `LOOKUP` (frozen C.2
+op 2) — because that is where a prekey is handed out:
 
-1. A `SEND` targeting a device with unreserved one-time prekeys behaves
+1. A `LOOKUP` for a device that has unreserved one-time prekeys behaves
    exactly as before: the relay reserves one, no flag involved.
 2. When zero unreserved one-time prekeys exist for the target device, the
-   relay atomically reserves the device's last-resort prekey instead. A
-   letter sealed to it is delivered like any other, marked by the sender
-   with the disclosure label (§7.3).
-3. The sender's client flow is unchanged in the normal case. A sender that
-   still fails with `PREKEYS_EXHAUSTED` (a relay without this section, or
-   a device that published no last-resort key) retries once with the
-   last-resort flag set; the relay re-checks the pool server-side before
-   honouring it, so a sender cannot force the reduced-secrecy path while a
-   one-time prekey exists.
-4. Last-resort deliveries are rate-capped per target device: at most 30
-   letters per hour per target (Appendix A.6). The cap protects the
-   recipient's forward secrecy from becoming a permanent mode of operation.
+   relay offers the device's last-resort prekey instead, in the same
+   device-entry fields, with the entry marked as last-resort (device-entry
+   label 6 = 1, Appendix A.6; absent means an ordinary one-time prekey).
+   Unlike a
+   one-time prekey it is not consumed: it is shared by every sender it is
+   offered to until it is rotated. A letter sealed to it is delivered like
+   any other, marked by the sender with the disclosure label (§7.3).
+3. There is no `SEND` flag and no sender request for the reduced path: a
+   sender can only use the last-resort prekey if the relay offered it, so
+   a sender cannot force the reduced-secrecy path while a one-time prekey
+   exists. A device that published no last-resort prekey, or a relay
+   without this section, yields the frozen outcome: no prekey is offered
+   and the letter stays queued with the sender (`PREKEYS_EXHAUSTED`).
+4. Offers are capped per target device: at most 30 per hour, and at most
+   100 over the life of one last-resort prekey (Appendix A.6). The relay
+   counts offers, not letters, because the offer is the event it can
+   observe, and counts them per requesting account: a requester that was
+   already offered the key within the hour is served the same offer
+   without it counting again, so repeated lookups by one account cannot
+   burn the caps (the cap bounds how many distinct senders can use the
+   reduced path, and an attacker needs that many accounts to exhaust it).
+   Past either cap the relay offers
+   no prekey and the frozen outcome applies until the device publishes a
+   replacement. The relay MUST NOT offer a last-resort prekey whose
+   validity has lapsed. The caps protect the recipient's forward secrecy
+   from becoming a permanent mode of operation.
 
 ### 7.3 Disclosure
 
 A sender that seals a letter to a flagged last-resort prekey sets peer label
-12 (Appendix A.6) on the inner payload. A receiver MUST show that letter
-with a reduced-forward-secrecy notice — the sender had no one-time prekey
-of ours to burn; this letter is readable by whoever holds this device's
-last-resort key for its validity window. There is no silent path to this
-state: no flag, no notice, no exception.
+12 (Appendix A.6) on the inner payload. The label is the sender's
+statement and is therefore not what the recipient relies on: a receiver
+MUST show a letter with a reduced-forward-secrecy notice whenever the
+prekey it was opened with is the device's own last-resort prekey (the
+device knows which of its prekeys that is, and the envelope names the
+prekey used), and also when label 12 is present. A sender that omits the
+label cannot suppress the notice. The notice says: the sender had no
+one-time prekey of ours to burn; this letter is readable by whoever holds
+this device's last-resort key for its validity window. There is no silent
+path to this state: no flag, no notice, no exception.
 
 Appendix A's honesty table gains the row: last-resort delivery trades one
 bounded window of forward secrecy for guaranteed delivery, disclosed per
@@ -599,8 +629,15 @@ letter, capped, and rotated.
 
 ### 7.4 Rotation and lifecycle
 
-- A device rotates its last-resort prekey after 24 hours or 100 reuses,
-  whichever comes first. The relay tracks reuse counts.
+- A device rotates its last-resort prekey after 24 hours (its validity
+  interval) or 100 offers (§7.2), whichever comes first. The relay tracks
+  offer counts and stops offering the key at either bound, so a device that
+  is offline at the bound simply stops being reachable by the reduced path
+  until it returns and publishes a replacement.
+- A relay replaces a device's last-resort prekey when it receives a new
+  flagged record for that device through `PREKEY_UPLOAD`; one-time pool
+  uploads leave it untouched. At most one last-resort prekey per device is
+  held.
 - An old last-resort private key is retained on the device until the
   retention window of letters sealed to it closes, then destroyed exactly
   like a consumed one-time prekey's key.
@@ -615,7 +652,9 @@ letter, capped, and rotated.
 
 During a reuse window, every letter sealed to the current last-resort
 prekey is decryptable by whoever captures the device and its keys — bounded
-at 24 hours and 100 letters, and disclosed on every such letter. This is a
+by the device's 24-hour rotation and the relay's 100-offer cap, with the
+relay refusing any flagged record whose validity exceeds the one-time
+prekey maximum of frozen §13.1, and disclosed on every such letter. This is a
 strict improvement over the frozen outcome, in which those letters are not
 delivered at all; it is strictly weaker than the normal path, which is why
 it is gated, capped, flagged, and rotated. The frozen §13.4 statement is
@@ -668,6 +707,14 @@ Request body:
   at a higher generation. A relay MUST NOT overwrite the current generation
   with a lower-numbered or divergent write.
 - A blob above the size cap is `INVALID_ENVELOPE`.
+- A generation above 2^32 − 1, or more than 16 (the window) above the stored
+  highest generation, is `INVALID_ENVELOPE` and changes nothing. Without
+  this bound a single write at a huge generation would leave every honest
+  write at or below it, permanently `SYNC_CONFLICT`; with it an honest
+  client can always continue from the slot's current state (§8.4's "next
+  free generation" is always within reach, and a client a full window
+  behind catches up in one write). An empty slot accepts any generation up
+  to the absolute cap.
 
 `SYNC_PUT` counts against the send rate limit (§24).
 
@@ -889,7 +936,7 @@ The `spt1_1` vector block MUST gain, from both implementations:
   an over-length value, and a control character — each refused by a
   relay advertising capability 3 under frozen §31.6 rules.
 - A reader-side fixture: the parsed server id and host for the accepted
-  value (the split on the last `@`).
+  value (the split on the first `@`, §9.1).
 
 ## 10. Metadata padding
 
@@ -981,10 +1028,14 @@ MUST treat them as reserved and refuse them deterministically.
 
 | Registry | Code | Retired name | Note |
 |---|---|---|---|
-| Content type (C.4) | 3 | CALL_KEY | superseded by the call-signal content type (C.4 type 8) |
-| Content type (C.4) | 4 | VOICE_NOTE_1 | replaced by the attachment content type with a media type |
-| Operation (§12.2) | 8, 9, 10 | (unassigned gap) | reserved gap between the core and extended operations |
-| Control label (§15.1 of 1.0) | 6, 7 | WEBAUTHN_ATTESTATION, WEBAUTHN_CLIENT_DATA | the retired WebAuthn enrolment bodies |
+| Content type (frozen C.4) | 3 | (retired voice-note type) | superseded by `ATTACHMENT` (type 2, frozen §14.8) |
+| Content type (frozen C.4) | 4 | (retired call-key type) | superseded by the call signalling of frozen §16.7 |
+| Operation (frozen C.2) | 8 | (retired passkey assertion) | never reused |
+| `REGISTER` body label (frozen C.2) | 6, 7 | (retired WebAuthn enrolment bodies) | never reused |
+
+These rows restate retirements the frozen text already makes; they add no
+new retirement. Operations 9 (`PROFILE_PUBLISH`) and 10 (`PROFILE_AVATAR`)
+are assigned in frozen C.2 and are NOT retired.
 
 ### 11.2 The complete 1.1 registry delta
 
@@ -996,15 +1047,17 @@ the section that defines its semantics.
 
 The 1.1 delta, in full:
 
-- Operation 22 MANIFEST_UPDATE; 23 SYNC_PUT; 24 SYNC_GET; 25 QUOTA_GET
-  (§12.2).
-- Status 28 MANIFEST_EXPIRED; 29 SYNC_CONFLICT; 30 SYNC_NOT_FOUND.
+- Operation 22 MANIFEST_UPDATE (§5.1); 23 SYNC_PUT (§8.2); 24 SYNC_GET
+  (§8.3); 25 QUOTA_GET (§12.2).
+- Status 28 MANIFEST_EXPIRED (§6.2); 29 SYNC_CONFLICT; 30 SYNC_NOT_FOUND
+  (§8).
 - Descriptor label 12 CAPABILITIES (§2.1) and capability codes 1-3.
-- Peer-content label 12 LAST_RESORT (§7.2) and label 13 PADDING (§10.2).
+- Prekey-record label 6 LAST_RESORT flag (§7.1).
+- Peer-content label 12 LAST_RESORT (§7.3) and label 13 PADDING (§10.2).
 - Attachment manifest label 19 PADDED_SIZE (§10.3).
-- Profile key `relay.primary` (§9.2, registered as a well-known §31.5
+- Profile key `relay.primary` (§9.1, registered as a well-known §31.5
   extension key in A.8).
-- The REGISTER minimum-epoch disclosure body (§4.5) and the sync
+- The REGISTER minimum-epoch disclosure body (§8.7) and the sync
   constants (§8: one slot, 16 generations, 524288-octet blob cap).
 - The three relay-service shapes of §12 (SUBSCRIBE resume token,
   QUOTA_GET body, RATE_LIMITED body).
@@ -1129,7 +1182,12 @@ The keys:
 - `label=` — an optional display name, at most 64 characters, present
   only in the reverse record. A client shows it only after the
   descriptor's server id has matched `root=`; a spoofed label never
-  reaches the user unverified.
+  reaches the user unverified. Characters are printable ASCII
+  (0x21–0x7E) only: any other character makes the record malformed and
+  ignored, so implementations never disagree about Unicode. The scheme
+  of `endpoint=` is compared ASCII case-insensitively for the same
+  reason — a non-ASCII look-alike (`httpſ`, a fullwidth `ｈ`) is not
+  `https`.
 
 A record carrying both `endpoint=` and `serves=` is malformed and
 ignored, as is a record with any malformed pair (unknown keys are
@@ -1155,7 +1213,16 @@ When a client is given a host `H` to add as a relay, it queries
    H directly, and the record's `serves=` becomes the address domain:
    accounts created there are `user@<serves>`, never
    `user@H`. It then queries the forward record at the `serves=` host
-   and requires the same agreement in the other direction.
+   and requires the same agreement in the other direction. Here the
+   forward record is REQUIRED, not merely checked when present: it is the
+   identity domain's own statement that this endpoint is theirs, and
+   without it anyone could publish a reverse record claiming to serve a
+   domain they do not control. A missing, unparseable or non-matching
+   forward record refuses the discovered connection exactly like a
+   disagreement (step 4). (In step 2 the reverse record is the endpoint
+   operator's consent and its absence is tolerated: the identity-domain
+   owner is entitled to point their own domain anywhere, and the
+   descriptor and fingerprint checks below still apply.)
 4. **Disagreement** — if both records are present and disagree (on the
    host pair or on `root=`), the client refuses the discovered
    connection with a clear error rather than falling back silently:
@@ -1236,27 +1303,30 @@ status of their section.
 
 ### A.4 Reserved registries
 
-The stream-resume labels and `QUOTA_GET` (op 25; renumbered from 23 when
-§8 claimed op 23 for `SYNC_PUT`) register here as §12 freezes. Codes are
-never reused.
+None remain open. The stream-resume labels and `QUOTA_GET` (op 25;
+renumbered from 23 when §8 claimed op 23 for `SYNC_PUT`) are registered in
+A.10. Codes are never reused.
 
 ### A.5 Revocation and refresh registries (§5, §6)
 
 | Registry | Entry | Value |
 |---|---|---|
 | Operation (additive to frozen C.2) | 22 | `MANIFEST_UPDATE` — request `0` array of manifest COSE (one per device, same epoch); response `0` dropped (uint, queued envelopes discarded on this relay) |
-| Status code (additive to frozen C.3, which ends at 27) | 28 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; only `MANIFEST_UPDATE` (and `LOOKUP`) accepted (§6.2) |
-| Rate constant (§7.2) | — | 30 last-resort letters per hour per target device |
+| Status code (additive to frozen C.3, which ends at 27) | 28 | `MANIFEST_EXPIRED` — the account's manifest has lapsed; `MANIFEST_UPDATE` is always accepted, `SEND`, prekey uploads and stream subscriptions are refused, every other authenticated operation MAY be (§6.2) |
+| Validity bound (§6.4) | — | a `MANIFEST_UPDATE` manifest's validity interval may not exceed 30 days, and must be non-empty |
+| Rate constant (§7.2) | — | 30 last-resort offers per hour per target device, 100 per last-resort prekey |
 
 ### A.6 Last-resort labels (§7)
 
 | Registry | Label | Meaning |
 |---|---|---|
 | Prekey record (additive to the frozen prekey-record COSE labels 0–5) | 6 | last-resort flag (uint; absent/0 = ordinary one-time prekey, 1 = last-resort prekey) |
+| `LOOKUP` device entry (additive to frozen C.2 op 2 device-entry labels 0–5) | 6 | the offered prekey is the last-resort prekey (uint 1; absent = ordinary one-time prekey) |
 | Peer message (additive to frozen C.5, labels 0–11) | 12 | last-resort disclosure (uint 1 = sealed to the recipient's flagged last-resort prekey) |
 
-Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
-(§7.4).
+Lifecycle constants: the device rotates after 24 hours; the relay stops
+offering the key after 100 offers or 30 offers in any hour (§7.2, §7.4);
+a flagged record's validity may not exceed the one-time prekey maximum.
 
 ### A.7 Sync registries (§8)
 
@@ -1267,7 +1337,7 @@ Lifecycle constants: rotate after 24 hours or 100 reuses, whichever first
 | Status code (additive to frozen C.3, which ends at 27; 28 is §5's `MANIFEST_EXPIRED`) | 29 | `SYNC_CONFLICT` — a write at or below the current generation with different bytes (§8.2) |
 | Status code (additive) | 30 | `SYNC_NOT_FOUND` — empty slot or requested generation outside the retained window (§8.3) |
 | `REGISTER` failure body (§8.7) | 0 | minimum acceptable manifest epoch (uint); disclosed only after the manifest verifies against the account root |
-| Constants (§8) | — | blob cap 524288 octets; retained generations 16; retention until account deletion; `SYNC_PUT` on the send rate limit, `SYNC_GET` on the control rate limit; §6.2 expiry gate applies |
+| Constants (§8) | — | blob cap 524288 octets; retained generations 16; generation at most 2^32 − 1 and at most 16 above the stored highest (`INVALID_ENVELOPE` otherwise); retention until account deletion; `SYNC_PUT` on the send rate limit, `SYNC_GET` on the control rate limit; §6.2 expiry gate applies |
 
 Codes are never reused. A future blob format for the slot registers here
 before any client may send it (§8.1).
