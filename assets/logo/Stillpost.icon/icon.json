@@ -6,13 +6,13 @@
     {
       "appearance": "dark",
       "value": {
-        "solid": "srgb:0.07843,0.08235,0.16863,1.00000"
+        "solid": "srgb:0.20000,0.27000,0.58000,1.00000"
       }
     },
     {
       "appearance": "tinted",
       "value": {
-        "solid": "gray:0.28000,1.00000"
+        "solid": "gray:0.45000,1.00000"
       }
     }
   ],
@@ -36,8 +36,8 @@
         }
       ],
       "shadow": {
-        "kind": "none",
-        "opacity": 0
+        "kind": "neutral",
+        "opacity": 0.25
       },
       "translucency": {
         "enabled": false,
