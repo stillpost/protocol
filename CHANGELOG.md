@@ -2,15 +2,32 @@
 
 ## Unreleased
 
-- SPT/1.1 groundwork (the Boletus continuation, drafted in
-  `SPECIFICATION-1.1.md`):
-  - State-version ladder: a vault written by a newer minor is refused
-    loudly, not silently reinterpreted; an older minor migrates silently.
-  - Capability-code conformance vectors (relay advertises; client
-    matches) in both Go and Rust.
-  - SPT-012 backup container: SPBC envelope, 24-word recovery phrase
-    (BIP-39, vendored under `src/wordlist/`), dual KDF profiles, and
-    cross-implementation conformance vectors.
+- §9 Primary relay draft (`SPECIFICATION-1.1.md`): the `relay.primary`
+  profile key registered (Appendix A.8), capability 3 semantics —
+  spec text only, no code yet.
+
+## 0.3.0 — 2026-12-09
+
+SPT/1.1 (Boletus) through Slice 3, as a crate tag. The specification
+side of this window is tagged separately: v1.0.0 is the frozen SPT/1
+specification and v1.0.1–v1.0.3 its errata releases — specification
+tags, not crate releases.
+
+- SPT/1.1 §8 Note-to-Self sync: `SYNC_PUT` (op 23) and `SYNC_GET`
+  (op 24), statuses `SYNC_CONFLICT` (29) and `SYNC_NOT_FOUND` (30),
+  one sync slot per account with a 16-generation window, blob cap
+  524288 octets; `QUOTA_GET` renumbered to 25. The defined slot format
+  is the §4.2 backup container (seed profile).
+- §5–§7 device revocation: `MANIFEST_UPDATE` (op 22), `MANIFEST_EXPIRED`
+  (28), last-resort prekeys, the epoch tombstone; manifest sets must
+  cover active devices and carry revoked/expired devices forward.
+- §4 SPT-012 backup container: SPBC envelope, 24-word recovery phrase
+  (BIP-39, vendored under `src/wordlist/`), dual KDF profiles.
+- §1–§2 capability framework: descriptor capability codes and
+  conformance vectors (relay advertises; client matches) in both Go
+  and Rust.
+- State-version ladder: a vault written by a newer minor is refused
+  loudly, not silently reinterpreted; an older minor migrates silently.
 - Errata to the frozen 1.0 specification (all align prose with the
   reference implementation; nothing parses differently):
   - Appendix C.5 identifier lengths (conversation and account IDs are
@@ -23,16 +40,20 @@
     matches the freeze statement.
 - Hardening: group-member control-character and bidi validation;
   delete-log redaction; IPv6 /64 rate-limit keying; security headers.
+- `manifest_info` exposes signing/encryption fingerprints and
+  `created_at`; `manifest()` accepts an epoch override for recovery
+  re-registration; `decode_response` surfaces the REGISTER min-epoch
+  body on `AUTHORIZATION_FAILED`.
 
-## 0.2.1
+## 0.2.1 — 2026-12-03
 
 - `new_message_id` op and shared message IDs: one letter, one ID across
   every device seal, so mirrors dedupe correctly.
 - Replies (`reply_to`) surfaced end to end.
 
-## 0.1.0
+## 0.2.0
 
-First public reference implementation of SPT/1.
+The complete first implementation of SPT/1.
 
 - Post-quantum end-to-end encrypted letters (ML-KEM-1024, ML-DSA-87, CMS)
 - Chosen handles and private addresses; profiles; groups (sender keys)
@@ -40,3 +61,9 @@ First public reference implementation of SPT/1.
   and manifest; resumable; streaming playback
 - One-to-one and group calls (mesh of up to 8), SFrame-encrypted media
 - Conformance vectors verified in both Go and Rust
+
+## 0.1.0
+
+The SPT/1 core in Rust, with cross-implementation conformance against
+the Go reference (descriptor, control-framing and handle-probe
+vectors) — the Phase 0 exit gate.
