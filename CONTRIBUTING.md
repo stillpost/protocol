@@ -67,17 +67,13 @@ exception:
 
 - `stillpost` — this repo: the wire and crypto. CBOR, COSE, CMS,
   envelopes, prekeys, conformance. It knows nothing about queues or UI.
-- `stillpost-client-core` — the [client-core](https://github.com/stillpost/client-core)
-  repo: media/SFrame helpers, QR, the C FFI surface. Transitional
-  scaffolding: when Candida arrives, its contents move into
-  `stillpost-client` and the crate is deprecated.
-- `stillpost-client` — reserved for Candida: the programmatic client
-  framework. A normal library to interact and work with the Stillpost
-  protocol against any relay — sessions, queues, sync, prekey upkeep,
-  sending and receiving — with no UI and no hosting. Hosting is not its
-  job (a relay speaks the protocol, it does not run a client), though a
-  relay itself may embed it: to act as a client, for self-tests, or for
-  handshakes and exchanges.
+- `pamp` — this repo: the pure PAMP implementation. Types, key
+  schedule, and ratchet. No I/O, no async, no networking.
+- `stillpost-client` — the [client](https://github.com/stillpost/client)
+  repo: the complete PAMP client as a library. Sessions, storage, sync,
+  relay transport, calls, and QR, with no UI. A front end adds only its
+  own platform pieces. The SPT/1 `client-core` is archived; older
+  clients can keep using it.
 - Release notes are **changelog-style**: they mirror the `vX.Y.Z`
   section of `CHANGELOG.md`, not GitHub's auto-generated commit list.
 - `CHANGELOG.md` in every repo follows the same shape: `## Unreleased`,

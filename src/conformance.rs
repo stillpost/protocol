@@ -1,5 +1,4 @@
-//! SPT/1 cross-implementation fixtures (product plan §10, Phase 0 exit
-//! gate). Same JSON schema as the Go `conformance` package; see that
+//! SPT/1 cross-implementation fixtures (conformance gate). Same JSON schema as the Go `conformance` package; see that
 //! package for the field list. Each implementation generates a file and
 //! verifies the other's.
 

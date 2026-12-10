@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Regenerates both SPT/1 fixture files, then has each implementation verify
-# both (product plan §10 Phase 0 exit gate). Expects the relay repository
+# both (conformance gate). Expects the relay repository
 # checked out beside this one; the Go fixtures regenerate into the relay's
 # own testvectors, the Rust fixtures into this one.
 set -eu

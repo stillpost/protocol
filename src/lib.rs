@@ -1,9 +1,9 @@
 //! Stillpost protocol core (SPT/1).
 //!
 //! The shared implementation of the wire format and cryptographic profile
-//! used by every Stillpost client (product plan §6.2). It is the second,
+//! used by every Stillpost client (the architecture). It is the second,
 //! independent implementation that the Go relay is cross-verified against
-//! (plan §10 Phase 0 exit gate). It has no I/O and no platform
+//! (conformance gate). It has no I/O and no platform
 //! dependencies beyond a CSPRNG, so it builds for native targets and WASM.
 //!
 //! # Protocol edition
