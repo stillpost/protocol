@@ -10,6 +10,7 @@ pub mod envelope;
 pub mod error;
 pub mod identity;
 pub mod locator;
+pub mod phrase;
 pub mod relay;
 pub mod rooms;
 pub mod session;

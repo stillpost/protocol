@@ -438,16 +438,25 @@ fn combiner(ss_ml: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 64] {
 
 /// Encapsulates to an intro key: `(shared secret, ciphertext)`.
 pub fn kem_encapsulate(pk: &KemPublicKey) -> Result<([u8; 64], Vec<u8>)> {
+    kem_encapsulate_with(pk, &random::<32>()?, &random::<56>()?)
+}
+
+/// Encapsulates with caller-supplied randomness, for test vectors.
+///
+/// `m` is the ML-KEM message and `eph_x` is the X448 ephemeral seed.
+pub fn kem_encapsulate_with(
+    pk: &KemPublicKey,
+    m: &[u8; 32],
+    eph_x: &[u8; 56],
+) -> Result<([u8; 64], Vec<u8>)> {
     let ml_pk: EncapsulationKey<MlKem1024> = EncapsulationKey::new(
         &ml_kem::kem::Key::<EncapsulationKey<MlKem1024>>::try_from(pk.ml.as_slice())
             .map_err(|_| Error::new("crypto: bad ML-KEM key length"))?,
     )
     .map_err(|_| Error::new("crypto: bad ML-KEM public key"))?;
-    let mut m = [0u8; 32];
-    getrandom::fill(&mut m).map_err(|e| Error::new(format!("crypto: CSPRNG failure: {e}")))?;
-    let (ct_ml, ss_ml) = ml_pk.encapsulate_deterministic(&ml_kem::B32::from(m));
+    let (ct_ml, ss_ml) = ml_pk.encapsulate_deterministic(&ml_kem::B32::from(*m));
 
-    let eph = x448::StaticSecret::from(random::<56>()?);
+    let eph = x448::StaticSecret::from(*eph_x);
     let ct_x = x448::PublicKey::from(&eph);
     let ss_x = eph.diffie_hellman(
         &x448::PublicKey::from_bytes(&pk.x).ok_or_else(|| Error::new("crypto: bad X448 key"))?,
@@ -528,6 +537,49 @@ mod tests {
         let again = KemSecretKey::from_seed(&kem_sk.to_seed()).unwrap();
         let (ss, ct) = kem_encapsulate(&kem_pk).unwrap();
         assert_eq!(kem_decapsulate(&again, &ct).unwrap(), ss);
+    }
+
+    // Known-answer vectors. Seeds are fixed byte runs; the hashes are
+    // SHA-512 over the full public key and signature or ciphertext.
+    const SIG_PK_HASH: &str = "05401472a505cf60d690edd6352d684fdbe4d7bc372bbe8c3791b4e5059c1b4357c9f1a51c9f119c2b976a8e758b920b39c413ba89a7421422a33a5f107ee5e5";
+    const SIG_HASH: &str = "65ae3c470c8fe651c10bdbfad48e122f53c4fd560210adeaf92b83fdcf0a86731e0bb15be9fe784b657eb23afa2cb7ff2d54b6a8ca026c4db30519ffb1d74555";
+    const KEM_PK_HASH: &str = "85dcde6a60d36d355e888a3f9876f9bdf5345905d584cb95a4f42b00420c3938ee496740bd4a3ba69c60a46f26d0fbf9c252a522a085e1c70c39db0676295d03";
+    const KEM_CT_HASH: &str = "79e2830da7b413ea186641593e0448e49087f377fe3e11453c08bb4c5d95e871adc122631c8f771a1f81e300e0d411458f0f4bd3b13e2456dfeb5115aee911f6";
+    const KEM_SS: &str = "5829762e3598910d0e0fa61b7b5aa91ab4b0dc2390c532e5be53395212b200ed47b5a50b35ab43ab33ae4b41718e722c9ce4816d5c543f36f2abb5c462338271";
+
+    #[test]
+    fn hybrid_signature_known_answer() {
+        let seed: Vec<u8> = (1..=89u8).collect();
+        let sk = DeviceSigSecretKey::from_seed(&seed).unwrap();
+        let pk = sk.public();
+        let msg = b"pamp test vector";
+        let sig = device_sign(&sk, msg);
+        assert_eq!(hex(&Sha512::digest(pk.to_bytes())), SIG_PK_HASH);
+        assert_eq!(hex(&Sha512::digest(&sig)), SIG_HASH);
+        device_verify(&pk, msg, &sig).unwrap();
+        assert!(device_verify(&pk, b"pamp test vector!", &sig).is_err());
+        let mut bad = sig.clone();
+        bad[0] ^= 1;
+        assert!(device_verify(&pk, msg, &bad).is_err());
+    }
+
+    #[test]
+    fn hybrid_kem_known_answer() {
+        let seed: Vec<u8> = (1..=120u8).collect();
+        let sk = KemSecretKey::from_seed(&seed).unwrap();
+        let pk = sk.public();
+        assert_eq!(hex(&Sha512::digest(pk.to_bytes())), KEM_PK_HASH);
+        let (ss, ct) = kem_encapsulate_with(&pk, &[7u8; 32], &[9u8; 56]).unwrap();
+        assert_eq!(hex(&Sha512::digest(&ct)), KEM_CT_HASH);
+        assert_eq!(hex(&ss), KEM_SS);
+        assert_eq!(kem_decapsulate(&sk, &ct).unwrap(), ss);
+        let mut bad = ct.clone();
+        bad[100] ^= 1;
+        assert_ne!(kem_decapsulate(&sk, &bad).unwrap(), ss);
+    }
+
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     #[test]
