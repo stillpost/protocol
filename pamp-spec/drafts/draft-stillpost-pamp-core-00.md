@@ -77,11 +77,14 @@ the core and does not change it.
 
 ## Root keys
 
-An account has one root key pair. The signature component is Ed448
-({{RFC8032}}) and the KEM component is ML-KEM-1024 ({{FIPS203}}). The
-root private key exists only when the recovery phrase is entered: at
-setup, at recovery, or for a rare administrative action. A device does not
-hold it between these events (DEV-2).
+An account has one root key. The signature component is hybrid: ML-DSA-87
+({{FIPS204}}) plus Ed448 ({{RFC8032}}), combined in that order as a
+composite signature under the PAMP COSE profile, so a quantum adversary
+cannot forge a roster, a locator or a revocation. The KEM component is
+ML-KEM-1024 ({{FIPS203}}). The root private key exists only when the
+recovery phrase is entered: at setup, at recovery, or for a rare
+administrative action. A device does not hold it between these events
+(DEV-2).
 
 The root public key identifies the account. The account identifier is the
 32-byte output of SHA-512 over the domain label

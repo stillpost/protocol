@@ -7,7 +7,7 @@
 
 use sha2::{Digest, Sha256};
 
-use crate::crypto::{ED448_PUB_SIZE, RootSecretKey};
+use crate::crypto::RootSecretKey;
 use crate::{Error, Result};
 
 /// The fixed English word list (2048 words).
@@ -18,7 +18,7 @@ const CHECKSUM_BITS: usize = 8;
 const WORD_BITS: usize = 11;
 const WORDS_PER_PHRASE: usize = 24;
 const ROOT_DERIVE_SALT: &[u8] = b"pamp/root-derive/1";
-const ROOT_DERIVE_LEN: usize = ED448_PUB_SIZE + 64;
+const ROOT_DERIVE_LEN: usize = 57 + 32 + 64;
 
 fn words() -> Result<Vec<&'static str>> {
     let list: Vec<&'static str> = WORDLIST.lines().filter(|w| !w.is_empty()).collect();

@@ -27,10 +27,13 @@ pub const MLKEM1024_PUB_SIZE: usize = 1568;
 pub const MLDSA87_PUB_SIZE: usize = 2592;
 pub const MLDSA87_SIG_SIZE: usize = 4627;
 
-pub const ROOT_SIG_PK_SIZE: usize = ED448_PUB_SIZE + MLKEM1024_PUB_SIZE;
-pub const DEVICE_SIG_PK_SIZE: usize = ED448_PUB_SIZE + MLDSA87_PUB_SIZE;
+// Composite order follows RFC 10073 and cddl/crypto.cddl: the PQ half
+// first, then the traditional half.
+pub const ROOT_SIG_PK_SIZE: usize = MLDSA87_PUB_SIZE + ED448_PUB_SIZE;
+pub const ROOT_PK_SIZE: usize = ROOT_SIG_PK_SIZE + MLKEM1024_PUB_SIZE;
+pub const DEVICE_SIG_PK_SIZE: usize = MLDSA87_PUB_SIZE + ED448_PUB_SIZE;
 pub const DEVICE_KEM_PK_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
-pub const HYBRID_SIG_SIZE: usize = ED448_SIG_SIZE + MLDSA87_SIG_SIZE;
+pub const HYBRID_SIG_SIZE: usize = MLDSA87_SIG_SIZE + ED448_SIG_SIZE;
 pub const HYBRID_KEM_CT_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
 
 fn random<const N: usize>() -> Result<[u8; N]> {
@@ -66,17 +69,21 @@ fn ed_verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
 // Root keys
 // ---------------------------------------------------------------------------
 
+/// The root key signs with both halves: ML-DSA-87 and Ed448.
 pub struct RootSecretKey {
     ed: EdSigningKey,
+    ml: MlSigningKey<MlDsa87>,
     kem: DecapsulationKey<MlKem1024>,
     seed_ed: [u8; ED448_PUB_SIZE],
+    seed_ml: [u8; 32],
     seed_kem: [u8; 64],
 }
 
 impl RootSecretKey {
     pub fn to_seed(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(ED448_PUB_SIZE + 64);
+        let mut out = Vec::with_capacity(ED448_PUB_SIZE + 32 + 64);
         out.extend_from_slice(&self.seed_ed);
+        out.extend_from_slice(&self.seed_ml);
         out.extend_from_slice(&self.seed_kem);
         out
     }
@@ -84,22 +91,30 @@ impl RootSecretKey {
     pub fn public(&self) -> RootPublicKey {
         RootPublicKey {
             ed: ed_public(&self.ed),
+            ml: self.ml.verifying_key().to_bytes().to_vec(),
             kem: self.kem.encapsulation_key().to_bytes().to_vec(),
         }
     }
 
     pub fn from_seed(seed: &[u8]) -> Result<Self> {
-        if seed.len() != ED448_PUB_SIZE + 64 {
+        if seed.len() != ED448_PUB_SIZE + 32 + 64 {
             return Err(Error::new("crypto: bad root seed length"));
         }
         let seed_ed: [u8; ED448_PUB_SIZE] = seed[..ED448_PUB_SIZE].try_into().expect("57 bytes");
-        let seed_kem: [u8; 64] = seed[ED448_PUB_SIZE..].try_into().expect("64 bytes");
+        let seed_ml: [u8; 32] = seed[ED448_PUB_SIZE..ED448_PUB_SIZE + 32]
+            .try_into()
+            .expect("32 bytes");
+        let seed_kem: [u8; 64] = seed[ED448_PUB_SIZE + 32..].try_into().expect("64 bytes");
         let kem_seed = ml_kem::Seed::try_from(&seed_kem[..])
             .map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
+        let ml_seed = ml_dsa::Seed::try_from(&seed_ml[..])
+            .map_err(|_| Error::new("crypto: bad ML-DSA seed"))?;
         Ok(RootSecretKey {
             ed: ed_key(&seed_ed),
+            ml: MlSigningKey::from_seed(&ml_seed),
             kem: DecapsulationKey::from_seed(kem_seed),
             seed_ed,
+            seed_ml,
             seed_kem,
         })
     }
@@ -108,44 +123,54 @@ impl RootSecretKey {
 #[derive(Clone, Debug)]
 pub struct RootPublicKey {
     pub ed: Vec<u8>,
+    pub ml: Vec<u8>,
     pub kem: Vec<u8>,
 }
 
 impl RootPublicKey {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(ROOT_SIG_PK_SIZE);
+        let mut out = Vec::with_capacity(ROOT_PK_SIZE);
         out.extend_from_slice(&self.ed);
+        out.extend_from_slice(&self.ml);
         out.extend_from_slice(&self.kem);
         out
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
-        if bytes.len() != ROOT_SIG_PK_SIZE {
+        if bytes.len() != ROOT_PK_SIZE {
             return Err(Error::new("crypto: bad root public key length"));
         }
         Ok(Self {
             ed: bytes[..ED448_PUB_SIZE].to_vec(),
-            kem: bytes[ED448_PUB_SIZE..].to_vec(),
+            ml: bytes[ED448_PUB_SIZE..ROOT_SIG_PK_SIZE].to_vec(),
+            kem: bytes[ROOT_SIG_PK_SIZE..].to_vec(),
         })
     }
 }
 
 pub fn root_keygen() -> Result<(RootSecretKey, RootPublicKey)> {
     let seed_ed = random()?;
+    let seed_ml = random::<32>()?;
     let seed_kem = random::<64>()?;
     let ed = ed_key(&seed_ed);
+    let ml_seed =
+        ml_dsa::Seed::try_from(&seed_ml[..]).map_err(|_| Error::new("crypto: bad ML-DSA seed"))?;
+    let ml = MlSigningKey::from_seed(&ml_seed);
     let kem_seed =
         ml_kem::Seed::try_from(&seed_kem[..]).map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
     let kem = DecapsulationKey::from_seed(kem_seed);
     let public = RootPublicKey {
         ed: ed_public(&ed),
+        ml: ml.verifying_key().to_bytes().to_vec(),
         kem: kem.encapsulation_key().to_bytes().to_vec(),
     };
     Ok((
         RootSecretKey {
             ed,
+            ml,
             kem,
             seed_ed,
+            seed_ml,
             seed_kem,
         },
         public,
@@ -153,11 +178,27 @@ pub fn root_keygen() -> Result<(RootSecretKey, RootPublicKey)> {
 }
 
 pub fn root_sign(sk: &RootSecretKey, msg: &[u8]) -> Vec<u8> {
-    sk.ed.sign(msg).to_bytes().to_vec()
+    let ml = sk.ml.sign(msg);
+    let ed = sk.ed.sign(msg).to_bytes();
+    let mut out = Vec::with_capacity(HYBRID_SIG_SIZE);
+    out.extend_from_slice(&ml.to_bytes());
+    out.extend_from_slice(&ed);
+    out
 }
 
 pub fn root_verify(pk: &RootPublicKey, msg: &[u8], sig: &[u8]) -> Result<()> {
-    ed_verify(&pk.ed, msg, sig)
+    if sig.len() != HYBRID_SIG_SIZE {
+        return Err(Error::new("crypto: bad hybrid root signature length"));
+    }
+    let enc = ml_dsa::EncodedVerifyingKey::<MlDsa87>::try_from(&pk.ml[..])
+        .map_err(|_| Error::new("crypto: bad ML-DSA root public key"))?;
+    let ml_pk = MlVerifyingKey::decode(&enc);
+    let ml_sig = MlSignature::<MlDsa87>::try_from(&sig[..MLDSA87_SIG_SIZE])
+        .map_err(|_| Error::new("crypto: bad ML-DSA root signature"))?;
+    ml_pk
+        .verify(msg, &ml_sig)
+        .map_err(|_| Error::new("crypto: ML-DSA root signature invalid"))?;
+    ed_verify(&pk.ed, msg, &sig[MLDSA87_SIG_SIZE..])
 }
 
 /// Derives the backup key from a password and a salt (Argon2id).
@@ -274,8 +315,8 @@ pub struct DeviceSigPublicKey {
 impl DeviceSigPublicKey {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(DEVICE_SIG_PK_SIZE);
-        out.extend_from_slice(&self.ed);
         out.extend_from_slice(&self.ml);
+        out.extend_from_slice(&self.ed);
         out
     }
 
@@ -284,8 +325,8 @@ impl DeviceSigPublicKey {
             return Err(Error::new("crypto: bad device signature key length"));
         }
         Ok(Self {
-            ed: bytes[..ED448_PUB_SIZE].to_vec(),
-            ml: bytes[ED448_PUB_SIZE..].to_vec(),
+            ml: bytes[..MLDSA87_PUB_SIZE].to_vec(),
+            ed: bytes[MLDSA87_PUB_SIZE..].to_vec(),
         })
     }
 }
@@ -313,11 +354,11 @@ pub fn device_sig_keygen() -> Result<(DeviceSigSecretKey, DeviceSigPublicKey)> {
 }
 
 pub fn device_sign(sk: &DeviceSigSecretKey, msg: &[u8]) -> Vec<u8> {
-    let ed = sk.ed.sign(msg).to_bytes();
     let ml = sk.ml.sign(msg);
+    let ed = sk.ed.sign(msg).to_bytes();
     let mut out = Vec::with_capacity(HYBRID_SIG_SIZE);
-    out.extend_from_slice(&ed);
     out.extend_from_slice(&ml.to_bytes());
+    out.extend_from_slice(&ed);
     out
 }
 
@@ -325,15 +366,15 @@ pub fn device_verify(pk: &DeviceSigPublicKey, msg: &[u8], sig: &[u8]) -> Result<
     if sig.len() != HYBRID_SIG_SIZE {
         return Err(Error::new("crypto: bad hybrid signature length"));
     }
-    ed_verify(&pk.ed, msg, &sig[..ED448_SIG_SIZE])?;
     let enc = ml_dsa::EncodedVerifyingKey::<MlDsa87>::try_from(&pk.ml[..])
         .map_err(|_| Error::new("crypto: bad ML-DSA public key"))?;
     let ml_pk = MlVerifyingKey::decode(&enc);
-    let ml_sig = MlSignature::<MlDsa87>::try_from(&sig[ED448_SIG_SIZE..])
+    let ml_sig = MlSignature::<MlDsa87>::try_from(&sig[..MLDSA87_SIG_SIZE])
         .map_err(|_| Error::new("crypto: bad ML-DSA signature"))?;
     ml_pk
         .verify(msg, &ml_sig)
-        .map_err(|_| Error::new("crypto: ML-DSA signature invalid"))
+        .map_err(|_| Error::new("crypto: ML-DSA signature invalid"))?;
+    ed_verify(&pk.ed, msg, &sig[MLDSA87_SIG_SIZE..])
 }
 
 // ---------------------------------------------------------------------------
@@ -541,8 +582,10 @@ mod tests {
 
     // Known-answer vectors. Seeds are fixed byte runs; the hashes are
     // SHA-512 over the full public key and signature or ciphertext.
-    const SIG_PK_HASH: &str = "05401472a505cf60d690edd6352d684fdbe4d7bc372bbe8c3791b4e5059c1b4357c9f1a51c9f119c2b976a8e758b920b39c413ba89a7421422a33a5f107ee5e5";
-    const SIG_HASH: &str = "65ae3c470c8fe651c10bdbfad48e122f53c4fd560210adeaf92b83fdcf0a86731e0bb15be9fe784b657eb23afa2cb7ff2d54b6a8ca026c4db30519ffb1d74555";
+    const SIG_PK_HASH: &str = "6678a65df88a3db00361206a21992893f72551a35af44d3de5842a64de5482a5646d9746a4f25b4fd847fa7d61aa4b01253f63b5fd4b98e7405c58deacab88cb";
+    const SIG_HASH: &str = "3ca97dfe6953859bbf7fc68af55e947cf44debbaf0b429e3ba7f022c670d9312be9a55a546a636d6f33068d990367df9dc59cfc14a9d64f4a607a49bff78cb7d";
+    const ROOT_PK_HASH: &str = "f922667d500f97cda8cc6bb951c25958f556e08c681b872c3bafc996d6fbf6789d631a2360d8152345158e15045c26bb58472be1ced53c9736d2a5d09492488c";
+    const ROOT_SIG_HASH: &str = "c7dcefc798ddf3f0c42d6542d4143070470b3c0e704506f25f8da3fdcdfec450b80424a17379a9a63c7e4dca614c7cfffc8f74699e5b39dc0a62f8c1b28adcfd";
     const KEM_PK_HASH: &str = "85dcde6a60d36d355e888a3f9876f9bdf5345905d584cb95a4f42b00420c3938ee496740bd4a3ba69c60a46f26d0fbf9c252a522a085e1c70c39db0676295d03";
     const KEM_CT_HASH: &str = "79e2830da7b413ea186641593e0448e49087f377fe3e11453c08bb4c5d95e871adc122631c8f771a1f81e300e0d411458f0f4bd3b13e2456dfeb5115aee911f6";
     const KEM_SS: &str = "5829762e3598910d0e0fa61b7b5aa91ab4b0dc2390c532e5be53395212b200ed47b5a50b35ab43ab33ae4b41718e722c9ce4816d5c543f36f2abb5c462338271";
@@ -561,6 +604,26 @@ mod tests {
         let mut bad = sig.clone();
         bad[0] ^= 1;
         assert!(device_verify(&pk, msg, &bad).is_err());
+    }
+
+    #[test]
+    fn root_signature_known_answer() {
+        let seed: Vec<u8> = (1..=153u8).collect();
+        let sk = RootSecretKey::from_seed(&seed).unwrap();
+        let pk = sk.public();
+        let msg = b"pamp root vector";
+        let sig = root_sign(&sk, msg);
+        assert_eq!(sig.len(), HYBRID_SIG_SIZE);
+        assert_eq!(hex(&Sha512::digest(pk.to_bytes())), ROOT_PK_HASH);
+        assert_eq!(hex(&Sha512::digest(&sig)), ROOT_SIG_HASH);
+        root_verify(&pk, msg, &sig).unwrap();
+        assert!(root_verify(&pk, b"pamp root vector!", &sig).is_err());
+        let mut bad_ml = sig.clone();
+        bad_ml[0] ^= 1;
+        assert!(root_verify(&pk, msg, &bad_ml).is_err());
+        let mut bad_ed = sig.clone();
+        bad_ed[MLDSA87_SIG_SIZE] ^= 1;
+        assert!(root_verify(&pk, msg, &bad_ed).is_err());
     }
 
     #[test]
