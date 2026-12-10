@@ -1,10 +1,10 @@
 [package]
 name = "pamp"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
-description = "Private Asynchronous Messaging Protocol (PAMP): wire types, key schedule, and ratchet. No I/O, no async, no networking."
+description = "Private Asynchronous Messaging Protocol (PAMP): wire types, hybrid keys, key schedule, ratchet, and backup. No I/O, no async, no networking."
 repository = "https://github.com/stillpost/protocol"
 readme = "README.md"
 keywords = ["pamp", "messaging", "protocol", "crypto"]
@@ -15,3 +15,12 @@ hkdf = "0.13"
 sha2 = "0.11"
 hmac = "0.13"
 getrandom = "0.3"
+ed448 = "0.5"
+ed448-goldilocks = "0.14.0-pre.15"
+x448 = { version = "0.14.0-pre.12", features = ["static_secrets"] }
+ml-kem = "0.3.4"
+ml-dsa = "0.1.2"
+aes-gcm = "0.11"
+argon2 = "0.5"
+signature = "2"
+rand_core = { version = "0.6", features = ["getrandom"] }

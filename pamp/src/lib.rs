@@ -5,6 +5,7 @@
 
 pub mod cbor;
 pub mod content;
+pub mod crypto;
 pub mod envelope;
 pub mod error;
 pub mod identity;

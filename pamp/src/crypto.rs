@@ -1,0 +1,526 @@
+//! PAMP key hierarchy (core draft: Identity and Key agreement).
+//!
+//! Root: Ed448 signature plus ML-KEM-1024. Device: Ed448 plus ML-DSA-87
+//! signatures, X448 plus ML-KEM-1024 KEM. The intro KEM is the X-Wing
+//! combiner from the core draft.
+
+use aes_gcm::aead::{Aead, KeyInit as _};
+use aes_gcm::{Aes256Gcm, Nonce};
+use ed448_goldilocks::{
+    EdwardsScalarBytes, Signature as EdSignature, SigningKey as EdSigningKey,
+    VerifyingKey as EdVerifyingKey,
+};
+use ml_dsa::signature::{Keypair, SignatureEncoding, Signer, Verifier};
+use ml_dsa::{
+    MlDsa87, Signature as MlSignature, SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey,
+};
+use ml_kem::kem::{Decapsulate, KeyExport};
+use ml_kem::{DecapsulationKey, EncapsulationKey, MlKem1024};
+use sha2::{Digest, Sha512};
+
+use crate::{Error, Result};
+
+pub const ED448_PUB_SIZE: usize = 57;
+pub const ED448_SIG_SIZE: usize = 114;
+pub const X448_PUB_SIZE: usize = 56;
+pub const MLKEM1024_PUB_SIZE: usize = 1568;
+pub const MLDSA87_PUB_SIZE: usize = 2592;
+pub const MLDSA87_SIG_SIZE: usize = 4627;
+
+pub const ROOT_SIG_PK_SIZE: usize = ED448_PUB_SIZE + MLKEM1024_PUB_SIZE;
+pub const DEVICE_SIG_PK_SIZE: usize = ED448_PUB_SIZE + MLDSA87_PUB_SIZE;
+pub const DEVICE_KEM_PK_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
+pub const HYBRID_SIG_SIZE: usize = ED448_SIG_SIZE + MLDSA87_SIG_SIZE;
+pub const HYBRID_KEM_CT_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
+
+fn random<const N: usize>() -> Result<[u8; N]> {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).map_err(|e| Error::new(format!("crypto: CSPRNG failure: {e}")))?;
+    Ok(b)
+}
+
+fn ed_key(seed: &[u8; ED448_PUB_SIZE]) -> EdSigningKey {
+    let mut bytes = EdwardsScalarBytes::default();
+    bytes.copy_from_slice(seed);
+    EdSigningKey::from(bytes)
+}
+
+fn ed_public(sk: &EdSigningKey) -> Vec<u8> {
+    sk.verifying_key().as_ref().to_vec()
+}
+
+fn ed_verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
+    if pk.len() != ED448_PUB_SIZE || sig.len() != ED448_SIG_SIZE {
+        return Err(Error::new("crypto: bad Ed448 key or signature length"));
+    }
+    let pk: [u8; ED448_PUB_SIZE] = pk
+        .try_into()
+        .map_err(|_| Error::new("crypto: bad Ed448 key"))?;
+    let vk = EdVerifyingKey::from_bytes(&pk).map_err(|_| Error::new("crypto: bad Ed448 key"))?;
+    let sig = EdSignature::try_from(sig).map_err(|_| Error::new("crypto: bad Ed448 signature"))?;
+    vk.verify(msg, &sig)
+        .map_err(|_| Error::new("crypto: Ed448 signature invalid"))
+}
+
+// ---------------------------------------------------------------------------
+// Root keys
+// ---------------------------------------------------------------------------
+
+pub struct RootSecretKey {
+    ed: EdSigningKey,
+    kem: DecapsulationKey<MlKem1024>,
+    seed_ed: [u8; ED448_PUB_SIZE],
+    seed_kem: [u8; 64],
+}
+
+impl RootSecretKey {
+    pub fn to_seed(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(ED448_PUB_SIZE + 64);
+        out.extend_from_slice(&self.seed_ed);
+        out.extend_from_slice(&self.seed_kem);
+        out
+    }
+
+    pub fn from_seed(seed: &[u8]) -> Result<Self> {
+        if seed.len() != ED448_PUB_SIZE + 64 {
+            return Err(Error::new("crypto: bad root seed length"));
+        }
+        let seed_ed: [u8; ED448_PUB_SIZE] = seed[..ED448_PUB_SIZE].try_into().expect("57 bytes");
+        let seed_kem: [u8; 64] = seed[ED448_PUB_SIZE..].try_into().expect("64 bytes");
+        let kem_seed = ml_kem::Seed::try_from(&seed_kem[..])
+            .map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
+        Ok(RootSecretKey {
+            ed: ed_key(&seed_ed),
+            kem: DecapsulationKey::from_seed(kem_seed),
+            seed_ed,
+            seed_kem,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct RootPublicKey {
+    pub ed: Vec<u8>,
+    pub kem: Vec<u8>,
+}
+
+impl RootPublicKey {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(ROOT_SIG_PK_SIZE);
+        out.extend_from_slice(&self.ed);
+        out.extend_from_slice(&self.kem);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != ROOT_SIG_PK_SIZE {
+            return Err(Error::new("crypto: bad root public key length"));
+        }
+        Ok(Self {
+            ed: bytes[..ED448_PUB_SIZE].to_vec(),
+            kem: bytes[ED448_PUB_SIZE..].to_vec(),
+        })
+    }
+}
+
+pub fn root_keygen() -> Result<(RootSecretKey, RootPublicKey)> {
+    let seed_ed = random()?;
+    let seed_kem = random::<64>()?;
+    let ed = ed_key(&seed_ed);
+    let kem_seed =
+        ml_kem::Seed::try_from(&seed_kem[..]).map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
+    let kem = DecapsulationKey::from_seed(kem_seed);
+    let public = RootPublicKey {
+        ed: ed_public(&ed),
+        kem: kem.encapsulation_key().to_bytes().to_vec(),
+    };
+    Ok((
+        RootSecretKey {
+            ed,
+            kem,
+            seed_ed,
+            seed_kem,
+        },
+        public,
+    ))
+}
+
+pub fn root_sign(sk: &RootSecretKey, msg: &[u8]) -> Vec<u8> {
+    sk.ed.sign(msg).to_bytes().to_vec()
+}
+
+pub fn root_verify(pk: &RootPublicKey, msg: &[u8], sig: &[u8]) -> Result<()> {
+    ed_verify(&pk.ed, msg, sig)
+}
+
+/// Derives the backup key from a password and a salt (Argon2id).
+pub fn backup_key(password: &str, salt: &[u8]) -> Result<[u8; 32]> {
+    let params = argon2::Params::new(65_536, 3, 1, Some(32))
+        .map_err(|e| Error::new(format!("crypto: Argon2 params: {e}")))?;
+    let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut key = [0u8; 32];
+    argon
+        .hash_password_into(password.as_bytes(), salt, &mut key)
+        .map_err(|e| Error::new(format!("crypto: Argon2: {e}")))?;
+    Ok(key)
+}
+
+pub fn backup_seal(payload: &[u8], password: &str) -> Result<crate::BackupContainer> {
+    let salt = random::<16>()?;
+    let nonce = random::<12>()?;
+    let key = backup_key(password, &salt)?;
+    let cipher =
+        Aes256Gcm::new_from_slice(&key).map_err(|_| Error::new("crypto: bad backup key"))?;
+    let ct = cipher
+        .encrypt(Nonce::from_slice(&nonce), payload)
+        .map_err(|_| Error::new("crypto: backup encrypt failed"))?;
+    Ok(crate::BackupContainer {
+        version: 1,
+        payload_ct: ct,
+        salt: salt.to_vec(),
+        nonce: nonce.to_vec(),
+    })
+}
+
+pub fn backup_open(container: &crate::BackupContainer, password: &str) -> Result<Vec<u8>> {
+    if container.nonce.len() != 12 {
+        return Err(Error::new("crypto: bad backup nonce"));
+    }
+    let key = backup_key(password, &container.salt)?;
+    let cipher =
+        Aes256Gcm::new_from_slice(&key).map_err(|_| Error::new("crypto: bad backup key"))?;
+    cipher
+        .decrypt(
+            Nonce::from_slice(&container.nonce),
+            container.payload_ct.as_slice(),
+        )
+        .map_err(|_| Error::new("crypto: backup password or data invalid"))
+}
+
+pub fn device_id(sig: &DeviceSigPublicKey, kem: &KemPublicKey) -> Result<[u8; 16]> {
+    let mut bytes = sig.to_bytes();
+    bytes.extend_from_slice(&kem.to_bytes());
+    let mut h = Sha512::new();
+    h.update(b"pamp/device-id/1");
+    h.update(crate::encode(&crate::Value::Bytes(bytes))?);
+    let out = h.finalize();
+    Ok(out[..16].try_into().expect("16 bytes"))
+}
+
+pub fn account_id(pk: &RootPublicKey) -> Result<[u8; 48]> {
+    let mut h = Sha512::new();
+    h.update(b"pamp/account-id/1");
+    h.update(crate::encode(&crate::Value::Bytes(pk.to_bytes()))?);
+    let out = h.finalize();
+    Ok(out[..48].try_into().expect("48 bytes"))
+}
+
+// ---------------------------------------------------------------------------
+// Device signature keys
+// ---------------------------------------------------------------------------
+
+pub struct DeviceSigSecretKey {
+    ed: EdSigningKey,
+    ml: MlSigningKey<MlDsa87>,
+    seed_ed: [u8; ED448_PUB_SIZE],
+    seed_ml: [u8; 32],
+}
+
+impl DeviceSigSecretKey {
+    pub fn to_seed(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(ED448_PUB_SIZE + 32);
+        out.extend_from_slice(&self.seed_ed);
+        out.extend_from_slice(&self.seed_ml);
+        out
+    }
+
+    pub fn from_seed(seed: &[u8]) -> Result<Self> {
+        if seed.len() != ED448_PUB_SIZE + 32 {
+            return Err(Error::new("crypto: bad device signature seed length"));
+        }
+        let seed_ed: [u8; ED448_PUB_SIZE] = seed[..ED448_PUB_SIZE].try_into().expect("57 bytes");
+        let seed_ml: [u8; 32] = seed[ED448_PUB_SIZE..].try_into().expect("32 bytes");
+        let ml_seed = ml_dsa::Seed::try_from(&seed_ml[..])
+            .map_err(|_| Error::new("crypto: bad ML-DSA seed"))?;
+        Ok(DeviceSigSecretKey {
+            ed: ed_key(&seed_ed),
+            ml: MlSigningKey::from_seed(&ml_seed),
+            seed_ed,
+            seed_ml,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DeviceSigPublicKey {
+    pub ed: Vec<u8>,
+    pub ml: Vec<u8>,
+}
+
+impl DeviceSigPublicKey {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DEVICE_SIG_PK_SIZE);
+        out.extend_from_slice(&self.ed);
+        out.extend_from_slice(&self.ml);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != DEVICE_SIG_PK_SIZE {
+            return Err(Error::new("crypto: bad device signature key length"));
+        }
+        Ok(Self {
+            ed: bytes[..ED448_PUB_SIZE].to_vec(),
+            ml: bytes[ED448_PUB_SIZE..].to_vec(),
+        })
+    }
+}
+
+pub fn device_sig_keygen() -> Result<(DeviceSigSecretKey, DeviceSigPublicKey)> {
+    let seed_ed = random()?;
+    let seed_ml = random::<32>()?;
+    let ed = ed_key(&seed_ed);
+    let ml_seed =
+        ml_dsa::Seed::try_from(&seed_ml[..]).map_err(|_| Error::new("crypto: bad ML-DSA seed"))?;
+    let ml = MlSigningKey::from_seed(&ml_seed);
+    let public = DeviceSigPublicKey {
+        ed: ed_public(&ed),
+        ml: ml.verifying_key().to_bytes().to_vec(),
+    };
+    Ok((
+        DeviceSigSecretKey {
+            ed,
+            ml,
+            seed_ed,
+            seed_ml,
+        },
+        public,
+    ))
+}
+
+pub fn device_sign(sk: &DeviceSigSecretKey, msg: &[u8]) -> Vec<u8> {
+    let ed = sk.ed.sign(msg).to_bytes();
+    let ml = sk.ml.sign(msg);
+    let mut out = Vec::with_capacity(HYBRID_SIG_SIZE);
+    out.extend_from_slice(&ed);
+    out.extend_from_slice(&ml.to_bytes());
+    out
+}
+
+pub fn device_verify(pk: &DeviceSigPublicKey, msg: &[u8], sig: &[u8]) -> Result<()> {
+    if sig.len() != HYBRID_SIG_SIZE {
+        return Err(Error::new("crypto: bad hybrid signature length"));
+    }
+    ed_verify(&pk.ed, msg, &sig[..ED448_SIG_SIZE])?;
+    let enc = ml_dsa::EncodedVerifyingKey::<MlDsa87>::try_from(&pk.ml[..])
+        .map_err(|_| Error::new("crypto: bad ML-DSA public key"))?;
+    let ml_pk = MlVerifyingKey::decode(&enc);
+    let ml_sig = MlSignature::<MlDsa87>::try_from(&sig[ED448_SIG_SIZE..])
+        .map_err(|_| Error::new("crypto: bad ML-DSA signature"))?;
+    ml_pk
+        .verify(msg, &ml_sig)
+        .map_err(|_| Error::new("crypto: ML-DSA signature invalid"))
+}
+
+// ---------------------------------------------------------------------------
+// Device KEM keys and the X-Wing intro combiner
+// ---------------------------------------------------------------------------
+
+pub struct KemSecretKey {
+    x: x448::StaticSecret,
+    ml: DecapsulationKey<MlKem1024>,
+    seed_x: [u8; 56],
+    seed_ml: [u8; 64],
+}
+
+impl KemSecretKey {
+    pub fn to_seed(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(56 + 64);
+        out.extend_from_slice(&self.seed_x);
+        out.extend_from_slice(&self.seed_ml);
+        out
+    }
+
+    pub fn from_seed(seed: &[u8]) -> Result<Self> {
+        if seed.len() != 56 + 64 {
+            return Err(Error::new("crypto: bad device KEM seed length"));
+        }
+        let seed_x: [u8; 56] = seed[..56].try_into().expect("56 bytes");
+        let seed_ml: [u8; 64] = seed[56..].try_into().expect("64 bytes");
+        let ml_seed = ml_kem::Seed::try_from(&seed_ml[..])
+            .map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
+        Ok(KemSecretKey {
+            x: x448::StaticSecret::from(seed_x),
+            ml: DecapsulationKey::from_seed(ml_seed),
+            seed_x,
+            seed_ml,
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct KemPublicKey {
+    pub x: [u8; X448_PUB_SIZE],
+    pub ml: Vec<u8>,
+}
+
+impl KemPublicKey {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(DEVICE_KEM_PK_SIZE);
+        out.extend_from_slice(&self.x);
+        out.extend_from_slice(&self.ml);
+        out
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if bytes.len() != DEVICE_KEM_PK_SIZE {
+            return Err(Error::new("crypto: bad device KEM key length"));
+        }
+        Ok(Self {
+            x: bytes[..X448_PUB_SIZE].try_into().expect("56 bytes"),
+            ml: bytes[X448_PUB_SIZE..].to_vec(),
+        })
+    }
+}
+
+pub fn kem_keygen() -> Result<(KemSecretKey, KemPublicKey)> {
+    let seed_x = random::<56>()?;
+    let seed_ml = random::<64>()?;
+    let x = x448::StaticSecret::from(seed_x);
+    let ml_seed =
+        ml_kem::Seed::try_from(&seed_ml[..]).map_err(|_| Error::new("crypto: bad ML-KEM seed"))?;
+    let ml = DecapsulationKey::from_seed(ml_seed);
+    let public = KemPublicKey {
+        x: *x448::PublicKey::from(&x).as_bytes(),
+        ml: ml.encapsulation_key().to_bytes().to_vec(),
+    };
+    Ok((
+        KemSecretKey {
+            x,
+            ml,
+            seed_x,
+            seed_ml,
+        },
+        public,
+    ))
+}
+
+fn combiner(ss_ml: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update(ss_ml);
+    h.update(ss_x);
+    h.update(ct_x);
+    h.update(pk_x);
+    h.update(b"pamp/intro/1");
+    h.finalize().into()
+}
+
+/// Encapsulates to an intro key: `(shared secret, ciphertext)`.
+pub fn kem_encapsulate(pk: &KemPublicKey) -> Result<([u8; 64], Vec<u8>)> {
+    let ml_pk: EncapsulationKey<MlKem1024> = EncapsulationKey::new(
+        &ml_kem::kem::Key::<EncapsulationKey<MlKem1024>>::try_from(pk.ml.as_slice())
+            .map_err(|_| Error::new("crypto: bad ML-KEM key length"))?,
+    )
+    .map_err(|_| Error::new("crypto: bad ML-KEM public key"))?;
+    let mut m = [0u8; 32];
+    getrandom::fill(&mut m).map_err(|e| Error::new(format!("crypto: CSPRNG failure: {e}")))?;
+    let (ct_ml, ss_ml) = ml_pk.encapsulate_deterministic(&ml_kem::B32::from(m));
+
+    let eph = x448::StaticSecret::from(random::<56>()?);
+    let ct_x = x448::PublicKey::from(&eph);
+    let ss_x = eph.diffie_hellman(
+        &x448::PublicKey::from_bytes(&pk.x).ok_or_else(|| Error::new("crypto: bad X448 key"))?,
+    );
+
+    let ss = combiner(ss_ml.as_slice(), ss_x.as_bytes(), ct_x.as_bytes(), &pk.x);
+    let mut ct = Vec::with_capacity(HYBRID_KEM_CT_SIZE);
+    ct.extend_from_slice(ct_x.as_bytes());
+    ct.extend_from_slice(ct_ml.as_slice());
+    Ok((ss, ct))
+}
+
+pub fn kem_decapsulate(sk: &KemSecretKey, ct: &[u8]) -> Result<[u8; 64]> {
+    if ct.len() != HYBRID_KEM_CT_SIZE {
+        return Err(Error::new("crypto: bad hybrid ciphertext length"));
+    }
+    let ct_x: [u8; 56] = ct[..X448_PUB_SIZE].try_into().expect("56 bytes");
+    let ct_x = x448::PublicKey::from_bytes(&ct_x)
+        .ok_or_else(|| Error::new("crypto: bad X448 ciphertext"))?;
+    let ss_x = sk.x.diffie_hellman(&ct_x);
+    let ss_ml = sk
+        .ml
+        .decapsulate_slice(&ct[X448_PUB_SIZE..])
+        .map_err(|_| Error::new("crypto: ML-KEM ciphertext has wrong length"))?;
+    let pk_x = x448::PublicKey::from(&sk.x);
+    Ok(combiner(
+        ss_ml.as_slice(),
+        ss_x.as_bytes(),
+        ct_x.as_bytes(),
+        pk_x.as_bytes(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn root_round_trip() {
+        let (sk, pk) = root_keygen().unwrap();
+        let sig = root_sign(&sk, b"roster");
+        root_verify(&pk, b"roster", &sig).unwrap();
+        assert!(root_verify(&pk, b"other", &sig).is_err());
+        let back = RootPublicKey::from_bytes(&pk.to_bytes()).unwrap();
+        assert_eq!(back.to_bytes(), pk.to_bytes());
+        assert_eq!(account_id(&pk).unwrap().len(), 48);
+    }
+
+    #[test]
+    fn device_signature_round_trip() {
+        let (sk, pk) = device_sig_keygen().unwrap();
+        let sig = device_sign(&sk, b"device");
+        assert_eq!(sig.len(), HYBRID_SIG_SIZE);
+        device_verify(&pk, b"device", &sig).unwrap();
+        assert!(device_verify(&pk, b"devicf", &sig).is_err());
+    }
+
+    #[test]
+    fn backup_round_trip() {
+        let c = backup_seal(b"state", "correct horse").unwrap();
+        assert_eq!(backup_open(&c, "correct horse").unwrap(), b"state");
+        assert!(backup_open(&c, "wrong").is_err());
+    }
+
+    #[test]
+    fn seeds_rebuild_the_same_keys() {
+        let (root, root_pk) = root_keygen().unwrap();
+        let again = RootSecretKey::from_seed(&root.to_seed()).unwrap();
+        let msg = b"roster";
+        let sig = root_sign(&again, msg);
+        root_verify(&root_pk, msg, &sig).unwrap();
+
+        let (sig_sk, sig_pk) = device_sig_keygen().unwrap();
+        let again = DeviceSigSecretKey::from_seed(&sig_sk.to_seed()).unwrap();
+        device_verify(&sig_pk, msg, &device_sign(&again, msg)).unwrap();
+
+        let (kem_sk, kem_pk) = kem_keygen().unwrap();
+        let again = KemSecretKey::from_seed(&kem_sk.to_seed()).unwrap();
+        let (ss, ct) = kem_encapsulate(&kem_pk).unwrap();
+        assert_eq!(kem_decapsulate(&again, &ct).unwrap(), ss);
+    }
+
+    #[test]
+    fn hybrid_kem_round_trip() {
+        let (sk, pk) = kem_keygen().unwrap();
+        let (ss, ct) = kem_encapsulate(&pk).unwrap();
+        assert_eq!(ct.len(), HYBRID_KEM_CT_SIZE);
+        assert_eq!(kem_decapsulate(&sk, &ct).unwrap(), ss);
+        assert_eq!(
+            DeviceSigPublicKey::from_bytes(&[0; DEVICE_SIG_PK_SIZE])
+                .unwrap()
+                .ed
+                .len(),
+            57
+        );
+    }
+}
