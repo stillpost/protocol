@@ -17,9 +17,9 @@ The protocol is built around a few rules:
 
 ## Documents
 
-- [The specification](/pamp/spec/) — the Internet-Drafts, CDDL, and
+- [The specification](/spec/pamp/spec/) — the Internet-Drafts, CDDL, and
   golden vectors.
-- [The security models](/pamp/proofs/) — the Tamarin and ProVerif
+- [The security models](/spec/pamp/proofs/) — the Tamarin and ProVerif
   models.
 
 ## Code
