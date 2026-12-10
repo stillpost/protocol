@@ -5,7 +5,10 @@
 **Specification series:** `SPT-001` through `SPT-018`, continued  
 **Version:** 1.1  
 **Status:** Frozen 1.1  
-**Date:** 10 December 2026
+**Date:** 10 December 2026  
+**Errata:** 1 (10 December 2026): prose only; the successor protocol is named by its
+full name instead of a version label (§2.4, §3, §3.2, §4, §9.3, §13.3); no wire, registry or
+conformance change
 
 This document is the SPT/1.1 continuation specification. It is **strictly
 additive** on top of the frozen SPT/1 specification ("Frozen 1.0", 8 December
@@ -147,8 +150,8 @@ whose group holds the descriptor's capability codes with their registry
 names from A.6 (`ACCOUNT_SYNC`, `DEVICE_REVOCATION`,
 `PRIMARY_RELAY`). A relay that advertises no 1.1 additions shows no
 `SPT/1.1` group. A major version beyond the descriptor's
-`protocol_version` (a future `SPT/2`) appears in this same scheme when
-the wire defines how a relay declares it; until then it cannot be
+`protocol_version` (a later major version of this protocol, should one ever
+exist) appears in this same scheme when the wire defines how a relay declares it; until then it cannot be
 advertised and MUST NOT be shown.
 
 A version group whose capabilities matter to the user MAY be collapsed:
@@ -169,7 +172,7 @@ frozen descriptor vector covers the absent-label case.
 ## 3. Client upgrade and migration contract
 
 This section is client-behaviour normative text; it defines no wire bytes.
-Its purpose is to make the 1.0 → 1.1 → Candida (SPT/2) upgrade road deterministic
+Its purpose is to make the 1.0 → 1.1 upgrade road deterministic
 before any SPT/1.1 (Boletus) client code ships.
 
 ### 3.1 Vault state version
@@ -187,7 +190,8 @@ before any SPT/1.1 (Boletus) client code ships.
 ### 3.2 The container is the only road
 
 - Between different clients (web ↔ macOS) and between protocol versions
-  (1.0 ↔ 1.1, and 1.1 ↔ SPT/2, “Candida”), migration happens **only** through the
+  (1.0 ↔ 1.1, and from either into the Private Asynchronous Messaging Protocol, a separate
+  successor protocol), migration happens **only** through the
   SPT-012 encrypted container (§4). Clients MUST NOT read, import, or
   convert another client's or another version's raw vault storage, and
   MUST NOT grow per-client converters.
@@ -218,7 +222,8 @@ update suggestion, never as an error.
 
 The encrypted backup container is the single migration artifact of SPT/1.1
 (§3.2): user-facing backup export, device-to-device restore, and
-cross-version migration (1.0 → 1.1 → SPT/2, “Candida”) all travel through it. The
+cross-version migration (1.0 → 1.1, and import into the Private Asynchronous Messaging
+Protocol (PAMP), a separate successor protocol) all travel through it. The
 same byte envelope serves all three: as a file the user exports, and as
 the account sync payload (§8) that gives single-device users a real
 recovery path.
@@ -867,7 +872,7 @@ letter is still delivered through whatever relay the sender and recipient
 share, and no operation consults the designation. What it changes is
 client-side preference (§9.2) and what a relay that advertises
 `PRIMARY_RELAY` promises (§9.3). Inter-relay routing built on it is
-the SPT/2 (Candida) locator model, not this version.
+the locator model of the Private Asynchronous Messaging Protocol (PAMP), not this version.
 
 ### 9.1 The `relay.primary` key
 
@@ -1251,7 +1256,7 @@ Results are cached for the DNS TTL, clamped client-side to between
 
 Root-key rotation grace (a list of acceptable `root=` values), multiple
 endpoints per identity, and re-resolution on the descriptor-refresh
-cadence are SPT/2 (Candida) material. SVCB/HTTPS records (RFC 9460) are the
+cadence are material for the Private Asynchronous Messaging Protocol (PAMP), not this version. SVCB/HTTPS records (RFC 9460) are the
 carrier a future version may adopt — native port, ALPN, and ECH hints
 in a structured record — with the fingerprint in a service parameter;
 nothing in this section constrains that migration, and TXT remains
