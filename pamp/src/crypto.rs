@@ -81,6 +81,13 @@ impl RootSecretKey {
         out
     }
 
+    pub fn public(&self) -> RootPublicKey {
+        RootPublicKey {
+            ed: ed_public(&self.ed),
+            kem: self.kem.encapsulation_key().to_bytes().to_vec(),
+        }
+    }
+
     pub fn from_seed(seed: &[u8]) -> Result<Self> {
         if seed.len() != ED448_PUB_SIZE + 64 {
             return Err(Error::new("crypto: bad root seed length"));
@@ -234,6 +241,13 @@ impl DeviceSigSecretKey {
         out
     }
 
+    pub fn public(&self) -> DeviceSigPublicKey {
+        DeviceSigPublicKey {
+            ed: ed_public(&self.ed),
+            ml: self.ml.verifying_key().to_bytes().to_vec(),
+        }
+    }
+
     pub fn from_seed(seed: &[u8]) -> Result<Self> {
         if seed.len() != ED448_PUB_SIZE + 32 {
             return Err(Error::new("crypto: bad device signature seed length"));
@@ -339,6 +353,13 @@ impl KemSecretKey {
         out.extend_from_slice(&self.seed_x);
         out.extend_from_slice(&self.seed_ml);
         out
+    }
+
+    pub fn public(&self) -> KemPublicKey {
+        KemPublicKey {
+            x: *x448::PublicKey::from(&self.x).as_bytes(),
+            ml: self.ml.encapsulation_key().to_bytes().to_vec(),
+        }
     }
 
     pub fn from_seed(seed: &[u8]) -> Result<Self> {
