@@ -5,15 +5,36 @@ title: "PAMP security models"
 
 The models are in
 [`pamp-proofs`](https://github.com/stillpost/protocol/tree/main/pamp-proofs).
+Every model states the property IDs it covers in its header.
 
-- Tamarin models cover the property catalogue in the architecture draft:
-  secrecy, authentication, availability, censorship resistance, devices,
-  identity, metadata, pairing, rooms, replay, and the ratchet.
-- ProVerif models cover message confidentiality and authenticity.
-- Every theory carries safety lemmas, and every model states the
-  property IDs it covers in its header.
+## Tamarin
 
-Run them with Tamarin 1.13.0:
+- [auth](/pamp/models/auth-spthy/)
+- [availability](/pamp/models/availability-spthy/)
+- [censorship](/pamp/models/censorship-spthy/)
+- [core confidentiality](/pamp/models/core-confidentiality-spthy/)
+- [deniability](/pamp/models/deniability-spthy/)
+- [devices](/pamp/models/devices-spthy/)
+- [identity](/pamp/models/identity-spthy/)
+- [implementation](/pamp/models/impl-spthy/)
+- [metadata](/pamp/models/metadata-spthy/)
+- [metadata extra](/pamp/models/metadata-extra-spthy/)
+- [pairing](/pamp/models/pairing-spthy/)
+- [ratchet forward secrecy](/pamp/models/ratchet-fs-spthy/)
+- [ratchet post-compromise security](/pamp/models/ratchet-pcs-spthy/)
+- [replay](/pamp/models/replay-spthy/)
+- [rooms](/pamp/models/rooms-spthy/)
+- [rooms takeover](/pamp/models/rooms-takeover-spthy/)
+- [sync](/pamp/models/sync-spthy/)
+
+## ProVerif
+
+- [authentication](/pamp/models/auth-pv/)
+- [confidentiality](/pamp/models/confidentiality-pv/)
+
+## Running
+
+Tamarin 1.13.0 runs in Docker:
 
 ```
 docker run --rm -v "$PWD":/work protocolresearch/tamarin \

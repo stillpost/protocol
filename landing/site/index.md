@@ -16,7 +16,7 @@ and a 1.0 client interoperates with everything here.
 |---|---|---|---|
 | 1.0 | Amanita | Frozen 1.0 | [Read the specification](/spec/v1/) |
 | **1.1** | **Boletus** | **Current — Frozen 1.1** | [Read the specification](/spec/v1.1/) |
-| PAMP | — | Draft 0 | [Read the specification](/spec/pamp/) |
+| PAMP | — | Draft 0 | [Read the specification](/pamp/) |
 
 Versions carry a codename in the A–Z series of mushroom genera; the codename
 is a lane label, never a wire value — the descriptor and endpoints speak in
@@ -30,9 +30,9 @@ extend the current document set, major versions begin a new one.
 The **Private Asynchronous Messaging Protocol** (PAMP) is a clean break from
 SPT/1. It has its own wire, its own specification, and its own implementation.
 
-- [What PAMP is](/spec/pamp/)
-- [The specification](/spec/pamp/spec/)
-- [The security models](/spec/pamp/proofs/)
+- [What PAMP is](/pamp/)
+- [The specification](/pamp/spec/)
+- [The security models](/pamp/proofs/)
 
 The reference implementation is the [`pamp`](https://crates.io/crates/pamp)
 crate, and the first non-GUI client is

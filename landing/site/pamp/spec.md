@@ -10,20 +10,20 @@ not submitted anywhere.
 
 | Document | Title |
 |---|---|
-| architecture | Architecture and Threat Model |
-| core | Core: Identity, Sessions and Key Schedule |
-| locator | Locator and Contact Token |
-| relay | Relay Protocol |
-| https | PAMP over HTTPS |
-| envelopefile | PAMP over Envelope Files |
-| ble | PAMP over Bluetooth LE |
-| lora | PAMP over LoRa |
-| rooms | Rooms and Channels |
-| devices | Devices, Backup and Migration |
-| content | Messages and Content Types |
-| shaping | Traffic Shaping and Transports |
-| calls | Calls |
-| stillcode | Stillcode (informative) |
+| [architecture](/pamp/drafts/architecture/) | Architecture and Threat Model |
+| [core](/pamp/drafts/core/) | Core: Identity, Sessions and Key Schedule |
+| [locator](/pamp/drafts/locator/) | Locator and Contact Token |
+| [relay](/pamp/drafts/relay/) | Relay Protocol |
+| [https](/pamp/drafts/https/) | PAMP over HTTPS |
+| [envelopefile](/pamp/drafts/envelopefile/) | PAMP over Envelope Files |
+| [ble](/pamp/drafts/ble/) | PAMP over Bluetooth LE |
+| [lora](/pamp/drafts/lora/) | PAMP over LoRa |
+| [rooms](/pamp/drafts/rooms/) | Rooms and Channels |
+| [devices](/pamp/drafts/devices/) | Devices, Backup and Migration |
+| [content](/pamp/drafts/content/) | Messages and Content Types |
+| [shaping](/pamp/drafts/shaping/) | Traffic Shaping and Transports |
+| [calls](/pamp/drafts/calls/) | Calls |
+| [stillcode](/pamp/drafts/stillcode/) | Stillcode (informative) |
 
 The sources are in
 [`pamp-spec/drafts`](https://github.com/stillpost/protocol/tree/main/pamp-spec/drafts).

@@ -37,6 +37,34 @@ else
 	rm -rf landing/site/v1.1
 fi
 
+# PAMP drafts: one page per draft under /pamp/drafts/<slug>/.
+rm -rf landing/site/pamp/drafts
+mkdir -p landing/site/pamp/drafts
+for f in pamp-spec/drafts/*.md; do
+	slug=$(basename "$f" .md)
+	slug=${slug#draft-stillpost-pamp-}
+	slug=${slug%-00}
+	title=$(sed -n 's/^title:[[:space:]]*//p' "$f" | head -1 | sed 's/^"//; s/"$//')
+	{
+		printf -- '---\nsection: "PAMP"\ntitle: "%s"\n---\n\n' "$title"
+		awk '/^--- abstract$/{p=1} p && !/^--- (abstract|middle|back)$/' "$f"
+	} > "landing/site/pamp/drafts/$slug.md"
+done
+
+# PAMP models: one page per proof file under /pamp/models/<slug>/.
+rm -rf landing/site/pamp/models
+mkdir -p landing/site/pamp/models
+for f in pamp-proofs/tamarin/*.spthy pamp-proofs/proverif/*.pv; do
+	base=$(basename "$f")
+	slug=$(printf '%s' "$base" | tr '.' '-')
+	{
+		printf -- '---\nsection: "PAMP"\ntitle: "PAMP model: %s"\n---\n\n' "$base"
+		printf 'Source: `%s`\n\n```text\n' "$f"
+		cat "$f"
+		printf '\n```\n'
+	} > "landing/site/pamp/models/$slug.md"
+done
+
 # Reproducible build: same input, byte-identical output.
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct -- SPECIFICATION.md 2>/dev/null || date +%s)"
 

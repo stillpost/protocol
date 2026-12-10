@@ -3,5 +3,7 @@
 .env*
 landing/site/v1/
 landing/site/v1.1/
+landing/site/pamp/drafts/
+landing/site/pamp/models/
 landing/public/
 landing/manifest.json
