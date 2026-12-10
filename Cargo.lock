@@ -413,6 +413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pamp"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "hkdf",
+ "hmac",
+ "sha2",
+]
+
+[[package]]
 name = "password-hash"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -611,6 +621,7 @@ dependencies = [
  "hkdf",
  "ml-dsa",
  "ml-kem",
+ "pamp",
  "serde_json",
  "sha2",
  "stillcode",

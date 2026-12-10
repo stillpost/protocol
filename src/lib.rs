@@ -77,3 +77,7 @@ pub mod wasm;
 /// not understand.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ffi;
+
+/// The PAMP protocol-only implementation, re-exported so callers of the
+/// `stillpost` crate can reach it without a second dependency.
+pub use pamp;
