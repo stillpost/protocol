@@ -255,7 +255,7 @@ statement to be documented in the PAMP registry.
 
 # Implementation status
 
-No implementation exists. Devices and backup are built after the core, the
+The reference implementation is the `pamp` crate. Devices and backup are built after the core, the
 locator and the relay.
 
 # References

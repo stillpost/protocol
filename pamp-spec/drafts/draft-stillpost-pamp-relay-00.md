@@ -387,7 +387,7 @@ This document asks for:
 
 # Implementation status
 
-No implementation exists. The relay is the third component to build,
+The reference implementation is the `pamp` crate. The relay is the third component to build,
 after the core and the locator, because it depends on both.
 
 # References

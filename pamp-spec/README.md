@@ -41,7 +41,8 @@ registry/   IANA registry tables and the assignment requests
 5. A property claim cites a proof artifact by ID. A property without an artifact is written as "target", never as "proved".
 6. Say "the Private Asynchronous Messaging Protocol" in prose. PAMP appears in identifiers, filenames and registries.
 
-## Open blocking items
+## Implementation
 
-- Only the key schedule has test vectors. No implementation exists to generate vectors for the wire formats.
-- There is no git repository yet, so CI has not run.
+The reference implementation is the [`pamp`](../pamp) crate. The
+wire-format vectors in `testvectors/` are produced by that crate and
+checked in CI.

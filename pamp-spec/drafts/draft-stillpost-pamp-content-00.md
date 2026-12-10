@@ -308,7 +308,7 @@ with the types above, with the following initial contents:
 
 # Implementation status
 
-No implementation exists. Content types are defined early because every
+The reference implementation is the `pamp` crate. Content types are defined early because every
 client and the proof models depend on them, but they are implemented
 after the core.
 

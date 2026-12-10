@@ -431,7 +431,7 @@ This document asks for:
 
 # Implementation status
 
-No implementation exists. The locator and the key transparency log are
+The reference implementation is the `pamp` crate. The locator and the key transparency log are
 the second components to build, after the core, because every other
 document depends on them.
 

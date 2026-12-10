@@ -159,7 +159,7 @@ PAMP registry. No new registry is requested.
 
 # Implementation status
 
-No implementation exists. The LoRa binding is built last among the four
+The reference implementation is the `pamp` crate. The LoRa binding is built last among the four
 bearers, because it requires hardware to test.
 
 # References

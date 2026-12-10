@@ -163,7 +163,7 @@ the file extension `.pamp`.
 
 # Implementation status
 
-No implementation exists. The envelope-file binding is the second
+The reference implementation is the `pamp` crate. The envelope-file binding is the second
 component to build, after the core, because it is the simplest bearer and
 unblocks offline testing.
 

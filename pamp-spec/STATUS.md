@@ -64,8 +64,7 @@ document as conformant against RFC 8610.
 
 ## Formal proofs
 
-Proof models live in the separate repository `stillpost/pamp-proofs`
-(https://github.com/stillpost/pamp-proofs). Tamarin theories cover all 27
+Proof models live in [`pamp-proofs/`](../pamp-proofs). Tamarin theories cover all 27
 property IDs from the architecture draft's catalogue; ProVerif models cover
 confidentiality and authenticity. Proofs run with Tamarin 1.13.0 in Docker: all 17 theories carry verified
 safety lemmas (all-traces), including the 9

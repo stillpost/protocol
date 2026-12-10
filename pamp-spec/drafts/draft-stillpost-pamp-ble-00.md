@@ -166,7 +166,7 @@ documented in the PAMP registry.
 
 # Implementation status
 
-No implementation exists. The BLE binding is built after the core and
+The reference implementation is the `pamp` crate. The BLE binding is built after the core and
 the envelope-file binding.
 
 # References

@@ -180,7 +180,7 @@ exporter labels above to be documented.
 
 # Implementation status
 
-No implementation exists. Calls are built after messaging is stable,
+The reference implementation is the `pamp` crate. Calls are built after messaging is stable,
 because they depend on the session and room layers.
 
 # References

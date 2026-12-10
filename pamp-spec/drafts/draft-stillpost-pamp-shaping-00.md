@@ -215,7 +215,7 @@ in the PAMP registry. No new registry is requested.
 
 # Implementation status
 
-No implementation exists. Shaping is implemented with the core; transports
+The reference implementation is the `pamp` crate. Shaping is implemented with the core; transports
 are implemented with each bearer.
 
 # References

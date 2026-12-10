@@ -257,7 +257,7 @@ registry.
 
 # Implementation status
 
-No implementation exists. Rooms are built after the core, the locator and
+The reference implementation is the `pamp` crate. Rooms are built after the core, the locator and
 the relay, because they depend on all three.
 
 # References

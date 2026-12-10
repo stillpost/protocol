@@ -260,7 +260,7 @@ This document asks for:
 
 # Implementation status
 
-No implementation exists. The HTTPS binding is the fourth component to
+The reference implementation is the `pamp` crate. The HTTPS binding is the fourth component to
 build, after the core, the locator and the relay.
 
 # References

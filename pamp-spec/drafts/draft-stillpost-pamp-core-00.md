@@ -475,7 +475,7 @@ they are fixed by this document.
 
 # Implementation status
 
-No implementation exists. The key schedule and the ratchet are the first
+The reference implementation is the `pamp` crate. The key schedule and the ratchet are the first
 components to build, because every other document depends on them.
 
 # References
