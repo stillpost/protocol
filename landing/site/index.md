@@ -16,7 +16,7 @@ and a 1.0 client interoperates with everything here.
 |---|---|---|---|
 | 1.0 | Amanita | Frozen 1.0 | [Read the specification](/spec/v1/) |
 | **1.1** | **Boletus** | **Current — Frozen 1.1** | [Read the specification](/spec/v1.1/) |
-| ? | Candida | Being written | Not yet |
+| PAMP | — | Draft 0 | [Read the specification](/pamp/) |
 
 Versions carry a codename in the A–Z series of mushroom genera; the codename
 is a lane label, never a wire value — the descriptor and endpoints speak in
@@ -25,18 +25,15 @@ numbers only.
 Later versions will be listed here as they are published: minor versions
 extend the current document set, major versions begin a new one.
 
-## What comes after
+## PAMP
 
-Something else is being written. It is not an update to this protocol but a
-clean break: the **Private Asynchronous Messaging Protocol**, with its own name,
-its own wire, and nothing in common with this one except the people who will use
-it.
+The **Private Asynchronous Messaging Protocol** (PAMP) is a clean break from
+SPT/1. It has its own wire, its own specification, and its own implementation.
 
-For now we will say only this. A relay that holds nothing it could be made to
-hand over. Messages that do not need the internet to arrive. Rooms whose members
-are known only to their members. A specification written as an RFC from the
-first line, with the reasoning in public and the claims meant to be checked by
-machines instead of taken on trust. And a few answers to questions nobody has
-quite dared to ask a messenger yet.
+- [What PAMP is](/pamp/)
+- [The specification](/pamp/spec/)
+- [The security models](/pamp/proofs/)
 
-No dates. Watch the [repository](https://github.com/stillpost/protocol).
+The reference implementation is the [`pamp`](https://crates.io/crates/pamp)
+crate, and the first non-GUI client is
+[`stillpost-client`](https://crates.io/crates/stillpost-client).
