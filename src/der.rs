@@ -1,7 +1,7 @@
 //! Minimal DER subset for the SPT/1 CMS profile, mirroring the Go
 //! implementation in `server/internal/der`.
 
-use crate::{bail, Result};
+use crate::{Result, bail};
 
 // ---------------------------------------------------------------------------
 // Encoding
@@ -266,7 +266,9 @@ mod tests {
         // 2.16.840.1.101.3.4.3.19 = 60 86 48 01 65 03 04 03 13
         assert_eq!(
             oid("2.16.840.1.101.3.4.3.19"),
-            vec![0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13]
+            vec![
+                0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13
+            ]
         );
     }
 
@@ -300,9 +302,17 @@ mod minimal_length_tests {
         // Any value under 128 in a long form has no minimal justification.
         assert!(parse(&[0x02, 0x81, 0x05, 0x2A]).is_err());
         // The genuinely minimal forms still decode.
-        let one = { let mut v = vec![0x02, 0x81, 0x80]; v.extend(std::iter::repeat_n(0u8, 128)); v };
+        let one = {
+            let mut v = vec![0x02, 0x81, 0x80];
+            v.extend(std::iter::repeat_n(0u8, 128));
+            v
+        };
         assert!(parse(&one).is_ok());
-        let two = { let mut v = vec![0x02, 0x82, 0x01, 0x00]; v.extend(std::iter::repeat_n(0u8, 256)); v };
+        let two = {
+            let mut v = vec![0x02, 0x82, 0x01, 0x00];
+            v.extend(std::iter::repeat_n(0u8, 256));
+            v
+        };
         assert!(parse(&two).is_ok());
         // Tag 31 (high-tag-number form) is never legal in DER.
         assert!(parse(&[0x1F, 0x02, 0x01, 0x2A]).is_err());

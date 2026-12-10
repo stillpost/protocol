@@ -17,11 +17,7 @@ pub const SUPPORTED_VERSIONS: &[u64] = &[1];
 /// Returns the highest major version present in both `ours` and `theirs`,
 /// or None when the peers share no major version.
 pub fn negotiate(ours: &[u64], theirs: &[u64]) -> Option<u64> {
-    theirs
-        .iter()
-        .filter(|t| ours.contains(t))
-        .max()
-        .copied()
+    theirs.iter().filter(|t| ours.contains(t)).max().copied()
 }
 
 #[cfg(test)]

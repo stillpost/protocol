@@ -6,7 +6,7 @@
 use crate::cbor::{self, Value};
 use crate::cose::{self, Sign1};
 use crate::crypto::{self, SignKey, VerifyKey};
-use crate::{bail, Result};
+use crate::{Result, bail};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u64)]
@@ -85,7 +85,7 @@ impl Envelope {
         if server && !len_is(&self.sender_server_id, 48) {
             bail!("envelope: sender_server_id must be 48 octets");
         }
-	if self.recipient_account_id.is_none()
+        if self.recipient_account_id.is_none()
             && self.recipient_device_id.is_none()
             && self.recipient_server_id.is_none()
         {
@@ -142,7 +142,13 @@ impl Envelope {
 pub fn build(env: &Envelope, sk: &SignKey) -> Result<Vec<u8>> {
     let payload = cbor::encode(&env.to_value()?)?;
     let kid = crypto::fingerprint(&crypto::mldsa_spki(sk));
-    cose::sign(sk, &kid, &payload, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)
+    cose::sign(
+        sk,
+        &kid,
+        &payload,
+        crypto::EXTERNAL_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )
 }
 
 /// Parses without verifying; call [`verify`] once the sender key is known.
@@ -167,7 +173,8 @@ pub fn open(blob: &[u8]) -> Result<(Envelope, Sign1)> {
     let mut have_class = false;
     let mut have_version = false;
     for (k, val) in cbor::as_map(&v)? {
-        let label = cbor::as_uint(k).map_err(|_| crate::Error::new("envelope: map labels must be unsigned"))?;
+        let label = cbor::as_uint(k)
+            .map_err(|_| crate::Error::new("envelope: map labels must be unsigned"))?;
         let bytes = || cbor::as_bytes(val).map(|b| b.to_vec());
         match label {
             0 => {

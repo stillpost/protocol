@@ -6,7 +6,7 @@
 //! (non-minimal integers, unknown major types, and trailing garbage are
 //! rejected).
 
-use crate::{bail, err, Error, Result};
+use crate::{Error, Result, bail, err};
 
 const MAX_DEPTH: usize = 32;
 const MAX_TOTAL: usize = 1 << 22;
@@ -99,7 +99,12 @@ fn encode_into(v: &Value, depth: usize, out: &mut Vec<u8>, budget: &mut usize) -
     Ok(())
 }
 
-fn encode_map(pairs: &[(Value, Value)], depth: usize, out: &mut Vec<u8>, budget: &mut usize) -> Result<()> {
+fn encode_map(
+    pairs: &[(Value, Value)],
+    depth: usize,
+    out: &mut Vec<u8>,
+    budget: &mut usize,
+) -> Result<()> {
     // Encode keys, sort by encoded key bytes, reject duplicates.
     let mut entries: Vec<(Vec<u8>, &Value)> = Vec::with_capacity(pairs.len());
     for (k, v) in pairs {
@@ -235,14 +240,18 @@ fn read_arg(data: &[u8], ai: u8) -> Result<(u64, usize)> {
     match ai {
         0..=23 => Ok((ai as u64, 1)),
         24 => {
-            let v = *data.get(1).ok_or_else(|| Error::new("cbor: truncated uint8 arg"))?;
+            let v = *data
+                .get(1)
+                .ok_or_else(|| Error::new("cbor: truncated uint8 arg"))?;
             if v < 24 {
                 bail!("cbor: non-minimal integer encoding");
             }
             Ok((v as u64, 2))
         }
         25 => {
-            let b = data.get(1..3).ok_or_else(|| Error::new("cbor: truncated uint16 arg"))?;
+            let b = data
+                .get(1..3)
+                .ok_or_else(|| Error::new("cbor: truncated uint16 arg"))?;
             let v = u16::from_be_bytes([b[0], b[1]]) as u64;
             if v < 256 {
                 bail!("cbor: non-minimal integer encoding");
@@ -250,7 +259,9 @@ fn read_arg(data: &[u8], ai: u8) -> Result<(u64, usize)> {
             Ok((v, 3))
         }
         26 => {
-            let b = data.get(1..5).ok_or_else(|| Error::new("cbor: truncated uint32 arg"))?;
+            let b = data
+                .get(1..5)
+                .ok_or_else(|| Error::new("cbor: truncated uint32 arg"))?;
             let v = u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as u64;
             if v < 65536 {
                 bail!("cbor: non-minimal integer encoding");
@@ -258,7 +269,9 @@ fn read_arg(data: &[u8], ai: u8) -> Result<(u64, usize)> {
             Ok((v, 5))
         }
         27 => {
-            let b = data.get(1..9).ok_or_else(|| Error::new("cbor: truncated uint64 arg"))?;
+            let b = data
+                .get(1..9)
+                .ok_or_else(|| Error::new("cbor: truncated uint64 arg"))?;
             let mut v = 0u64;
             for byte in b {
                 v = (v << 8) | *byte as u64;
@@ -384,10 +397,10 @@ mod tests {
         // bounds arithmetic or truncate on 32-bit targets: the five-octet
         // 0x1A form carries 0xFFFFFFFF, which fits no slice here.
         for header in [
-            &[0x5A, 0xFF, 0xFF, 0xFF, 0xFF][..],   // major 2, u32 length
+            &[0x5A, 0xFF, 0xFF, 0xFF, 0xFF][..], // major 2, u32 length
             &[0x5B, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF][..], // u64
-            &[0x7A, 0xFF, 0xFF, 0xFF, 0xFF][..],   // major 3, u32 length
-            &[0x58, 0xFF][..],                     // major 2, u8 length
+            &[0x7A, 0xFF, 0xFF, 0xFF, 0xFF][..], // major 3, u32 length
+            &[0x58, 0xFF][..],                   // major 2, u8 length
         ] {
             let mut blob = header.to_vec();
             blob.extend_from_slice(&[0u8; 8]);

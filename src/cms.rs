@@ -4,7 +4,7 @@
 
 use crate::crypto::{self, DecapKey, EncapKey};
 use crate::der::{self, Node};
-use crate::{bail, Error, Result};
+use crate::{Error, Result, bail};
 
 const KEK_LENGTH: u64 = 32;
 const TAG_SIZE: u64 = 16;
@@ -44,7 +44,12 @@ pub fn encrypt(plaintext: &[u8], recipient_ski: &[u8], ek: &EncapKey) -> Result<
         ]),
         &der::ctx(0, false, &ct),
     ]);
-    Ok(der::seq(&[&der::int(0), &recipients, &eci, &der::octet_string(&tag)]))
+    Ok(der::seq(&[
+        &der::int(0),
+        &recipients,
+        &eci,
+        &der::octet_string(&tag),
+    ]))
 }
 
 /// Returns the recipient SKI named in the blob, without decrypting. Lets a
@@ -125,7 +130,10 @@ fn expect_octets(n: &Node, what: &str) -> Result<()> {
 /// Which recipient form a blob uses: "kem" (base profile) or "kek" (§32.1).
 pub fn recipient_kind(blob: &[u8]) -> Result<&'static str> {
     let ris = recipient_infos(blob)?;
-    match (ris.len(), ris.first().map(|r| (r.class, r.tag, r.constructed))) {
+    match (
+        ris.len(),
+        ris.first().map(|r| (r.class, r.tag, r.constructed)),
+    ) {
         (1, Some((2, 4, true))) => Ok("kem"),
         (1, Some((2, 2, true))) => Ok("kek"),
         _ => bail!("cms: unsupported recipient set"),
@@ -168,7 +176,12 @@ pub fn encrypt_kek(plaintext: &[u8], key_id: &[u8], kek: &[u8]) -> Result<Vec<u8
         ]),
         &der::ctx(0, false, &ct),
     ]);
-    Ok(der::seq(&[&der::int(0), &recipients, &eci, &der::octet_string(&tag)]))
+    Ok(der::seq(&[
+        &der::int(0),
+        &recipients,
+        &eci,
+        &der::octet_string(&tag),
+    ]))
 }
 
 fn parse_kek(blob: &[u8]) -> Result<(Vec<Node>, Vec<Node>)> {
@@ -278,7 +291,12 @@ mod tests {
         // Forms are not interchangeable.
         let dk = crypto::mlkem_from_seed(&crypto::random_vec(64).unwrap()).unwrap();
         let spki = crypto::mlkem_spki(&dk);
-        let kem = encrypt(b"x", &crypto::fingerprint(&spki), &crypto::parse_mlkem_spki(&spki).unwrap()).unwrap();
+        let kem = encrypt(
+            b"x",
+            &crypto::fingerprint(&spki),
+            &crypto::parse_mlkem_spki(&spki).unwrap(),
+        )
+        .unwrap();
         assert_eq!(recipient_kind(&kem).unwrap(), "kem");
         assert!(decrypt_kek(&kem, &kek).is_err());
         assert!(decrypt(&blob, &[], &dk).is_err());

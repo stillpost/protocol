@@ -2,13 +2,13 @@
 //! relay's validator rule for rule so a client never signs a record the
 //! relay must reject.
 
-use serde_json::{json, Map as JMap, Value as Json};
-use unicode_normalization::{is_nfc, UnicodeNormalization};
+use serde_json::{Map as JMap, Value as Json, json};
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 use crate::cbor::{self, Value};
 use crate::conformance::{hex, unhex};
 use crate::crypto::{self, SignKey};
-use crate::{bail, cose, Result};
+use crate::{Result, bail, cose};
 
 pub const PROFILE_AAD: &str = "Stillpost SPT/1 profile";
 pub const AVATAR_MAX: u64 = 65536;
@@ -16,8 +16,17 @@ const AVATAR_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 
 /// Registered keys (§31.4–§31.5), in the order a client should present them.
 pub const KNOWN_KEYS: [&str; 11] = [
-    "name", "description", "avatar", "pronouns", "location", "url",
-    "com.x", "com.github", "social.bsky", "org.mastodon", "org.telegram",
+    "name",
+    "description",
+    "avatar",
+    "pronouns",
+    "location",
+    "url",
+    "com.x",
+    "com.github",
+    "social.bsky",
+    "org.mastodon",
+    "org.telegram",
 ];
 
 pub fn valid_key(k: &str) -> bool {
@@ -25,14 +34,17 @@ pub fn valid_key(k: &str) -> bool {
     !b.is_empty()
         && b.len() <= 64
         && b[0].is_ascii_lowercase()
-        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'.' || *c == b'-')
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'.' || *c == b'-')
 }
 
 fn clean_text(v: &str, allow_lf: bool) -> bool {
     is_nfc(v)
         && v.chars().all(|c| {
             (c == '\n' && allow_lf)
-                || !(c.is_control() || ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c))
+                || !(c.is_control()
+                    || ('\u{202A}'..='\u{202E}').contains(&c)
+                    || ('\u{2066}'..='\u{2069}').contains(&c))
         })
 }
 
@@ -42,7 +54,9 @@ fn scalars(v: &str, min: usize, max: usize) -> bool {
 }
 
 fn charset(v: &str, min: usize, max: usize, extra: &[u8]) -> bool {
-    (min..=max).contains(&v.len()) && v.bytes().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+    (min..=max).contains(&v.len())
+        && v.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
 }
 
 fn dns_name(v: &str) -> bool {
@@ -53,16 +67,22 @@ fn dns_name(v: &str) -> bool {
             let b = l.as_bytes();
             !b.is_empty()
                 && b.len() <= 63
-                && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+                && b.iter()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
                 && b[0] != b'-'
                 && b[b.len() - 1] != b'-'
         })
 }
 
 fn https_url(v: &str) -> bool {
-    let Some(rest) = v.strip_prefix("https://") else { return false };
+    let Some(rest) = v.strip_prefix("https://") else {
+        return false;
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    v.len() <= 512 && !authority.is_empty() && !authority.contains('@') && !v.contains(char::is_whitespace)
+    v.len() <= 512
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !v.contains(char::is_whitespace)
 }
 
 /// Validates one text value for a key. Mirrors protocol.validValue (Go).
@@ -112,7 +132,12 @@ fn host_with_port(v: &str) -> bool {
             !p.is_empty()
                 && p.len() <= 5
                 && p.bytes().all(|c| c.is_ascii_digit())
-                && (dns_name(h) || h.split('.').all(|l| !l.is_empty() && l.len() <= 63 && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')))
+                && (dns_name(h)
+                    || h.split('.').all(|l| {
+                        !l.is_empty()
+                            && l.len() <= 63
+                            && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    }))
         }
         None => dns_name(v),
     }
@@ -121,8 +146,17 @@ fn host_with_port(v: &str) -> bool {
 /// Signs a profile record (§31.2) from JSON records. Text values are NFC
 /// normalised and trimmed first; empty values are dropped. Any value that
 /// still fails §31.4–§31.5 aborts with the offending keys.
-pub fn sign(root: &SignKey, root_spki: &[u8], account_id: &[u8], records: &Json, sequence: u64, now: u64) -> Result<Json> {
-    let Json::Object(obj) = records else { bail!("profile: records must be an object") };
+pub fn sign(
+    root: &SignKey,
+    root_spki: &[u8],
+    account_id: &[u8],
+    records: &Json,
+    sequence: u64,
+    now: u64,
+) -> Result<Json> {
+    let Json::Object(obj) = records else {
+        bail!("profile: records must be an object")
+    };
     let mut pairs = Vec::new();
     let mut bad = Vec::new();
     let mut clean = JMap::new();
@@ -158,7 +192,11 @@ pub fn sign(root: &SignKey, root_spki: &[u8], account_id: &[u8], records: &Json,
             continue;
         };
         let t: String = raw.trim().nfc().collect();
-        let t = if k == "description" { t.replace("\r\n", "\n") } else { t };
+        let t = if k == "description" {
+            t.replace("\r\n", "\n")
+        } else {
+            t
+        };
         if t.is_empty() {
             continue;
         }
@@ -180,8 +218,16 @@ pub fn sign(root: &SignKey, root_spki: &[u8], account_id: &[u8], records: &Json,
         (Value::Uint(3), Value::Uint(now)),
         (Value::Uint(4), Value::Map(pairs)),
     ]))?;
-    let record = cose::sign(root, &crypto::fingerprint(root_spki), &payload, PROFILE_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
-    Ok(json!({ "record": hex(&record), "sequence": sequence, "records": clean, "payload_size": payload.len() }))
+    let record = cose::sign(
+        root,
+        &crypto::fingerprint(root_spki),
+        &payload,
+        PROFILE_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )?;
+    Ok(
+        json!({ "record": hex(&record), "sequence": sequence, "records": clean, "payload_size": payload.len() }),
+    )
 }
 
 /// Verifies a profile record against an account root (§31.7) and returns
@@ -202,7 +248,10 @@ pub fn verify(root_spki: &[u8], record: &[u8]) -> Result<Json> {
             _ => bail!("profile: unknown top-level label"),
         }
     }
-    let get = |l: u64| m.map_get_uint(l).ok_or_else(|| crate::Error::new(format!("profile: missing label {l}")));
+    let get = |l: u64| {
+        m.map_get_uint(l)
+            .ok_or_else(|| crate::Error::new(format!("profile: missing label {l}")))
+    };
     if cbor::as_uint(get(0)?)? != 1 {
         bail!("profile: unsupported version");
     }
@@ -221,10 +270,24 @@ pub fn verify(root_spki: &[u8], record: &[u8]) -> Result<Json> {
         let key = cbor::as_text(k)?.to_string();
         if key == "avatar" {
             let ok = (|| -> Result<Json> {
-                let mt = cbor::as_text(v.map_get_uint(0).ok_or_else(|| crate::Error::new("avatar"))?)?;
-                let d = cbor::as_bytes(v.map_get_uint(1).ok_or_else(|| crate::Error::new("avatar"))?)?;
-                let n = cbor::as_uint(v.map_get_uint(2).ok_or_else(|| crate::Error::new("avatar"))?)?;
-                if !AVATAR_TYPES.contains(&mt) || d.len() != 48 || n == 0 || n > AVATAR_MAX || cbor::as_map(v)?.len() != 3 {
+                let mt = cbor::as_text(
+                    v.map_get_uint(0)
+                        .ok_or_else(|| crate::Error::new("avatar"))?,
+                )?;
+                let d = cbor::as_bytes(
+                    v.map_get_uint(1)
+                        .ok_or_else(|| crate::Error::new("avatar"))?,
+                )?;
+                let n = cbor::as_uint(
+                    v.map_get_uint(2)
+                        .ok_or_else(|| crate::Error::new("avatar"))?,
+                )?;
+                if !AVATAR_TYPES.contains(&mt)
+                    || d.len() != 48
+                    || n == 0
+                    || n > AVATAR_MAX
+                    || cbor::as_map(v)?.len() != 3
+                {
                     bail!("avatar");
                 }
                 Ok(json!({ "media_type": mt, "digest": hex(d), "length": n }))
@@ -261,9 +324,16 @@ mod tests {
         assert!(!valid_value("url", "http://example.org"));
         assert!(!valid_value("url", "https://user@example.org"));
         assert!(valid_value("com.x", "ada_l") && !valid_value("com.x", "@ada"));
-        assert!(valid_value("org.mastodon", "ada@hachyderm.io") && !valid_value("org.mastodon", "ada"));
-        assert!(valid_value("social.bsky", "ada.bsky.social") && !valid_value("social.bsky", "-x.com"));
-        assert!(!valid_value("twitter", "ada"), "undotted unregistered keys are reserved");
+        assert!(
+            valid_value("org.mastodon", "ada@hachyderm.io") && !valid_value("org.mastodon", "ada")
+        );
+        assert!(
+            valid_value("social.bsky", "ada.bsky.social") && !valid_value("social.bsky", "-x.com")
+        );
+        assert!(
+            !valid_value("twitter", "ada"),
+            "undotted unregistered keys are reserved"
+        );
         assert!(valid_value("org.example.badge", "anything"));
         assert!(!valid_key("Name") && !valid_key("1abc") && valid_key("com.x"));
     }

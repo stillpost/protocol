@@ -3,15 +3,15 @@
 //! package for the field list. Each implementation generates a file and
 //! verifies the other's.
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use crate::cbor::{self, Value};
-#[cfg(feature = "spt1_1")]
-use crate::pad;
 use crate::crypto::{self, DecapKey, SignKey};
 use crate::envelope::{self, Class, Envelope};
+#[cfg(feature = "spt1_1")]
+use crate::pad;
 use crate::protocol::{self, Manifest, PeerMessage};
-use crate::{attachment, bail, client, cms, cose, Error, Result};
+use crate::{Error, Result, attachment, bail, client, cms, cose};
 use sha2::{Digest, Sha256};
 
 pub const PEER_TEXT: &str = "Stillpost SPT/1 conformance: the relay must never read this.";
@@ -28,16 +28,21 @@ pub fn unhex(s: &str) -> Result<Vec<u8>> {
     }
     (0..s.len())
         .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| Error::new("conformance: bad hex")))
+        .map(|i| {
+            u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| Error::new("conformance: bad hex"))
+        })
         .collect()
 }
 
 fn field<'a>(j: &'a Json, path: &[&str]) -> Result<&'a str> {
     let mut cur = j;
     for p in path {
-        cur = cur.get(p).ok_or_else(|| Error::new(format!("conformance: missing {}", path.join("."))))?;
+        cur = cur
+            .get(p)
+            .ok_or_else(|| Error::new(format!("conformance: missing {}", path.join("."))))?;
     }
-    cur.as_str().ok_or_else(|| Error::new(format!("conformance: {} is not a string", path.join("."))))
+    cur.as_str()
+        .ok_or_else(|| Error::new(format!("conformance: {} is not a string", path.join("."))))
 }
 
 fn hexfield(j: &Json, path: &[&str]) -> Result<Vec<u8>> {
@@ -59,7 +64,11 @@ fn party_keys(j: &Json, who: &str) -> Result<Keys> {
 }
 
 fn new_party() -> Result<(Json, Keys)> {
-    let (rs, ss, es) = (crypto::random_vec(32)?, crypto::random_vec(32)?, crypto::random_vec(64)?);
+    let (rs, ss, es) = (
+        crypto::random_vec(32)?,
+        crypto::random_vec(32)?,
+        crypto::random_vec(64)?,
+    );
     let k = Keys {
         root: crypto::mldsa_from_seed(&rs)?,
         sign: crypto::mldsa_from_seed(&ss)?,
@@ -156,8 +165,20 @@ pub fn generate() -> Result<Json> {
     if let Value::Map(pairs) = &mut outer {
         pairs.push((Value::Uint(99), Value::Uint(1)));
     }
-    let unknown = cose::sign(&ak.sign, &kid, &cbor::encode(&outer)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
-    let wrong_aad = cose::sign(&ak.sign, &kid, &s1.payload, b"Stillpost SPT/1 Wrong", crypto::CONTENT_TYPE)?;
+    let unknown = cose::sign(
+        &ak.sign,
+        &kid,
+        &cbor::encode(&outer)?,
+        crypto::EXTERNAL_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )?;
+    let wrong_aad = cose::sign(
+        &ak.sign,
+        &kid,
+        &s1.payload,
+        b"Stillpost SPT/1 Wrong",
+        crypto::CONTENT_TYPE,
+    )?;
 
     let (att, kek, call) = extras_generate()?;
     let descriptor = descriptor_vector(&ak.root, &root_spki, &sign_spki, &enc_spki)?;
@@ -224,18 +245,31 @@ fn relay_primary_vectors() -> Json {
 }
 
 /// Valid profile (sequence 3) and the same payload under the envelope AAD.
-fn profile_vectors(root: &crypto::SignKey, root_spki: &[u8], account: &[u8]) -> Result<(String, String)> {
+fn profile_vectors(
+    root: &crypto::SignKey,
+    root_spki: &[u8],
+    account: &[u8],
+) -> Result<(String, String)> {
     let good = crate::profile::sign(root, root_spki, account, &profile_records(), 3, CREATED)?;
     let rec = unhex(good["record"].as_str().unwrap_or(""))?;
     let s1 = cose::parse(&rec)?;
-    let bad = cose::sign(root, &crypto::fingerprint(root_spki), &s1.payload, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+    let bad = cose::sign(
+        root,
+        &crypto::fingerprint(root_spki),
+        &s1.payload,
+        crypto::EXTERNAL_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )?;
     Ok((hex(&rec), hex(&bad)))
 }
 
 fn verify_profile(j: &Json) -> Result<()> {
     let root = hexfield(j, &["a", "root_spki"])?;
     let p = crate::profile::verify(&root, &hexfield(j, &["profile_a"])?)?;
-    if p["sequence"] != 3 || p["records"]["name"] != PROFILE_NAME || p["records"]["avatar"]["length"] != 6 {
+    if p["sequence"] != 3
+        || p["records"]["name"] != PROFILE_NAME
+        || p["records"]["avatar"]["length"] != 6
+    {
         bail!("profile: contents differ");
     }
     if !p["ignored"].as_array().is_some_and(|a| a.is_empty()) {
@@ -253,8 +287,13 @@ fn verify_profile(j: &Json) -> Result<()> {
     {
         bail!("profile: relay.primary split differs");
     }
-    for bad in prim["bad"].as_array().ok_or_else(|| Error::new("profile: no relay_primary bad vector"))? {
-        let Some(v) = bad.as_str() else { bail!("profile: bad vector not a string") };
+    for bad in prim["bad"]
+        .as_array()
+        .ok_or_else(|| Error::new("profile: no relay_primary bad vector"))?
+    {
+        let Some(v) = bad.as_str() else {
+            bail!("profile: bad vector not a string")
+        };
         if crate::profile::valid_value("relay.primary", v) {
             bail!("profile: rejected form accepted: {v:?}");
         }
@@ -313,7 +352,11 @@ pub fn verify(j: &Json) -> Result<()> {
     // 3. Manifest.
     let root_pub = crypto::parse_mldsa_spki(&hexfield(j, &["a", "root_spki"])?)?;
     let ms = cose::parse(&hexfield(j, &["manifest_a"])?)?;
-    ms.verify(&root_pub, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+    ms.verify(
+        &root_pub,
+        crypto::EXTERNAL_AAD.as_bytes(),
+        crypto::CONTENT_TYPE,
+    )?;
     let mf = protocol::parse_manifest(&ms.payload)?;
     let a_sign = hexfield(j, &["a", "signing_spki"])?;
     let a_enc = hexfield(j, &["a", "encryption_spki"])?;
@@ -340,7 +383,9 @@ pub fn verify(j: &Json) -> Result<()> {
     envelope::verify(&s1, &sign_pub)?;
     let pt = cms::decrypt(&env.cms, &hexfield(j, &["b_prekey", "ski"])?, &pk_dk)?;
     let pm = protocol::parse_peer_message(&pt)?;
-    if pm.text.as_deref() != Some(field(j, &["peer_text"])?) || hex(&pm.conversation_id) != field(j, &["conversation_id"])? {
+    if pm.text.as_deref() != Some(field(j, &["peer_text"])?)
+        || hex(&pm.conversation_id) != field(j, &["conversation_id"])?
+    {
         bail!("peer: decrypted content differs");
     }
     let bk = party_keys(j, "b")?;
@@ -369,7 +414,12 @@ pub fn verify(j: &Json) -> Result<()> {
 // Attachments (§14), KEKRecipientInfo CMS (§32.1.6), group-call signals (§16)
 // ---------------------------------------------------------------------------
 
-const ATT_SIZES: [u64; 4] = [0, 100, attachment::CHUNK_SIZE, 2 * attachment::CHUNK_SIZE + 321];
+const ATT_SIZES: [u64; 4] = [
+    0,
+    100,
+    attachment::CHUNK_SIZE,
+    2 * attachment::CHUNK_SIZE + 321,
+];
 
 /// Plaintext is a rule, not data: byte j is (j*31 + 7) mod 251.
 fn pattern(size: u64) -> Vec<u8> {
@@ -415,29 +465,174 @@ fn discovery_cases() -> Result<Json> {
         })
     };
     Ok(json!([
-        case("forward", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
-            case("forward_extra_keys", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org future=whatever".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
-            case("forward_root_upper", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", &ROOT.to_uppercase()).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
-            case("reverse", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost".replace("ROOT", ROOT).as_str()], hit(ROOT, None, Some("example.org"), Some("Stillpost"))),
-            case("reverse_no_label", vec!["v=spt1 root=ROOT serves=example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, None, Some("example.org"), None)),
-            case("first_valid_wins", vec!["not a record", "v=spt1 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], hit(ROOT, Some("https://relay.example.org"), None, None)),
-            case("missing_version", vec!["root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("unknown_version", vec!["v=spt2 root=ROOT endpoint=https://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("bad_root", vec!["v=spt1 root=402e endpoint=https://relay.example.org"], json!(null)),
-            case("missing_root", vec!["v=spt1 endpoint=https://relay.example.org"], json!(null)),
-            case("both_roles", vec!["v=spt1 root=ROOT endpoint=https://relay.example.org serves=example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("malformed_endpoint", vec!["v=spt1 root=ROOT endpoint=relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("bad_label", vec!["v=spt1 root=ROOT serves=example.org label=".replace("ROOT", ROOT).as_str()], json!(null)),
-            // Unicode edges (§13.4): the label is ASCII graphic only and the
-            // endpoint scheme is ASCII case-insensitive. The Go parser used
-            // a Unicode-aware test here and disagreed with Rust.
-            case("label_non_ascii", vec!["v=spt1 root=ROOT serves=example.org label=Stillpöst".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("label_emoji", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost 🙂".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("label_nbsp", vec!["v=spt1 root=ROOT serves=example.org label=Stillpost\u{a0}x".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("endpoint_scheme_fold", vec!["v=spt1 root=ROOT endpoint=httpſ://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("endpoint_scheme_non_ascii", vec!["v=spt1 root=ROOT endpoint=ｈttps://relay.example.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("serves_non_ascii", vec!["v=spt1 root=ROOT serves=exämple.org".replace("ROOT", ROOT).as_str()], json!(null)),
-            case("no_records", Vec::<&str>::new(), json!(null)),
+        case(
+            "forward",
+            vec![
+                "v=spt1 root=ROOT endpoint=https://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            hit(ROOT, Some("https://relay.example.org"), None, None)
+        ),
+        case(
+            "forward_extra_keys",
+            vec![
+                "v=spt1 root=ROOT endpoint=https://relay.example.org future=whatever"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            hit(ROOT, Some("https://relay.example.org"), None, None)
+        ),
+        case(
+            "forward_root_upper",
+            vec![
+                "v=spt1 root=ROOT endpoint=https://relay.example.org"
+                    .replace("ROOT", &ROOT.to_uppercase())
+                    .as_str()
+            ],
+            hit(ROOT, Some("https://relay.example.org"), None, None)
+        ),
+        case(
+            "reverse",
+            vec![
+                "v=spt1 root=ROOT serves=example.org label=Stillpost"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            hit(ROOT, None, Some("example.org"), Some("Stillpost"))
+        ),
+        case(
+            "reverse_no_label",
+            vec![
+                "v=spt1 root=ROOT serves=example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            hit(ROOT, None, Some("example.org"), None)
+        ),
+        case(
+            "first_valid_wins",
+            vec![
+                "not a record",
+                "v=spt1 root=ROOT endpoint=https://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            hit(ROOT, Some("https://relay.example.org"), None, None)
+        ),
+        case(
+            "missing_version",
+            vec![
+                "root=ROOT endpoint=https://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "unknown_version",
+            vec![
+                "v=spt2 root=ROOT endpoint=https://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "bad_root",
+            vec!["v=spt1 root=402e endpoint=https://relay.example.org"],
+            json!(null)
+        ),
+        case(
+            "missing_root",
+            vec!["v=spt1 endpoint=https://relay.example.org"],
+            json!(null)
+        ),
+        case(
+            "both_roles",
+            vec![
+                "v=spt1 root=ROOT endpoint=https://relay.example.org serves=example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "malformed_endpoint",
+            vec![
+                "v=spt1 root=ROOT endpoint=relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "bad_label",
+            vec![
+                "v=spt1 root=ROOT serves=example.org label="
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        // Unicode edges (§13.4): the label is ASCII graphic only and the
+        // endpoint scheme is ASCII case-insensitive. The Go parser used
+        // a Unicode-aware test here and disagreed with Rust.
+        case(
+            "label_non_ascii",
+            vec![
+                "v=spt1 root=ROOT serves=example.org label=Stillpöst"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "label_emoji",
+            vec![
+                "v=spt1 root=ROOT serves=example.org label=Stillpost 🙂"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "label_nbsp",
+            vec![
+                "v=spt1 root=ROOT serves=example.org label=Stillpost\u{a0}x"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "endpoint_scheme_fold",
+            vec![
+                "v=spt1 root=ROOT endpoint=httpſ://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "endpoint_scheme_non_ascii",
+            vec![
+                "v=spt1 root=ROOT endpoint=ｈttps://relay.example.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case(
+            "serves_non_ascii",
+            vec![
+                "v=spt1 root=ROOT serves=exämple.org"
+                    .replace("ROOT", ROOT)
+                    .as_str()
+            ],
+            json!(null)
+        ),
+        case("no_records", Vec::<&str>::new(), json!(null)),
     ]))
 }
 
@@ -450,7 +645,9 @@ fn pad_vector() -> Result<Json> {
         b = (7 * b).div_ceil(5);
     }
     let mut buckets = vec![];
-    for len in [1u64, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000, 20_000_000, 30_000_000] {
+    for len in [
+        1u64, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000, 20_000_000, 30_000_000,
+    ] {
         buckets.push(json!({ "in": len, "out": pad::pad_bucket(len) }));
     }
     let pm = protocol::PeerMessage {
@@ -466,7 +663,8 @@ fn pad_vector() -> Result<Json> {
         ..Default::default()
     };
     let bare = protocol::encode_peer_message(&pm)?;
-    let (bucket, n) = pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
+    let (bucket, n) =
+        pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
     let mut padded = pm.clone();
     padded.pad = Some(vec![0u8; n as usize]);
     let encoded = protocol::encode_peer_message(&padded)?;
@@ -486,7 +684,8 @@ fn pad_vector() -> Result<Json> {
             m["padded_size"] = json!(attachment::CHUNK_SIZE * (count - 1) + target);
         }
         m["manifest_hash"] = json!(hex(&attachment::manifest_hash(&m)?));
-        let sealed_last = attachment::seal_chunk(&m, count - 1, &pt(size)[(size - tail) as usize..])?;
+        let sealed_last =
+            attachment::seal_chunk(&m, count - 1, &pt(size)[(size - tail) as usize..])?;
         chunks.push(json!({
             "size": size, "padded_size": m.get("padded_size").cloned().unwrap_or(json!(null)),
             "manifest_hash": m["manifest_hash"], "tail": tail,
@@ -500,19 +699,38 @@ fn pad_vector() -> Result<Json> {
 
 /// Relay-descriptor vector (§7.3, Appendix C.6): root-signed COSE the other
 /// implementation must verify and decode.
-fn descriptor_vector(root: &crypto::SignKey, root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
+fn descriptor_vector(
+    root: &crypto::SignKey,
+    root_spki: &[u8],
+    sign_spki: &[u8],
+    enc_spki: &[u8],
+) -> Result<Json> {
     let server_id = crypto::fingerprint(root_spki);
     // SPECIFICATION-1.1 §1.4: the frozen vector (capabilities absent) plus two
     // 1.1 vectors: codes [1,2,3] and codes with values a client must ignore.
     let mk = |caps: &[u64]| -> Result<Vec<u8>> {
         let d = protocol::Descriptor {
-            version: 1, server_id: server_id.clone(), root_spki: root_spki.to_vec(),
-            service_signing_spki: sign_spki.to_vec(), service_encryption_spki: enc_spki.to_vec(),
-            sequence: 1, issued_at: CREATED, expires_at: CREATED + 7 * 86400,
-            base_url: "https://relay.example.test".into(), extensions: vec![],
-            profile: None, vapid_public_key: String::new(), capabilities: caps.to_vec(),
+            version: 1,
+            server_id: server_id.clone(),
+            root_spki: root_spki.to_vec(),
+            service_signing_spki: sign_spki.to_vec(),
+            service_encryption_spki: enc_spki.to_vec(),
+            sequence: 1,
+            issued_at: CREATED,
+            expires_at: CREATED + 7 * 86400,
+            base_url: "https://relay.example.test".into(),
+            extensions: vec![],
+            profile: None,
+            vapid_public_key: String::new(),
+            capabilities: caps.to_vec(),
         };
-        cose::sign(root, &crypto::fingerprint(root_spki), &protocol::encode_descriptor(&d)?, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)
+        cose::sign(
+            root,
+            &crypto::fingerprint(root_spki),
+            &protocol::encode_descriptor(&d)?,
+            crypto::EXTERNAL_AAD.as_bytes(),
+            crypto::CONTENT_TYPE,
+        )
     };
     Ok(json!({
         "descriptor_cose": hex(&mk(&[])?), "server_id": hex(&server_id), "base_url": "https://relay.example.test",
@@ -542,9 +760,25 @@ fn backup_vector() -> Result<Json> {
     });
     let salt = [0x11u8; 16];
     let nonce = [0x22u8; 12];
-    use crate::backup::{build_container_sealed, PROFILE_PASSPHRASE, PROFILE_SEED};
-    let c_seed = build_container_sealed(PROFILE_SEED, &entropy, &payload, CREATED, Some(3), &salt, &nonce)?;
-    let c_pass = build_container_sealed(PROFILE_PASSPHRASE, PASSPHRASE, &payload, CREATED, None, &salt, &nonce)?;
+    use crate::backup::{PROFILE_PASSPHRASE, PROFILE_SEED, build_container_sealed};
+    let c_seed = build_container_sealed(
+        PROFILE_SEED,
+        &entropy,
+        &payload,
+        CREATED,
+        Some(3),
+        &salt,
+        &nonce,
+    )?;
+    let c_pass = build_container_sealed(
+        PROFILE_PASSPHRASE,
+        PASSPHRASE,
+        &payload,
+        CREATED,
+        None,
+        &salt,
+        &nonce,
+    )?;
     Ok(json!({
         "entropy": hex(&entropy), "phrase": phrase,
         "passphrase": String::from_utf8_lossy(PASSPHRASE),
@@ -558,11 +792,16 @@ fn backup_vector() -> Result<Json> {
 fn control_vector(root_spki: &[u8], sign_spki: &[u8], enc_spki: &[u8]) -> Result<Json> {
     let dev = vec![0xA5u8; 16];
     let mf = protocol::encode_manifest(&Manifest {
-        account_id: vec![], device_id: dev.clone(),
+        account_id: vec![],
+        device_id: dev.clone(),
         signing_fingerprint: crypto::fingerprint(sign_spki),
         encryption_fingerprint: crypto::fingerprint(enc_spki),
-        created_at: CREATED, epoch: 1, status: 0,
-        valid_from: CREATED, valid_until: CREATED + 7 * 86400, label: None,
+        created_at: CREATED,
+        epoch: 1,
+        status: 0,
+        valid_from: CREATED,
+        valid_until: CREATED + 7 * 86400,
+        label: None,
     })?;
     let body = Value::Map(vec![
         (Value::Uint(0), Value::Text("fixture".into())),
@@ -617,16 +856,39 @@ fn extras_generate() -> Result<(Json, Json, Json)> {
     let pt = b"Stillpost SPT/1 KEKRecipientInfo conformance";
     let kek = json!({ "kek": hex(&k), "key_id": hex(&kid), "plaintext": hex(pt), "blob": hex(&cms::encrypt_kek(pt, &kid, &k)?) });
 
-    let (secret, call_id, gid, gcid) = (crypto::random_vec(32)?, crypto::random_vec(16)?, crypto::random_vec(48)?, crypto::random_vec(16)?);
-    let member = |a: Vec<u8>, d: Vec<u8>| Value::Map(vec![(Value::Uint(0), Value::Bytes(a)), (Value::Uint(1), Value::Bytes(d))]);
+    let (secret, call_id, gid, gcid) = (
+        crypto::random_vec(32)?,
+        crypto::random_vec(16)?,
+        crypto::random_vec(48)?,
+        crypto::random_vec(16)?,
+    );
+    let member = |a: Vec<u8>, d: Vec<u8>| {
+        Value::Map(vec![
+            (Value::Uint(0), Value::Bytes(a)),
+            (Value::Uint(1), Value::Bytes(d)),
+        ])
+    };
     let body = cbor::encode(&Value::Map(vec![
         (Value::Uint(0), Value::Bytes(call_id.clone())),
         (Value::Uint(1), Value::Uint(client::CALL_ROSTER)),
-        (Value::Uint(3), Value::Map(vec![(Value::Uint(0), Value::Uint(1)), (Value::Uint(1), Value::Uint(1)), (Value::Uint(2), Value::Uint(1))])),
+        (
+            Value::Uint(3),
+            Value::Map(vec![
+                (Value::Uint(0), Value::Uint(1)),
+                (Value::Uint(1), Value::Uint(1)),
+                (Value::Uint(2), Value::Uint(1)),
+            ]),
+        ),
         (Value::Uint(5), Value::Uint(CREATED)),
         (Value::Uint(6), Value::Bytes(gid.clone())),
         (Value::Uint(7), Value::Bytes(gcid.clone())),
-        (Value::Uint(8), Value::Array(vec![member(crypto::random_vec(48)?, crypto::random_vec(16)?), member(crypto::random_vec(48)?, crypto::random_vec(16)?)])),
+        (
+            Value::Uint(8),
+            Value::Array(vec![
+                member(crypto::random_vec(48)?, crypto::random_vec(16)?),
+                member(crypto::random_vec(48)?, crypto::random_vec(16)?),
+            ]),
+        ),
     ]))?;
     let key = client::call_signal_key(&secret)?;
     let call = json!({
@@ -641,19 +903,31 @@ fn extras_generate() -> Result<(Json, Json, Json)> {
 /// truncate to the true tail.
 #[cfg(feature = "spt1_1")]
 fn verify_pad(j: &Json) -> Result<()> {
-    let p = j.get("pad").ok_or_else(|| Error::new("pad: vectors missing"))?;
+    let p = j
+        .get("pad")
+        .ok_or_else(|| Error::new("pad: vectors missing"))?;
     let mut ladder = vec![];
     let mut b = pad::PAD_BASE;
     for _ in 0..32 {
         ladder.push(b);
         b = (7 * b).div_ceil(5);
     }
-    let want: Vec<u64> = p["ladder"].as_array().ok_or_else(|| Error::new("pad: no ladder"))?.iter().filter_map(|v| v.as_u64()).collect();
+    let want: Vec<u64> = p["ladder"]
+        .as_array()
+        .ok_or_else(|| Error::new("pad: no ladder"))?
+        .iter()
+        .filter_map(|v| v.as_u64())
+        .collect();
     if want != ladder {
         bail!("pad: ladder differs");
     }
-    for case in p["buckets"].as_array().ok_or_else(|| Error::new("pad: no bucket cases"))? {
-        let len = case["in"].as_u64().ok_or_else(|| Error::new("pad: bucket case"))?;
+    for case in p["buckets"]
+        .as_array()
+        .ok_or_else(|| Error::new("pad: no bucket cases"))?
+    {
+        let len = case["in"]
+            .as_u64()
+            .ok_or_else(|| Error::new("pad: bucket case"))?;
         let out = case["out"].as_u64();
         if out != pad::pad_bucket(len) {
             bail!("pad: bucket for {len} differs");
@@ -676,7 +950,8 @@ fn verify_pad(j: &Json) -> Result<()> {
     if c["bare_len"].as_u64() != Some(bare.len() as u64) {
         bail!("pad: bare length differs");
     }
-    let (bucket, n) = pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
+    let (bucket, n) =
+        pad::pad_for(bare.len() as u64).ok_or_else(|| Error::new("pad: no bucket"))?;
     if c["bucket"].as_u64() != Some(bucket) || c["pad_len"].as_u64() != Some(n) {
         bail!("pad: bucket or pad length differs");
     }
@@ -687,7 +962,11 @@ fn verify_pad(j: &Json) -> Result<()> {
     }
     // The encoded content decodes with all-zero padding and is a bucket.
     let decoded = protocol::parse_peer_message(&unhex(c["encoded"].as_str().unwrap_or(""))?)?;
-    if decoded.pad.as_deref().is_none_or(|p| p.iter().any(|&x| x != 0)) {
+    if decoded
+        .pad
+        .as_deref()
+        .is_none_or(|p| p.iter().any(|&x| x != 0))
+    {
         bail!("pad: label 13 is not all zeros");
     }
     if unhex(c["encoded"].as_str().unwrap_or(""))?.len() as u64 != bucket {
@@ -698,8 +977,13 @@ fn verify_pad(j: &Json) -> Result<()> {
         "file_key": hex(&[2u8; 32]), "nonce_prefix": hex(&[3u8; 8]),
         "name": "padded.bin", "media_type": "application/octet-stream", "expires_at": CREATED + 7 * 86400,
     });
-    for case in p["chunks"].as_array().ok_or_else(|| Error::new("pad: no chunk cases"))? {
-        let size = case["size"].as_u64().ok_or_else(|| Error::new("pad: chunk case"))?;
+    for case in p["chunks"]
+        .as_array()
+        .ok_or_else(|| Error::new("pad: no chunk cases"))?
+    {
+        let size = case["size"]
+            .as_u64()
+            .ok_or_else(|| Error::new("pad: chunk case"))?;
         let digest = hex(&crypto::fingerprint(&{
             let s = size as usize;
             (0..s).map(|i| (i % 251) as u8).collect::<Vec<u8>>()
@@ -712,13 +996,19 @@ fn verify_pad(j: &Json) -> Result<()> {
             bail!("pad: padded manifest hash differs");
         }
         let count = attachment::chunks_for(size);
-        let tail = case["tail"].as_u64().ok_or_else(|| Error::new("pad: no tail"))?;
+        let tail = case["tail"]
+            .as_u64()
+            .ok_or_else(|| Error::new("pad: no tail"))?;
         let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
         let sealed = attachment::seal_chunk(&m, count - 1, &data[(size - tail) as usize..])?;
         if hex(&sealed) != case["sealed_last"].as_str().unwrap_or("") {
             bail!("pad: sealed last chunk differs");
         }
-        let plain = attachment::true_chunk(&m, count - 1, attachment::open_chunk(&m, count - 1, &sealed)?);
+        let plain = attachment::true_chunk(
+            &m,
+            count - 1,
+            attachment::open_chunk(&m, count - 1, &sealed)?,
+        );
         if plain != data[(size - tail) as usize..] {
             bail!("pad: opened tail differs");
         }
@@ -727,8 +1017,12 @@ fn verify_pad(j: &Json) -> Result<()> {
 }
 
 fn extras_verify(j: &Json) -> Result<()> {
-    let att = j.get("attachment").ok_or_else(|| Error::new("attachment: vectors missing"))?;
-    let cases = att["cases"].as_array().ok_or_else(|| Error::new("attachment: no cases"))?;
+    let att = j
+        .get("attachment")
+        .ok_or_else(|| Error::new("attachment: vectors missing"))?;
+    let cases = att["cases"]
+        .as_array()
+        .ok_or_else(|| Error::new("attachment: no cases"))?;
     if cases.len() != ATT_SIZES.len() {
         bail!("attachment: vectors missing");
     }
@@ -746,7 +1040,9 @@ fn extras_verify(j: &Json) -> Result<()> {
         if c["manifest_hash"] != hex(&attachment::manifest_hash(&m)?).as_str() {
             bail!("attachment case {n}: manifest hash differs");
         }
-        let want = c["sealed_sha256"].as_array().ok_or_else(|| Error::new("attachment: no chunks"))?;
+        let want = c["sealed_sha256"]
+            .as_array()
+            .ok_or_else(|| Error::new("attachment: no chunks"))?;
         if want.len() as u64 != attachment::chunks_for(size) {
             bail!("attachment case {n}: chunk count differs");
         }
@@ -755,7 +1051,9 @@ fn extras_verify(j: &Json) -> Result<()> {
             let hi = ((i + 1) * attachment::CHUNK_SIZE).min(size) as usize;
             let sealed = attachment::seal_chunk(&m, i, &pt[lo..hi])?;
             if want[i as usize] != sha256_hex(&sealed).as_str() {
-                bail!("attachment case {n} chunk {i}: sealed bytes differ (nonce, AAD or key construction)");
+                bail!(
+                    "attachment case {n} chunk {i}: sealed bytes differ (nonce, AAD or key construction)"
+                );
             }
             if attachment::open_chunk(&m, i, &sealed)? != pt[lo..hi] {
                 bail!("attachment case {n} chunk {i}: does not open");
@@ -777,8 +1075,13 @@ fn extras_verify(j: &Json) -> Result<()> {
         }
     }
 
-    let k = j.get("kek_cms").ok_or_else(|| Error::new("kek: vector missing"))?;
-    let (blob, kek) = (unhex(k["blob"].as_str().unwrap_or(""))?, unhex(k["kek"].as_str().unwrap_or(""))?);
+    let k = j
+        .get("kek_cms")
+        .ok_or_else(|| Error::new("kek: vector missing"))?;
+    let (blob, kek) = (
+        unhex(k["blob"].as_str().unwrap_or(""))?,
+        unhex(k["kek"].as_str().unwrap_or(""))?,
+    );
     if hex(&cms::kek_key_id(&blob)?) != k["key_id"].as_str().unwrap_or("") {
         bail!("kek: key identifier differs");
     }
@@ -794,7 +1097,9 @@ fn extras_verify(j: &Json) -> Result<()> {
         bail!("kek: tampered blob opened");
     }
 
-    let c = j.get("call_signal").ok_or_else(|| Error::new("call: vector missing"))?;
+    let c = j
+        .get("call_signal")
+        .ok_or_else(|| Error::new("call: vector missing"))?;
     let key = client::call_signal_key(&unhex(c["secret"].as_str().unwrap_or(""))?)?;
     if hex(&key) != c["signal_key"].as_str().unwrap_or("") {
         bail!("call: signal key derivation differs");
@@ -809,12 +1114,21 @@ fn extras_verify(j: &Json) -> Result<()> {
     }
     let m = cbor::decode(&body)?;
     for (label, name) in [(0u64, "call_id"), (6, "group_id"), (7, "group_call_id")] {
-        let got = hex(cbor::as_bytes(m.map_get_uint(label).ok_or_else(|| Error::new("call: label missing"))?)?);
+        let got = hex(cbor::as_bytes(
+            m.map_get_uint(label)
+                .ok_or_else(|| Error::new("call: label missing"))?,
+        )?);
         if got != c[name].as_str().unwrap_or("") {
             bail!("call: {name} differs");
         }
     }
-    if cbor::as_array(m.map_get_uint(8).ok_or_else(|| Error::new("call: roster missing"))?)?.len() != 2 {
+    if cbor::as_array(
+        m.map_get_uint(8)
+            .ok_or_else(|| Error::new("call: roster missing"))?,
+    )?
+    .len()
+        != 2
+    {
         bail!("call: roster must hold two devices");
     }
     if cms::decrypt_kek(&blob, &client::call_signal_key(&crypto::random_vec(32)?)?).is_ok() {
@@ -832,7 +1146,9 @@ fn extras_verify(j: &Json) -> Result<()> {
 
 /// Appendix C vectors: descriptor, control framing, handle probe.
 fn verify_descriptor_vector(j: &Json) -> Result<()> {
-    let d = j.get("descriptor").ok_or_else(|| Error::new("descriptor: vector missing"))?;
+    let d = j
+        .get("descriptor")
+        .ok_or_else(|| Error::new("descriptor: vector missing"))?;
     let blob = unhex(d["descriptor_cose"].as_str().unwrap_or(""))?;
     let s1 = cose::parse(&blob)?;
     let desc = protocol::parse_descriptor(&s1.payload)?;
@@ -843,7 +1159,8 @@ fn verify_descriptor_vector(j: &Json) -> Result<()> {
     }
     if hex(&desc.server_id) != d["server_id"].as_str().unwrap_or("")
         || desc.base_url != d["base_url"].as_str().unwrap_or("x")
-        || desc.expires_at <= CREATED {
+        || desc.expires_at <= CREATED
+    {
         bail!("descriptor: fields do not match the vector");
     }
     // SPECIFICATION-1.1 §1.4: capability vectors, when present.
@@ -872,7 +1189,9 @@ fn verify_descriptor_vector(j: &Json) -> Result<()> {
 /// and the negatives.
 #[cfg(feature = "spt1_1")]
 fn verify_backup_vector(j: &Json) -> Result<()> {
-    let b = j.get("backup").ok_or_else(|| Error::new("backup: vector missing"))?;
+    let b = j
+        .get("backup")
+        .ok_or_else(|| Error::new("backup: vector missing"))?;
     let entropy = unhex(b["entropy"].as_str().unwrap_or(""))?;
     if crate::backup::phrase_from_seed(&entropy)? != b["phrase"].as_str().unwrap_or("") {
         bail!("backup: phrase does not match the vector");
@@ -882,7 +1201,10 @@ fn verify_backup_vector(j: &Json) -> Result<()> {
         bail!("backup: phrase round-trip changed the seed");
     }
     let payload = &b["payload"];
-    let (p, m) = crate::backup::open_container(&unhex(b["container_seed"].as_str().unwrap_or(""))?, &entropy)?;
+    let (p, m) = crate::backup::open_container(
+        &unhex(b["container_seed"].as_str().unwrap_or(""))?,
+        &entropy,
+    )?;
     if p != *payload {
         bail!("backup: seed-profile container payload mismatch");
     }
@@ -900,10 +1222,17 @@ fn verify_backup_vector(j: &Json) -> Result<()> {
         bail!("backup: passphrase-profile container meta mismatch");
     }
     // Negatives: wrong secrets, and a tampered header byte.
-    if crate::backup::open_container(&unhex(b["container_seed"].as_str().unwrap_or(""))?, b"nope").is_ok() {
+    if crate::backup::open_container(&unhex(b["container_seed"].as_str().unwrap_or(""))?, b"nope")
+        .is_ok()
+    {
         bail!("backup: wrong seed must fail");
     }
-    if crate::backup::open_container(&unhex(b["container_passphrase"].as_str().unwrap_or(""))?, b"nope").is_ok() {
+    if crate::backup::open_container(
+        &unhex(b["container_passphrase"].as_str().unwrap_or(""))?,
+        b"nope",
+    )
+    .is_ok()
+    {
         bail!("backup: wrong passphrase must fail");
     }
     let mut tampered = unhex(b["container_seed"].as_str().unwrap_or(""))?;
@@ -915,7 +1244,9 @@ fn verify_backup_vector(j: &Json) -> Result<()> {
 }
 
 fn verify_control_vector(j: &Json) -> Result<()> {
-    let c = j.get("control_framing").ok_or_else(|| Error::new("control-framing: vector missing"))?;
+    let c = j
+        .get("control_framing")
+        .ok_or_else(|| Error::new("control-framing: vector missing"))?;
     let wire = unhex(c["register_request"].as_str().unwrap_or(""))?;
     let (op, body) = protocol::parse_control(&wire)?;
     if op != client::OP_REGISTER || op != c["op"].as_u64().unwrap_or(u64::MAX) {
@@ -929,14 +1260,21 @@ fn verify_control_vector(j: &Json) -> Result<()> {
 }
 
 fn verify_handle_probe_vector(j: &Json) -> Result<()> {
-    let c = j.get("handle_probe").ok_or_else(|| Error::new("handle-probe: vector missing"))?;
+    let c = j
+        .get("handle_probe")
+        .ok_or_else(|| Error::new("handle-probe: vector missing"))?;
     let wire = unhex(c["request"].as_str().unwrap_or(""))?;
     let (op, body) = protocol::parse_control(&wire)?;
     if op != client::OP_HANDLE_CHECK {
         bail!("handle-probe: wrong op code");
     }
     let m = cbor::as_map(&body)?;
-    let handle = cbor::as_text(m.iter().find(|(k, _)| *k == Value::Uint(1)).map(|(_, v)| v).ok_or_else(|| Error::new("handle-probe: handle missing"))?)?;
+    let handle = cbor::as_text(
+        m.iter()
+            .find(|(k, _)| *k == Value::Uint(1))
+            .map(|(_, v)| v)
+            .ok_or_else(|| Error::new("handle-probe: handle missing"))?,
+    )?;
     if handle != c["handle"].as_str().unwrap_or("x") {
         bail!("handle-probe: handle differs");
     }
@@ -1024,10 +1362,17 @@ fn spt1_1_vector(a: &Json, ak: &Keys) -> Result<Json> {
 /// opaque, so only its octet-string shape is fixed).
 fn services_vector() -> Result<Json> {
     let kv = |label: u64, v: Value| (Value::Uint(label), v);
-    let quota_response = cbor::encode(&Value::Map(vec![kv(0, Value::Uint(123456789)), kv(1, Value::Uint(68719476736))]))?;
+    let quota_response = cbor::encode(&Value::Map(vec![
+        kv(0, Value::Uint(123456789)),
+        kv(1, Value::Uint(68719476736)),
+    ]))?;
     let rate_limited_body = cbor::encode(&Value::Map(vec![kv(0, Value::Uint(120))]))?;
     let subscribe_request = cbor::encode(&Value::Map(vec![kv(0, Value::Bytes(vec![0u8; 52]))]))?;
-    let subscribe_response = cbor::encode(&Value::Map(vec![kv(0, Value::Array(vec![])), kv(1, Value::Uint(42)), kv(2, Value::Bytes(vec![0u8; 52]))]))?;
+    let subscribe_response = cbor::encode(&Value::Map(vec![
+        kv(0, Value::Array(vec![])),
+        kv(1, Value::Uint(42)),
+        kv(2, Value::Bytes(vec![0u8; 52])),
+    ]))?;
     Ok(json!({
         "quota_response": hex(&quota_response),
         "rate_limited_body": hex(&rate_limited_body),
@@ -1045,13 +1390,17 @@ fn sync_vector() -> Result<Json> {
     let bv = backup_vector()?;
     let blob = unhex(bv["container_seed"].as_str().unwrap_or(""))?;
     let sync_gen = bv["generation"].as_u64().unwrap_or(0);
-    let put_request = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen)),
-        (Value::Uint(1), Value::Bytes(blob.clone()))])?;
+    let put_request = sync_hex(&mut [
+        (Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone())),
+    ])?;
     let get_request_latest = sync_hex(&mut [])?;
     let get_request_gen = sync_hex(&mut [(Value::Uint(0), Value::Uint(1))])?;
     let put_response = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen))])?;
-    let get_response = sync_hex(&mut [(Value::Uint(0), Value::Uint(sync_gen)),
-        (Value::Uint(1), Value::Bytes(blob.clone()))])?;
+    let get_response = sync_hex(&mut [
+        (Value::Uint(0), Value::Uint(sync_gen)),
+        (Value::Uint(1), Value::Bytes(blob.clone())),
+    ])?;
     let register_min_epoch = sync_hex(&mut [(Value::Uint(0), Value::Uint(12))])?;
     Ok(json!({
         "generation": sync_gen,
@@ -1069,8 +1418,6 @@ fn sync_hex(pairs: &mut [(Value, Value)]) -> Result<String> {
     Ok(hex(&cbor::encode(&Value::Map(pairs.to_vec()))?))
 }
 
-
-
 /// Verifies the SPT/1.1 vectors (§5-§8 wire shapes).
 #[cfg(feature = "spt1_1")]
 /// SPT/1.1 §13: the discovery parse cases (§13.4). The lookup itself has
@@ -1078,7 +1425,10 @@ fn sync_hex(pairs: &mut [(Value, Value)]) -> Result<String> {
 /// work every client that wants discovery inherits from the core.
 #[cfg(feature = "spt1_1")]
 fn verify_discovery_cases(d: &Json) -> Result<()> {
-    for c in d.as_array().ok_or_else(|| Error::new("discovery: no cases"))? {
+    for c in d
+        .as_array()
+        .ok_or_else(|| Error::new("discovery: no cases"))?
+    {
         let records: Vec<String> = c["records"]
             .as_array()
             .ok_or_else(|| Error::new("discovery: records missing"))?
@@ -1108,12 +1458,18 @@ fn verify_discovery_cases(d: &Json) -> Result<()> {
 
 #[cfg(feature = "spt1_1")]
 fn verify_spt1_1_vector(j: &Json) -> Result<()> {
-    let v = j.get("spt1_1").ok_or_else(|| Error::new("spt1_1: vector missing"))?;
+    let v = j
+        .get("spt1_1")
+        .ok_or_else(|| Error::new("spt1_1: vector missing"))?;
 
     // Complete manifest set: two manifests, same epoch, statuses [0, 1].
-    let mu = v.get("manifest_update").ok_or_else(|| Error::new("spt1_1: manifest_update missing"))?;
+    let mu = v
+        .get("manifest_update")
+        .ok_or_else(|| Error::new("spt1_1: manifest_update missing"))?;
     let root = crypto::parse_mldsa_spki(&unhex(mu["root_spki"].as_str().unwrap_or(""))?)?;
-    let manifests = mu["manifests"].as_array().ok_or_else(|| Error::new("spt1_1: manifests missing"))?;
+    let manifests = mu["manifests"]
+        .as_array()
+        .ok_or_else(|| Error::new("spt1_1: manifests missing"))?;
     if manifests.len() != 2 {
         bail!("spt1_1: manifest set must hold two devices");
     }
@@ -1137,12 +1493,18 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
 
     // Flagged prekey record carries label 6 = 1; the ordinary record omits
     // it. Both verify under the device signing key carried in the vector.
-    let pf = v.get("prekey_flag").ok_or_else(|| Error::new("spt1_1: prekey_flag missing"))?;
+    let pf = v
+        .get("prekey_flag")
+        .ok_or_else(|| Error::new("spt1_1: prekey_flag missing"))?;
     let sign_pub = crypto::parse_mldsa_spki(&unhex(pf["signing_spki"].as_str().unwrap_or(""))?)?;
     for (name, want) in [("flagged", 1u64), ("ordinary", 0u64)] {
         let blob = unhex(pf[name].as_str().unwrap_or(""))?;
         let s1 = cose::parse(&blob)?;
-        s1.verify(&sign_pub, crypto::EXTERNAL_AAD.as_bytes(), crypto::CONTENT_TYPE)?;
+        s1.verify(
+            &sign_pub,
+            crypto::EXTERNAL_AAD.as_bytes(),
+            crypto::CONTENT_TYPE,
+        )?;
         let rec = protocol::parse_prekey_record(&s1.payload)?;
         if rec.last_resort != want {
             bail!("spt1_1: prekey record {name} label 6 mismatch");
@@ -1158,22 +1520,40 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     }
 
     // SPT/1.1 §13: the discovery parse cases.
-    verify_discovery_cases(v.get("discovery").ok_or_else(|| Error::new("spt1_1: discovery missing"))?)?;
+    verify_discovery_cases(
+        v.get("discovery")
+            .ok_or_else(|| Error::new("spt1_1: discovery missing"))?,
+    )?;
 
     // SPT/1.1 §8 sync shapes (§8.9): control bodies, responses, the
     // REGISTER min-epoch body, and the container round trip.
-    let sy = v.get("sync").ok_or_else(|| Error::new("spt1_1: sync missing"))?;
-    let sync_gen = sy["generation"].as_u64().ok_or_else(|| Error::new("spt1_1: sync generation missing"))?;
+    let sy = v
+        .get("sync")
+        .ok_or_else(|| Error::new("spt1_1: sync missing"))?;
+    let sync_gen = sy["generation"]
+        .as_u64()
+        .ok_or_else(|| Error::new("spt1_1: sync generation missing"))?;
     let blob = unhex(sy["blob"].as_str().unwrap_or(""))?;
     let dec = |name: &str, key: &str| -> Result<Value> {
-        let raw = unhex(sy[key].as_str().ok_or_else(|| Error::new(format!("spt1_1: sync {key} missing")))?)?;
+        let raw = unhex(
+            sy[key]
+                .as_str()
+                .ok_or_else(|| Error::new(format!("spt1_1: sync {key} missing")))?,
+        )?;
         cbor::decode(&raw).map_err(|e| Error::new(format!("spt1_1: sync {name}: {e}")))
     };
     let uint_at = |m: &Value, label: u64| -> Result<u64> {
-        cbor::as_uint(m.map_get_uint(label).ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?)
+        cbor::as_uint(
+            m.map_get_uint(label)
+                .ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?,
+        )
     };
     let bytes_at = |m: &Value, label: u64| -> Result<Vec<u8>> {
-        cbor::as_bytes(m.map_get_uint(label).ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?).map(|b| b.to_vec())
+        cbor::as_bytes(
+            m.map_get_uint(label)
+                .ok_or_else(|| Error::new(format!("spt1_1: sync label {label} missing")))?,
+        )
+        .map(|b| b.to_vec())
     };
     let put = dec("put_request", "put_request")?;
     if uint_at(&put, 0)? != sync_gen || bytes_at(&put, 1)? != blob {
@@ -1202,10 +1582,22 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     }
 
     // §12 relay-service shapes reproduce byte-identically.
-    let sv = v.get("services").ok_or_else(|| Error::new("spt1_1: services missing"))?;
-    for name in ["quota_response", "rate_limited_body", "subscribe_request", "subscribe_response"] {
-        let raw = unhex(sv[name].as_str().ok_or_else(|| Error::new(format!("spt1_1: services {name} missing")))?)?;
-        let m = cbor::decode(&raw).map_err(|e| Error::new(format!("spt1_1: services {name}: {e}")))?;
+    let sv = v
+        .get("services")
+        .ok_or_else(|| Error::new("spt1_1: services missing"))?;
+    for name in [
+        "quota_response",
+        "rate_limited_body",
+        "subscribe_request",
+        "subscribe_response",
+    ] {
+        let raw = unhex(
+            sv[name]
+                .as_str()
+                .ok_or_else(|| Error::new(format!("spt1_1: services {name} missing")))?,
+        )?;
+        let m =
+            cbor::decode(&raw).map_err(|e| Error::new(format!("spt1_1: services {name}: {e}")))?;
         let m = cbor::as_map(&m)?;
         if m.is_empty() {
             bail!("spt1_1: services {name} is not a map");
@@ -1216,9 +1608,13 @@ fn verify_spt1_1_vector(j: &Json) -> Result<()> {
     let quota = cbor::decode(&unhex(sv["quota_response"].as_str().unwrap_or(""))?)?;
     if let cbor::Value::Map(pairs) = &quota {
         let uint_of = |label: u64| -> Option<u64> {
-            pairs.iter().find(|(k, _)| matches!(k, cbor::Value::Uint(n) if *n == label)).and_then(|(_, v)| match v {
-                cbor::Value::Uint(n) => Some(*n), _ => None,
-            })
+            pairs
+                .iter()
+                .find(|(k, _)| matches!(k, cbor::Value::Uint(n) if *n == label))
+                .and_then(|(_, v)| match v {
+                    cbor::Value::Uint(n) => Some(*n),
+                    _ => None,
+                })
         };
         if uint_of(0) != Some(123456789) || uint_of(1) != Some(68719476736) {
             bail!("spt1_1: quota response fields differ");

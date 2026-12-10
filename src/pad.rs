@@ -97,9 +97,19 @@ mod tests {
 
     #[test]
     fn pad_for_lands_exactly() {
-        for bare in [1u64, 500, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000] {
+        for bare in [
+            1u64, 500, 1023, 1024, 1025, 2000, 5000, 70000, 1_000_000, 5_000_000,
+        ] {
             if let Some((b, n)) = pad_for(bare) {
-                let head = if n <= 23 { 1 } else if n <= 255 { 2 } else if n <= 65535 { 3 } else { 5 };
+                let head = if n <= 23 {
+                    1
+                } else if n <= 255 {
+                    2
+                } else if n <= 65535 {
+                    3
+                } else {
+                    5
+                };
                 assert_eq!(bare + 1 + head + n, b, "bare {bare}");
                 assert!(b >= bare);
             } else {
@@ -113,14 +123,31 @@ mod tests {
         // Direct pad_len/bucket pairs for lengths where a solution exists;
         // bare=1023 has none (the empty entry costs two octets) — the
         // sender walks up via pad_for, covered above.
-        for (bare, bucket) in [(1u64, 1024u64), (500, 1024), (2000, 2008), (5000, 5512), (70000, 81357)] {
+        for (bare, bucket) in [
+            (1u64, 1024u64),
+            (500, 1024),
+            (2000, 2008),
+            (5000, 5512),
+            (70000, 81357),
+        ] {
             if bare == bucket {
-                assert!(pad_len(bare, bucket).is_none(), "exactly on a bucket: no pad");
+                assert!(
+                    pad_len(bare, bucket).is_none(),
+                    "exactly on a bucket: no pad"
+                );
                 continue;
             }
             let n = pad_len(bare, bucket).expect("a pad length exists");
             // recompute the encoded total: bare + label(1) + head(n) + n
-            let head = if n <= 23 { 1 } else if n <= 255 { 2 } else if n <= 65535 { 3 } else { 5 };
+            let head = if n <= 23 {
+                1
+            } else if n <= 255 {
+                2
+            } else if n <= 65535 {
+                3
+            } else {
+                5
+            };
             assert_eq!(bare + 1 + head + n, bucket, "bare {bare} bucket {bucket}");
         }
     }

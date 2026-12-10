@@ -10,9 +10,9 @@
 //! passphrase profile (Argon2id then HKDF). The container carries NO root
 //! seed: the recovery phrase is its carrier.
 
-use crate::{bail, cbor, crypto, Error, Result};
+use crate::{Error, Result, bail, cbor, crypto};
 use cbor::Value;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 /// The container format version this build writes and reads.
 pub const CONTAINER_FMT: u64 = 1;
@@ -45,7 +45,11 @@ const WORDLIST: &str = include_str!("wordlist/bip39_english.txt");
 // ---------------------------------------------------------------------------
 
 fn wordlist() -> Vec<&'static str> {
-    WORDLIST.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+    WORDLIST
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect()
 }
 
 /// The recovery phrase for a 32-octet root seed. The phrase is a pure
@@ -151,8 +155,17 @@ pub fn build_container_sealed(
     if salt.len() != SALT_LEN || nonce.len() != NONCE_LEN {
         bail!("backup: salt must be 16 and nonce 12 octets");
     }
-    let payload_map = payload.as_object().ok_or_else(|| Error::new("backup: payload must be an object"))?;
-    for label in ["state_version", "account", "contacts", "settings", "conversations_meta", "groups"] {
+    let payload_map = payload
+        .as_object()
+        .ok_or_else(|| Error::new("backup: payload must be an object"))?;
+    for label in [
+        "state_version",
+        "account",
+        "contacts",
+        "settings",
+        "conversations_meta",
+        "groups",
+    ] {
         if !payload_map.contains_key(label) {
             bail!("backup: payload missing {label}");
         }
@@ -210,7 +223,8 @@ pub fn peek_profile(bytes: &[u8]) -> Result<(u64, u64)> {
             .find(|(k, _)| matches!(k, Value::Uint(n) if *n == l))
             .map(|(_, v)| v)
     };
-    let profile = cbor::as_uint(find(1).ok_or_else(|| Error::new("backup: header missing profile"))?)?;
+    let profile =
+        cbor::as_uint(find(1).ok_or_else(|| Error::new("backup: header missing profile"))?)?;
     let kdf = cbor::as_map(find(2).ok_or_else(|| Error::new("backup: header missing kdf"))?)?;
     let kdf_id = cbor::as_uint(
         kdf.iter()
@@ -247,7 +261,10 @@ pub fn open_container(bytes: &[u8], secret: &[u8]) -> Result<(Json, Json)> {
         cbor::as_uint(v)
     };
     if get_uint(0)? != CONTAINER_FMT {
-        bail!("backup: container format {} is newer than this build supports", get_uint(0)?);
+        bail!(
+            "backup: container format {} is newer than this build supports",
+            get_uint(0)?
+        );
     }
     let profile = get_uint(1)?;
     if profile != PROFILE_SEED && profile != PROFILE_PASSPHRASE {
@@ -276,9 +293,13 @@ pub fn open_container(bytes: &[u8], secret: &[u8]) -> Result<(Json, Json)> {
             // a container that under-derives its key was not built by a
             // conforming implementation.
             let bad = |o: Option<&(Value, Value)>, floor: u64| {
-                o.and_then(|(_, v)| cbor::as_uint(v).ok()).is_none_or(|v| v < floor)
+                o.and_then(|(_, v)| cbor::as_uint(v).ok())
+                    .is_none_or(|v| v < floor)
             };
-            if bad(m, ARGON2ID_M_KIB as u64) || bad(t, ARGON2ID_T as u64) || bad(p, ARGON2ID_P as u64) {
+            if bad(m, ARGON2ID_M_KIB as u64)
+                || bad(t, ARGON2ID_T as u64)
+                || bad(p, ARGON2ID_P as u64)
+            {
                 bail!("backup: kdf parameters below the profile floor");
             }
         }
@@ -297,7 +318,11 @@ pub fn open_container(bytes: &[u8], secret: &[u8]) -> Result<(Json, Json)> {
     aad.extend_from_slice(&bytes[MAGIC.len()..MAGIC.len() + used]);
     let plaintext = open(&cek, nonce, &bytes[MAGIC.len() + used..], &aad)?;
     let payload = cbor_to_json(&crate::cbor::decode(&plaintext)?)?;
-    if payload.get("state_version").and_then(Json::as_u64).is_none() {
+    if payload
+        .get("state_version")
+        .and_then(Json::as_u64)
+        .is_none()
+    {
         bail!("backup: payload missing state_version");
     }
     let meta = json!({
@@ -325,7 +350,8 @@ fn derive_cek(profile: u64, secret: &[u8], salt: &[u8]) -> Result<[u8; 32]> {
             }
             let params = argon2::Params::new(ARGON2ID_M_KIB, ARGON2ID_T, ARGON2ID_P, Some(32))
                 .map_err(|_| Error::new("backup: kdf parameters invalid"))?;
-            let a2 = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+            let a2 =
+                argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
             let mut ikm = [0u8; 32];
             a2.hash_password_into(secret, salt, &mut ikm)
                 .map_err(|_| Error::new("backup: key derivation failed"))?;
@@ -362,9 +388,13 @@ fn json_to_cbor(v: &Json) -> Result<cbor::Value> {
     Ok(match v {
         // Booleans are encoded as uint 0/1, the codebase's wire convention
         // (e.g. TRANSFER_PUT's `complete`); null is not a container value.
-        Json::Null | Json::Bool(_) => bail!("backup: use uint 0/1 for flags; null is not a container value"),
+        Json::Null | Json::Bool(_) => {
+            bail!("backup: use uint 0/1 for flags; null is not a container value")
+        }
         Json::Number(n) => {
-            let n = n.as_u64().ok_or_else(|| Error::new("backup: numbers must be unsigned integers"))?;
+            let n = n
+                .as_u64()
+                .ok_or_else(|| Error::new("backup: numbers must be unsigned integers"))?;
             cbor::Value::Uint(n)
         }
         Json::String(s) => cbor::Value::Text(s.clone()),
@@ -438,10 +468,15 @@ mod tests {
         let phrase = phrase_from_seed(&seed).unwrap();
         assert_eq!(seed_from_phrase(&phrase).unwrap()[..], seed[..]);
         // Wrong word count and checksum failure both refuse.
-        assert!(seed_from_phrase(&phrase.split(' ').take(23).collect::<Vec<_>>().join(" ")).is_err());
+        assert!(
+            seed_from_phrase(&phrase.split(' ').take(23).collect::<Vec<_>>().join(" ")).is_err()
+        );
         let mut bad = phrase.clone();
         bad.replace_range(0..7, "abouct "); // plausible word, wrong checksum
-        assert!(seed_from_phrase(&bad).is_err(), "a mistyped word must fail the checksum");
+        assert!(
+            seed_from_phrase(&bad).is_err(),
+            "a mistyped word must fail the checksum"
+        );
     }
 
     #[test]
@@ -462,7 +497,14 @@ mod tests {
         // The seed profile must NOT open with an arbitrary passphrase.
         assert!(open_container(&c1, b"hunter2").is_err());
         // Passphrase profile.
-        let c2 = build_container(PROFILE_PASSPHRASE, b"correct horse battery staple", &payload, 1700000000, None).unwrap();
+        let c2 = build_container(
+            PROFILE_PASSPHRASE,
+            b"correct horse battery staple",
+            &payload,
+            1700000000,
+            None,
+        )
+        .unwrap();
         let (p2, m2) = open_container(&c2, b"correct horse battery staple").unwrap();
         assert_eq!(p2, payload);
         assert_eq!(m2["profile"], 2);
@@ -478,7 +520,9 @@ mod tests {
         // Truncation is refused.
         assert!(open_container(&c1[..c1.len() - 8], &seed).is_err());
         // Payload missing a required field refuses at build time.
-        assert!(build_container(PROFILE_SEED, &seed, &json!({"state_version": 1}), 0, None).is_err());
+        assert!(
+            build_container(PROFILE_SEED, &seed, &json!({"state_version": 1}), 0, None).is_err()
+        );
     }
 
     #[test]

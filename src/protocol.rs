@@ -3,7 +3,7 @@
 //! type (unknown labels ignored, specification §30.3).
 
 use crate::cbor::{self, Value};
-use crate::{bail, Result};
+use crate::{Result, bail};
 
 pub const PEER_CONTENT_TEXT: u64 = 1;
 /// Attachment letter (§14): manifest in label 4, optional caption in label 3.
@@ -63,7 +63,10 @@ fn decode_map(payload: &[u8]) -> Result<Value> {
 // ---------------------------------------------------------------------------
 
 pub fn encode_control(code: u64, body: Value) -> Result<Vec<u8>> {
-    cbor::encode(&Value::Map(vec![(Value::Uint(0), Value::Uint(code)), (Value::Uint(1), body)]))
+    cbor::encode(&Value::Map(vec![
+        (Value::Uint(0), Value::Uint(code)),
+        (Value::Uint(1), body),
+    ]))
 }
 
 pub fn parse_control(payload: &[u8]) -> Result<(u64, Value)> {
@@ -159,19 +162,49 @@ pub fn parse_peer_message(payload: &[u8]) -> Result<PeerMessage> {
         conversation_id: get_bytes(&m, 0)?,
         content_type: get_uint(&m, 1)?,
         created_at: get_uint(&m, 2)?,
-        text: m.map_get_uint(3).map(|v| cbor::as_text(v).map(str::to_string)).transpose()?,
-        attachment_manifest: m.map_get_uint(4).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        reply_to: m.map_get_uint(5).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        body: m.map_get_uint(6).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        sender_account_id: m.map_get_uint(7).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        sender_device_id: m.map_get_uint(8).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        recipient_account_id: m.map_get_uint(9).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        recipient_device_id: m.map_get_uint(10).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
-        message_id: m.map_get_uint(11).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        text: m
+            .map_get_uint(3)
+            .map(|v| cbor::as_text(v).map(str::to_string))
+            .transpose()?,
+        attachment_manifest: m
+            .map_get_uint(4)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        reply_to: m
+            .map_get_uint(5)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        body: m
+            .map_get_uint(6)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        sender_account_id: m
+            .map_get_uint(7)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        sender_device_id: m
+            .map_get_uint(8)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        recipient_account_id: m
+            .map_get_uint(9)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        recipient_device_id: m
+            .map_get_uint(10)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
+        message_id: m
+            .map_get_uint(11)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
         last_resort: m.map_get_uint(12).map(cbor::as_uint).transpose()?.or(None),
         // §10.2: label 13 is padding; receivers ignore it. Parsed here
         // only so a decoded map round-trips losslessly where needed.
-        pad: m.map_get_uint(13).map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec)).transpose()?,
+        pad: m
+            .map_get_uint(13)
+            .map(|v| cbor::as_bytes(v).map(<[u8]>::to_vec))
+            .transpose()?,
     })
 }
 
@@ -239,7 +272,10 @@ pub fn encode_manifest(mf: &Manifest) -> Result<Vec<u8>> {
         (Value::Uint(1), Value::Bytes(mf.account_id.clone())),
         (Value::Uint(2), Value::Bytes(mf.device_id.clone())),
         (Value::Uint(3), Value::Bytes(mf.signing_fingerprint.clone())),
-        (Value::Uint(4), Value::Bytes(mf.encryption_fingerprint.clone())),
+        (
+            Value::Uint(4),
+            Value::Bytes(mf.encryption_fingerprint.clone()),
+        ),
         (Value::Uint(5), Value::Uint(mf.created_at)),
         (Value::Uint(6), Value::Uint(mf.epoch)),
         (Value::Uint(7), Value::Uint(mf.status)),
@@ -267,7 +303,10 @@ pub fn parse_manifest(payload: &[u8]) -> Result<Manifest> {
         status: get_uint(&m, 7)?,
         valid_from: get_uint(&m, 8)?,
         valid_until: get_uint(&m, 9)?,
-        label: m.map_get_uint(10).map(|v| cbor::as_text(v).map(str::to_string)).transpose()?,
+        label: m
+            .map_get_uint(10)
+            .map(|v| cbor::as_text(v).map(str::to_string))
+            .transpose()?,
     };
     if mf.account_id.len() != 48 || mf.status > 2 {
         bail!("protocol: malformed manifest");
@@ -387,18 +426,27 @@ pub fn encode_descriptor(d: &Descriptor) -> Result<Vec<u8>> {
         (Value::Uint(1), Value::Bytes(d.server_id.clone())),
         (Value::Uint(2), Value::Bytes(d.root_spki.clone())),
         (Value::Uint(3), Value::Bytes(d.service_signing_spki.clone())),
-        (Value::Uint(4), Value::Bytes(d.service_encryption_spki.clone())),
+        (
+            Value::Uint(4),
+            Value::Bytes(d.service_encryption_spki.clone()),
+        ),
         (Value::Uint(5), Value::Uint(d.sequence)),
         (Value::Uint(6), Value::Uint(d.issued_at)),
         (Value::Uint(7), Value::Uint(d.expires_at)),
         (Value::Uint(8), Value::Text(d.base_url.clone())),
-        (Value::Uint(9), Value::Array(d.extensions.iter().map(|e| Value::Uint(*e)).collect())),
+        (
+            Value::Uint(9),
+            Value::Array(d.extensions.iter().map(|e| Value::Uint(*e)).collect()),
+        ),
     ];
     if !d.vapid_public_key.is_empty() {
         pairs.push((Value::Uint(11), Value::Text(d.vapid_public_key.clone())));
     }
     if !d.capabilities.is_empty() {
-        pairs.push((Value::Uint(12), Value::Array(d.capabilities.iter().map(|c| Value::Uint(*c)).collect())));
+        pairs.push((
+            Value::Uint(12),
+            Value::Array(d.capabilities.iter().map(|c| Value::Uint(*c)).collect()),
+        ));
     }
     cbor::encode(&Value::Map(pairs))
 }
@@ -418,10 +466,17 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
     let profile = match m.map_get_uint(10) {
         None => None,
         Some(p) => {
-            let keys = p.map_get_uint(0).ok_or_else(|| crate::Error::new("protocol: profile policy missing keys"))?;
+            let keys = p
+                .map_get_uint(0)
+                .ok_or_else(|| crate::Error::new("protocol: profile policy missing keys"))?;
             let (any, list) = match keys {
                 Value::Text(t) if t == "*" => (true, vec![]),
-                Value::Array(a) => (false, a.iter().map(|k| cbor::as_text(k).map(String::from)).collect::<Result<Vec<_>>>()?),
+                Value::Array(a) => (
+                    false,
+                    a.iter()
+                        .map(|k| cbor::as_text(k).map(String::from))
+                        .collect::<Result<Vec<_>>>()?,
+                ),
                 _ => bail!("protocol: profile policy keys must be an array or \"*\""),
             };
             let max = get_uint(p, 1)?;
@@ -441,7 +496,10 @@ pub fn parse_descriptor(payload: &[u8]) -> Result<Descriptor> {
         version,
         profile,
         // Web-push wake-ups (§20): absent on relays that do not ping.
-        vapid_public_key: m.map_get_uint(11).map(|v| cbor::as_text(v).map(String::from).unwrap_or_default()).unwrap_or_default(),
+        vapid_public_key: m
+            .map_get_uint(11)
+            .map(|v| cbor::as_text(v).map(String::from).unwrap_or_default())
+            .unwrap_or_default(),
         server_id: get_bytes(&m, 1)?,
         root_spki: get_bytes(&m, 2)?,
         service_signing_spki: get_bytes(&m, 3)?,
@@ -477,10 +535,31 @@ mod binding_tests {
         let back = parse_peer_message(&bytes).unwrap();
         assert_eq!(back.sender_account_id, Some(vec![2u8; 48]));
         assert_eq!(back.message_id, Some(vec![6u8; 16]));
-        check_peer_binding(&back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).unwrap();
+        check_peer_binding(
+            &back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16],
+        )
+        .unwrap();
         // Any mismatch is a rejection; absence is tolerated for old senders.
-        assert!(check_peer_binding(&back, &[9u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).is_err());
-        assert!(check_peer_binding(&back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[9u8; 16]).is_err());
-        check_peer_binding(&PeerMessage::default(), &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]).unwrap();
+        assert!(
+            check_peer_binding(
+                &back, &[9u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[6u8; 16]
+            )
+            .is_err()
+        );
+        assert!(
+            check_peer_binding(
+                &back, &[2u8; 48], &[3u8; 16], &[4u8; 48], &[5u8; 16], &[9u8; 16]
+            )
+            .is_err()
+        );
+        check_peer_binding(
+            &PeerMessage::default(),
+            &[2u8; 48],
+            &[3u8; 16],
+            &[4u8; 48],
+            &[5u8; 16],
+            &[6u8; 16],
+        )
+        .unwrap();
     }
 }

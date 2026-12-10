@@ -28,10 +28,10 @@
 //! there is no feature per errata — the level is the [`SPT_ERRATA`]
 //! constant.
 
-pub mod error;
 pub mod cbor;
-pub mod der;
 pub mod crypto;
+pub mod der;
+pub mod error;
 
 pub use error::{Error, Result};
 
@@ -49,22 +49,22 @@ pub const SPT_ERRATA: u32 = 3;
 /// from: 1 (the SPT/1.1 continuation, Boletus). Strictly additive; a
 /// 1.0 peer interoperates unchanged.
 pub const SPT_MINOR: u32 = 1;
-pub mod cose;
-pub mod cms;
-pub mod envelope;
-pub mod protocol;
-pub mod profile;
-pub mod group;
 pub mod attachment;
 #[cfg(feature = "spt1_1")]
 pub mod backup;
+pub mod client;
+pub mod cms;
+pub mod conformance;
+pub mod cose;
 #[cfg(feature = "spt1_1")]
 pub mod discovery;
+pub mod envelope;
+pub mod group;
 #[cfg(feature = "spt1_1")]
 pub mod pad;
+pub mod profile;
+pub mod protocol;
 pub mod stillcode;
-pub mod conformance;
-pub mod client;
 pub mod version;
 
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

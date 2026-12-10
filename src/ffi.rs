@@ -15,10 +15,10 @@
 //! There is no partial result and no plaintext fallback on failure, per
 //! the core's own contract.
 
-use std::cell::RefCell;
-use std::ffi::{c_char, CStr, CString};
 use crate::Error;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::cell::RefCell;
+use std::ffi::{CStr, CString, c_char};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 
 /// ABI revision. Bump on any change to signatures or semantics here.

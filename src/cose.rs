@@ -5,7 +5,7 @@
 
 use crate::cbor::{self, Value};
 use crate::crypto::{self, SignKey, VerifyKey};
-use crate::{bail, Result};
+use crate::{Result, bail};
 
 pub const LABEL_ALG: u64 = 1;
 pub const LABEL_CONTENT_TYPE: u64 = 3;
@@ -20,8 +20,14 @@ pub struct Sign1 {
 
 pub fn protected_header(content_type: &str, kid: &[u8]) -> Result<Vec<u8>> {
     cbor::encode(&Value::Map(vec![
-        (Value::Uint(LABEL_ALG), Value::NInt(crypto::COSE_ALG_MLDSA87)),
-        (Value::Uint(LABEL_CONTENT_TYPE), Value::Text(content_type.into())),
+        (
+            Value::Uint(LABEL_ALG),
+            Value::NInt(crypto::COSE_ALG_MLDSA87),
+        ),
+        (
+            Value::Uint(LABEL_CONTENT_TYPE),
+            Value::Text(content_type.into()),
+        ),
         (Value::Uint(LABEL_KID), Value::Bytes(kid.to_vec())),
     ]))
 }
@@ -35,7 +41,13 @@ fn sig_structure(protected: &[u8], aad: &[u8], payload: &[u8]) -> Result<Vec<u8>
     ]))
 }
 
-pub fn sign(sk: &SignKey, kid: &[u8], payload: &[u8], aad: &[u8], content_type: &str) -> Result<Vec<u8>> {
+pub fn sign(
+    sk: &SignKey,
+    kid: &[u8],
+    payload: &[u8],
+    aad: &[u8],
+    content_type: &str,
+) -> Result<Vec<u8>> {
     let protected = protected_header(content_type, kid)?;
     let sig = crypto::sign(sk, &sig_structure(&protected, aad, payload)?);
     cbor::encode(&Value::Array(vec![
@@ -95,6 +107,10 @@ impl Sign1 {
         if self.content_type()? != expected_ct {
             bail!("cose: unexpected content type");
         }
-        crypto::verify(pk, &sig_structure(&self.protected, aad, &self.payload)?, &self.signature)
+        crypto::verify(
+            pk,
+            &sig_structure(&self.protected, aad, &self.payload)?,
+            &self.signature,
+        )
     }
 }

@@ -7,13 +7,13 @@
 //! PEER_MESSAGE envelope per recipient device. Relays are unchanged.
 
 use hkdf::Hkdf;
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use sha2::Sha256;
 
 use crate::cbor::{self, Value};
 use crate::conformance::{hex, unhex};
 use crate::crypto;
-use crate::{bail, Error, Result};
+use crate::{Error, Result, bail};
 
 pub const CT_GROUP_STATE: u64 = 64;
 pub const CT_SENDER_KEY: u64 = 65;
@@ -26,16 +26,25 @@ const INFO_MESSAGE: &[u8] = b"Stillpost SPT/1 ext-1 message key";
 const INFO_CHAIN: &[u8] = b"Stillpost SPT/1 ext-1 chain key";
 
 fn jhex(j: &Json, k: &str) -> Result<Vec<u8>> {
-    unhex(j.get(k).and_then(Json::as_str).ok_or_else(|| Error::new(format!("group: missing {k}")))?)
+    unhex(
+        j.get(k)
+            .and_then(Json::as_str)
+            .ok_or_else(|| Error::new(format!("group: missing {k}")))?,
+    )
 }
 fn jstr<'a>(j: &'a Json, k: &str) -> Result<&'a str> {
-    j.get(k).and_then(Json::as_str).ok_or_else(|| Error::new(format!("group: missing {k}")))
+    j.get(k)
+        .and_then(Json::as_str)
+        .ok_or_else(|| Error::new(format!("group: missing {k}")))
 }
 fn ju(j: &Json, k: &str) -> Result<u64> {
-    j.get(k).and_then(Json::as_u64).ok_or_else(|| Error::new(format!("group: missing {k}")))
+    j.get(k)
+        .and_then(Json::as_u64)
+        .ok_or_else(|| Error::new(format!("group: missing {k}")))
 }
 fn mget(m: &Value, l: u64) -> Result<&Value> {
-    m.map_get_uint(l).ok_or_else(|| Error::new(format!("group: missing label {l}")))
+    m.map_get_uint(l)
+        .ok_or_else(|| Error::new(format!("group: missing label {l}")))
 }
 
 // ---------------------------------------------------------------------------
@@ -47,7 +56,11 @@ pub fn encode_state(st: &Json) -> Result<Json> {
     let gid = jhex(st, "group_id")?;
     let epoch = ju(st, "epoch")?;
     let mut members = vec![];
-    for m in st.get("members").and_then(Json::as_array).ok_or_else(|| Error::new("group: missing members"))? {
+    for m in st
+        .get("members")
+        .and_then(Json::as_array)
+        .ok_or_else(|| Error::new("group: missing members"))?
+    {
         members.push(Value::Map(vec![
             (Value::Uint(0), Value::Bytes(jhex(m, "account_id")?)),
             (Value::Uint(1), Value::Bytes(jhex(m, "server_id")?)),
@@ -68,7 +81,9 @@ pub fn encode_state(st: &Json) -> Result<Json> {
     }
     let payload = cbor::encode(&Value::Map(pairs))?;
     let parsed = parse_state(&payload)?; // validates
-    Ok(json!({ "payload": hex(&payload), "hash": hex(&crypto::fingerprint(&payload)), "state": parsed }))
+    Ok(
+        json!({ "payload": hex(&payload), "hash": hex(&crypto::fingerprint(&payload)), "state": parsed }),
+    )
 }
 
 /// Strictly parses and validates a state payload into JSON.
@@ -103,7 +118,12 @@ pub fn parse_state(payload: &[u8]) -> Result<Json> {
         let host = cbor::as_text(mget(e, 2)?)?;
         let user = cbor::as_text(mget(e, 3)?)?;
         let role = cbor::as_uint(mget(e, 4)?)?;
-        if acct.len() != 48 || sid.len() != 48 || host.is_empty() || user.is_empty() || role > ROLE_ADMIN {
+        if acct.len() != 48
+            || sid.len() != 48
+            || host.is_empty()
+            || user.is_empty()
+            || role > ROLE_ADMIN
+        {
             bail!("group: malformed member");
         }
         // Member host/username are rendered to the user, so they must not
@@ -132,16 +152,24 @@ pub fn parse_state(payload: &[u8]) -> Result<Json> {
 fn member_text(v: &str, max: usize) -> bool {
     !v.is_empty()
         && v.len() <= max
-        && v.chars()
-            .all(|c| !(c.is_control() || ('\u{202A}'..='\u{202E}').contains(&c) || ('\u{2066}'..='\u{2069}').contains(&c)))
+        && v.chars().all(|c| {
+            !(c.is_control()
+                || ('\u{202A}'..='\u{202E}').contains(&c)
+                || ('\u{2066}'..='\u{2069}').contains(&c))
+        })
 }
 
 fn is_admin(state: &Json, account: &str) -> bool {
-    state["members"].as_array().is_some_and(|ms| ms.iter().any(|m| m["account_id"] == account && m["role"] == ROLE_ADMIN))
+    state["members"].as_array().is_some_and(|ms| {
+        ms.iter()
+            .any(|m| m["account_id"] == account && m["role"] == ROLE_ADMIN)
+    })
 }
 
 pub fn is_member(state: &Json, account: &str) -> bool {
-    state["members"].as_array().is_some_and(|ms| ms.iter().any(|m| m["account_id"] == account))
+    state["members"]
+        .as_array()
+        .is_some_and(|ms| ms.iter().any(|m| m["account_id"] == account))
 }
 
 /// Applies the acceptance rules of §32.1.3 to a received state.
@@ -149,7 +177,13 @@ pub fn is_member(state: &Json, account: &str) -> bool {
 /// `current`/`parent` are this device's current state and its predecessor
 /// (payload hex, or null); `sender` is the verified sending account and
 /// `me` this account. Returns {accepted, reason, state, hash, payload}.
-pub fn accept_state(current: Option<&str>, parent: Option<&str>, new_hex: &str, sender: &str, me: &str) -> Result<Json> {
+pub fn accept_state(
+    current: Option<&str>,
+    parent: Option<&str>,
+    new_hex: &str,
+    sender: &str,
+    me: &str,
+) -> Result<Json> {
     let new_payload = unhex(new_hex)?;
     let new = parse_state(&new_payload)?;
     let new_hash = hex(&crypto::fingerprint(&new_payload));
@@ -164,7 +198,12 @@ pub fn accept_state(current: Option<&str>, parent: Option<&str>, new_hex: &str, 
         if !is_admin(&new, sender) {
             return no("sender_not_admin");
         }
-        if new["epoch"] == 0 && new["members"].as_array().map(|m| m.iter().filter(|x| x["role"] == ROLE_ADMIN).count()) != Some(1) {
+        if new["epoch"] == 0
+            && new["members"]
+                .as_array()
+                .map(|m| m.iter().filter(|x| x["role"] == ROLE_ADMIN).count())
+                != Some(1)
+        {
             return no("creation_must_have_one_admin");
         }
         return Ok(ok("joined"));
@@ -175,7 +214,10 @@ pub fn accept_state(current: Option<&str>, parent: Option<&str>, new_hex: &str, 
         return no("other_group");
     }
     let cur_hash = hex(&crypto::fingerprint(&cur_payload));
-    let (ce, ne) = (cur["epoch"].as_u64().unwrap_or(0), new["epoch"].as_u64().unwrap_or(0));
+    let (ce, ne) = (
+        cur["epoch"].as_u64().unwrap_or(0),
+        new["epoch"].as_u64().unwrap_or(0),
+    );
     if ne == ce + 1 {
         if new["prev_hash"] != cur_hash.as_str() {
             return no("prev_hash_mismatch");
@@ -187,13 +229,21 @@ pub fn accept_state(current: Option<&str>, parent: Option<&str>, new_hex: &str, 
     }
     if ne == ce && new_hash != cur_hash {
         // Fork: lower hash wins among states valid against the same parent.
-        let Some(par_hex) = parent else { return no("fork_without_parent") };
+        let Some(par_hex) = parent else {
+            return no("fork_without_parent");
+        };
         let par_payload = unhex(par_hex)?;
         let par = parse_state(&par_payload)?;
-        if new["prev_hash"] != hex(&crypto::fingerprint(&par_payload)).as_str() || !is_admin(&par, sender) {
+        if new["prev_hash"] != hex(&crypto::fingerprint(&par_payload)).as_str()
+            || !is_admin(&par, sender)
+        {
             return no("fork_invalid");
         }
-        return if new_hash < cur_hash { Ok(ok("fork_won")) } else { no("fork_lost") };
+        return if new_hash < cur_hash {
+            Ok(ok("fork_won"))
+        } else {
+            no("fork_lost")
+        };
     }
     if ne <= ce {
         return no("stale");
@@ -207,7 +257,9 @@ pub fn accept_state(current: Option<&str>, parent: Option<&str>, new_hex: &str, 
 
 fn hkdf32(ikm: &[u8], info: &[u8]) -> Result<Vec<u8>> {
     let mut out = vec![0u8; 32];
-    Hkdf::<Sha256>::new(None, ikm).expand(info, &mut out).map_err(|_| Error::new("group: hkdf"))?;
+    Hkdf::<Sha256>::new(None, ikm)
+        .expand(info, &mut out)
+        .map_err(|_| Error::new("group: hkdf"))?;
     Ok(out)
 }
 
@@ -309,19 +361,37 @@ mod tests {
     fn state_rules() {
         let (a, b, c) = ([1u8; 48], [2u8; 48], [3u8; 48]);
         let g = hex(&[7u8; 48]);
-        let s0 = encode_state(&json!({ "group_id": g, "epoch": 0, "name": "Engines", "created_at": 1,
-            "members": [member(&a, 1), member(&b, 0)] })).unwrap();
+        let s0 = encode_state(
+            &json!({ "group_id": g, "epoch": 0, "name": "Engines", "created_at": 1,
+            "members": [member(&a, 1), member(&b, 0)] }),
+        )
+        .unwrap();
         let p0 = s0["payload"].as_str().unwrap().to_string();
         // B joins from A's creation state.
-        assert_eq!(accept_state(None, None, &p0, &hex(&a), &hex(&b)).unwrap()["accepted"], true);
+        assert_eq!(
+            accept_state(None, None, &p0, &hex(&a), &hex(&b)).unwrap()["accepted"],
+            true
+        );
         // A non-admin cannot introduce a group or advance it.
-        assert_eq!(accept_state(None, None, &p0, &hex(&b), &hex(&b)).unwrap()["accepted"], false);
+        assert_eq!(
+            accept_state(None, None, &p0, &hex(&b), &hex(&b)).unwrap()["accepted"],
+            false
+        );
         let s1 = encode_state(&json!({ "group_id": g, "epoch": 1, "prev_hash": s0["hash"], "name": "Engines", "created_at": 1,
             "members": [member(&a, 1), member(&b, 0), member(&c, 0)] })).unwrap();
         let p1 = s1["payload"].as_str().unwrap();
-        assert_eq!(accept_state(Some(&p0), None, p1, &hex(&b), &hex(&b)).unwrap()["reason"], "sender_not_admin");
-        assert_eq!(accept_state(Some(&p0), None, p1, &hex(&a), &hex(&b)).unwrap()["reason"], "advanced");
-        assert_eq!(accept_state(Some(p1), Some(&p0), &p0, &hex(&a), &hex(&b)).unwrap()["reason"], "stale");
+        assert_eq!(
+            accept_state(Some(&p0), None, p1, &hex(&b), &hex(&b)).unwrap()["reason"],
+            "sender_not_admin"
+        );
+        assert_eq!(
+            accept_state(Some(&p0), None, p1, &hex(&a), &hex(&b)).unwrap()["reason"],
+            "advanced"
+        );
+        assert_eq!(
+            accept_state(Some(p1), Some(&p0), &p0, &hex(&a), &hex(&b)).unwrap()["reason"],
+            "stale"
+        );
         // Fork: two epoch-1 states from the same parent; lower hash wins on both sides.
         let s1b = encode_state(&json!({ "group_id": g, "epoch": 1, "prev_hash": s0["hash"], "name": "Engines!", "created_at": 1,
             "members": [member(&a, 1), member(&b, 0)] })).unwrap();
@@ -365,6 +435,12 @@ mod tests {
         let (k4, _) = receive_key(&chain, 4).unwrap();
         assert_eq!(k4, sent[4]);
         // A receiver joining at iteration 3 cannot derive earlier keys.
-        assert!(receive_key(&json!({ "chain_key": hex(&ck0), "iteration": 3, "skipped": [] }), 1).is_err());
+        assert!(
+            receive_key(
+                &json!({ "chain_key": hex(&ck0), "iteration": 3, "skipped": [] }),
+                1
+            )
+            .is_err()
+        );
     }
 }

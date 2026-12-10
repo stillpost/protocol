@@ -5,7 +5,10 @@ fn fingerprint_dispatch() {
     let spki = id["root_spki"].as_str().unwrap();
     let out = stillpost::client::call("fingerprint", &json!({ "spki": spki })).unwrap();
     println!("fingerprint result: {out}");
-    assert!(out["fingerprint"].is_string(), "missing fingerprint key: {out}");
+    assert!(
+        out["fingerprint"].is_string(),
+        "missing fingerprint key: {out}"
+    );
 }
 
 /// The account id IS the root fingerprint (§5): SHA-384 over the root
@@ -20,6 +23,14 @@ fn account_id_is_the_root_fingerprint() {
     // web client); fingerprint answers with an object.
     let acct = stillpost::client::call("account_id", &json!({ "root_spki": spki })).unwrap();
     let fp = stillpost::client::call("fingerprint", &json!({ "spki": spki })).unwrap();
-    assert_eq!(acct.as_str(), fp["fingerprint"].as_str(), "account id and root fingerprint are one derivation");
-    assert_eq!(acct.as_str(), id["account_id"].as_str(), "new_identity's account id matches the dispatch");
+    assert_eq!(
+        acct.as_str(),
+        fp["fingerprint"].as_str(),
+        "account id and root fingerprint are one derivation"
+    );
+    assert_eq!(
+        acct.as_str(),
+        id["account_id"].as_str(),
+        "new_identity's account id matches the dispatch"
+    );
 }

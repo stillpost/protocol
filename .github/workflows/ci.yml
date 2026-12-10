@@ -14,5 +14,5 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test
+      - run: cargo test --workspace
       - run: cargo build --release --target wasm32-unknown-unknown

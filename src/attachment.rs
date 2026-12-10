@@ -9,13 +9,13 @@
 //! thumbnail can be attached without re-encrypting; both still travel
 //! inside the signed, end-to-end encrypted peer message.
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha384};
 
 use crate::cbor::{self, Value};
 use crate::conformance::{hex, unhex};
 use crate::crypto;
-use crate::{bail, Error, Result};
+use crate::{Error, Result, bail};
 
 pub const CHUNK_SIZE: u64 = 1 << 20;
 /// The chunk index is a 32-bit field of the nonce, so a file has at most
@@ -27,10 +27,16 @@ pub const MAX_THUMB: usize = 48 * 1024;
 const AAD_LABEL: &str = "Stillpost SPT/1 attachment";
 
 fn ju(j: &Json, k: &str) -> Result<u64> {
-    j.get(k).and_then(Json::as_u64).ok_or_else(|| Error::new(format!("attachment: missing {k}")))
+    j.get(k)
+        .and_then(Json::as_u64)
+        .ok_or_else(|| Error::new(format!("attachment: missing {k}")))
 }
 fn jhex(j: &Json, k: &str) -> Result<Vec<u8>> {
-    unhex(j.get(k).and_then(Json::as_str).ok_or_else(|| Error::new(format!("attachment: missing {k}")))?)
+    unhex(
+        j.get(k)
+            .and_then(Json::as_str)
+            .ok_or_else(|| Error::new(format!("attachment: missing {k}")))?,
+    )
 }
 fn jtext<'a>(j: &'a Json, k: &str) -> &'a str {
     j.get(k).and_then(Json::as_str).unwrap_or("")
@@ -87,7 +93,13 @@ pub fn manifest_hash(m: &Json) -> Result<Vec<u8>> {
 }
 
 /// Fresh manifest core for a file whose size and digest are known.
-pub fn new_file(size: u64, digest: &str, name: &str, media_type: &str, expires_at: u64) -> Result<Json> {
+pub fn new_file(
+    size: u64,
+    digest: &str,
+    name: &str,
+    media_type: &str,
+    expires_at: u64,
+) -> Result<Json> {
     let chunks = chunks_for(size);
     if chunks > MAX_CHUNKS {
         bail!("attachment: file too large (limit 4 PiB)");
@@ -154,14 +166,13 @@ pub fn seal_chunk(m: &Json, index: u64, plaintext: &[u8]) -> Result<Vec<u8>> {
     let (key, nonce, aad, len) = chunk_params(m, index)?;
     let count = ju(m, "chunk_count")?;
     let mut plain = plaintext.to_vec();
-    if index + 1 == count
-        && m.get("padded_size").and_then(Json::as_u64).is_some() {
-            let tail = ju(m, "size")? - CHUNK_SIZE * index;
-            if plain.len() as u64 != tail {
-                bail!("attachment: chunk {index} must be {tail} bytes");
-            }
-            plain.resize(len as usize, 0);
+    if index + 1 == count && m.get("padded_size").and_then(Json::as_u64).is_some() {
+        let tail = ju(m, "size")? - CHUNK_SIZE * index;
+        if plain.len() as u64 != tail {
+            bail!("attachment: chunk {index} must be {tail} bytes");
         }
+        plain.resize(len as usize, 0);
+    }
     if plain.len() as u64 != len {
         bail!("attachment: chunk {index} must be {len} bytes");
     }
@@ -177,7 +188,8 @@ pub fn open_chunk(m: &Json, index: u64, sealed: &[u8]) -> Result<Vec<u8>> {
         bail!("attachment: chunk {index} has the wrong length");
     }
     let (ct, tag) = sealed.split_at(sealed.len() - 16);
-    crypto::aes_gcm_decrypt(&key, &nonce, ct, tag, &aad).map_err(|_| Error::new("attachment: chunk failed authentication"))
+    crypto::aes_gcm_decrypt(&key, &nonce, ct, tag, &aad)
+        .map_err(|_| Error::new("attachment: chunk failed authentication"))
 }
 
 /// §10.3: the plaintext of chunk `index` with the zero padding stripped
@@ -191,7 +203,10 @@ pub fn true_chunk(m: &Json, index: u64, plain: Vec<u8>) -> Vec<u8> {
     if index + 1 != count {
         return plain;
     }
-    match (m.get("padded_size").and_then(Json::as_u64), ju(m, "size").ok()) {
+    match (
+        m.get("padded_size").and_then(Json::as_u64),
+        ju(m, "size").ok(),
+    ) {
         (_pad, Some(size)) => {
             let tail = size - CHUNK_SIZE * index;
             plain[..tail as usize].to_vec()
@@ -202,8 +217,14 @@ pub fn true_chunk(m: &Json, index: u64, plain: Vec<u8>) -> Vec<u8> {
 
 /// Peer-message attachment field (label 4): {0: manifest, 1: [locations]}.
 pub fn encode_payload(m: &Json, locations: &Json) -> Result<Vec<u8>> {
-    let Value::Map(mut pairs) = core_map(m)? else { unreachable!() };
-    if let Some(t) = m.get("thumb").and_then(Json::as_str).filter(|t| !t.is_empty()) {
+    let Value::Map(mut pairs) = core_map(m)? else {
+        unreachable!()
+    };
+    if let Some(t) = m
+        .get("thumb")
+        .and_then(Json::as_str)
+        .filter(|t| !t.is_empty())
+    {
         let t = unhex(t)?;
         if t.len() > MAX_THUMB {
             bail!("attachment: thumbnail larger than {MAX_THUMB} bytes");
@@ -216,35 +237,57 @@ pub fn encode_payload(m: &Json, locations: &Json) -> Result<Vec<u8>> {
             pairs.push((Value::Uint(l), Value::Uint(v)));
         }
     }
-    if let Some(k) = m.get("kind").and_then(Json::as_str).filter(|k| !k.is_empty()) {
+    if let Some(k) = m
+        .get("kind")
+        .and_then(Json::as_str)
+        .filter(|k| !k.is_empty())
+    {
         pairs.push((Value::Uint(16), Value::Text(k.into())));
     }
     if let Some(true) = m.get("sticker").and_then(Json::as_bool) {
         pairs.push((Value::Uint(17), Value::Uint(1)));
     }
-    if let Some(k) = m.get("comp").and_then(Json::as_str).filter(|k| !k.is_empty()) {
+    if let Some(k) = m
+        .get("comp")
+        .and_then(Json::as_str)
+        .filter(|k| !k.is_empty())
+    {
         pairs.push((Value::Uint(18), Value::Text(k.into())));
     }
     let mut locs = vec![];
-    for l in locations.as_array().ok_or_else(|| Error::new("attachment: locations must be a list"))? {
+    for l in locations
+        .as_array()
+        .ok_or_else(|| Error::new("attachment: locations must be a list"))?
+    {
         let sid = jhex(l, "server_id")?;
         let tid = jhex(l, "transfer_id")?;
         if sid.len() != 48 || tid.len() != 16 {
             bail!("attachment: malformed location");
         }
-        locs.push(Value::Map(vec![(Value::Uint(0), Value::Bytes(sid)), (Value::Uint(1), Value::Bytes(tid))]));
+        locs.push(Value::Map(vec![
+            (Value::Uint(0), Value::Bytes(sid)),
+            (Value::Uint(1), Value::Bytes(tid)),
+        ]));
     }
     if locs.is_empty() {
         bail!("attachment: at least one location");
     }
-    cbor::encode(&Value::Map(vec![(Value::Uint(0), Value::Map(pairs)), (Value::Uint(1), Value::Array(locs))]))
+    cbor::encode(&Value::Map(vec![
+        (Value::Uint(0), Value::Map(pairs)),
+        (Value::Uint(1), Value::Array(locs)),
+    ]))
 }
 
 /// Parses and validates a received attachment field.
 pub fn parse_payload(b: &[u8]) -> Result<Json> {
     let v = cbor::decode(b)?;
-    let m = v.map_get_uint(0).ok_or_else(|| Error::new("attachment: missing manifest"))?;
-    let g = |l: u64| m.map_get_uint(l).ok_or_else(|| Error::new(format!("attachment: missing label {l}")));
+    let m = v
+        .map_get_uint(0)
+        .ok_or_else(|| Error::new("attachment: missing manifest"))?;
+    let g = |l: u64| {
+        m.map_get_uint(l)
+            .ok_or_else(|| Error::new(format!("attachment: missing label {l}")))
+    };
     if cbor::as_uint(g(0)?)? != VERSION {
         bail!("attachment: unsupported manifest version");
     }
@@ -264,7 +307,12 @@ pub fn parse_payload(b: &[u8]) -> Result<Json> {
         let t = cbor::as_bytes(t)?;
         if t.len() <= MAX_THUMB {
             out["thumb"] = json!(hex(t));
-            out["thumb_type"] = json!(m.map_get_uint(12).map(cbor::as_text).transpose()?.unwrap_or(""));
+            out["thumb_type"] = json!(
+                m.map_get_uint(12)
+                    .map(cbor::as_text)
+                    .transpose()?
+                    .unwrap_or("")
+            );
         }
     }
     for (l, k) in [(13, "duration_ms"), (14, "width"), (15, "height")] {
@@ -291,7 +339,10 @@ pub fn parse_payload(b: &[u8]) -> Result<Json> {
         }
     }
     let mut locs = vec![];
-    for l in cbor::as_array(v.map_get_uint(1).ok_or_else(|| Error::new("attachment: missing locations"))?)? {
+    for l in cbor::as_array(
+        v.map_get_uint(1)
+            .ok_or_else(|| Error::new("attachment: missing locations"))?,
+    )? {
         locs.push(json!({
             "server_id": hex(cbor::as_bytes(l.map_get_uint(0).ok_or_else(|| Error::new("attachment: location"))?)?),
             "transfer_id": hex(cbor::as_bytes(l.map_get_uint(1).ok_or_else(|| Error::new("attachment: location"))?)?),
@@ -320,12 +371,21 @@ mod tests {
 
     fn file(bytes: &[u8]) -> Json {
         let d = hex(&crypto::fingerprint(bytes));
-        new_file(bytes.len() as u64, &d, "clip.mp4", "video/mp4", 1_800_000_000).unwrap()
+        new_file(
+            bytes.len() as u64,
+            &d,
+            "clip.mp4",
+            "video/mp4",
+            1_800_000_000,
+        )
+        .unwrap()
     }
 
     #[test]
     fn round_trip_multi_chunk() {
-        let data: Vec<u8> = (0..(CHUNK_SIZE as usize * 2 + 777)).map(|i| (i % 251) as u8).collect();
+        let data: Vec<u8> = (0..(CHUNK_SIZE as usize * 2 + 777))
+            .map(|i| (i % 251) as u8)
+            .collect();
         let m = file(&data);
         assert_eq!(m["chunk_count"], 3);
         let mut out = vec![];
@@ -339,7 +399,11 @@ mod tests {
         // Empty files: one empty, authenticated chunk.
         let e = file(b"");
         assert_eq!(e["chunk_count"], 1);
-        assert!(open_chunk(&e, 0, &seal_chunk(&e, 0, b"").unwrap()).unwrap().is_empty());
+        assert!(
+            open_chunk(&e, 0, &seal_chunk(&e, 0, b"").unwrap())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -353,7 +417,10 @@ mod tests {
         let mut short = m.clone();
         short["size"] = json!(CHUNK_SIZE);
         short["chunk_count"] = json!(1);
-        assert!(open_chunk(&short, 0, &c0).is_err(), "truncation changes the AAD");
+        assert!(
+            open_chunk(&short, 0, &c0).is_err(),
+            "truncation changes the AAD"
+        );
         // Cross-file: same key material but another file ID.
         let mut other = m.clone();
         other["file_id"] = json!(hex(&[9u8; 16]));
@@ -382,8 +449,14 @@ mod tests {
         let sealed = seal_chunk(&m, 0, b"hello").unwrap();
         // §10.3: the sealed chunk carries the padded tail; true_chunk
         // strips it back to the true tail.
-        assert_eq!(true_chunk(&p, 0, open_chunk(&p, 0, &sealed).unwrap()), b"hello");
+        assert_eq!(
+            true_chunk(&p, 0, open_chunk(&p, 0, &sealed).unwrap()),
+            b"hello"
+        );
         #[cfg(feature = "spt1_1")]
-        assert!(open_chunk(&p, 0, &sealed).unwrap().len() > 5, "the last chunk is padded");
+        assert!(
+            open_chunk(&p, 0, &sealed).unwrap().len() > 5,
+            "the last chunk is padded"
+        );
     }
 }

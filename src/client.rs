@@ -6,14 +6,14 @@
 //! Time is always passed in by the caller (seconds since the Unix epoch):
 //! the core has no clock, which keeps it deterministic and WASM-safe.
 
-use serde_json::{json, Value as Json};
+use serde_json::{Value as Json, json};
 
 use crate::cbor::{self, Value};
 use crate::conformance::{hex, unhex};
 use crate::crypto::{self, SignKey};
 use crate::envelope::{self, Class, Envelope};
 use crate::protocol::{self, Manifest, PeerMessage};
-use crate::{attachment, bail, cms, cose, group, Error, Result};
+use crate::{Error, Result, attachment, bail, cms, cose, group};
 
 // Control operations (Go `protocol` registry).
 pub const OP_REGISTER: u64 = 1;
@@ -115,7 +115,11 @@ fn hx(j: &Json, k: &str) -> Result<Vec<u8>> {
 fn hx_opt(j: &Json, k: &str) -> Result<Option<Vec<u8>>> {
     match j.get(k) {
         None | Some(Json::Null) => Ok(None),
-        Some(v) => Ok(Some(unhex(v.as_str().ok_or_else(|| Error::new(format!("client: {k} not a string")))?)?)),
+        Some(v) => {
+            Ok(Some(unhex(v.as_str().ok_or_else(|| {
+                Error::new(format!("client: {k} not a string"))
+            })?)?))
+        }
     }
 }
 fn u(j: &Json, k: &str) -> Result<u64> {
@@ -132,7 +136,12 @@ fn hex_list(j: &Json, k: &str) -> Result<Vec<Vec<u8>>> {
         None | Some(Json::Null) => Ok(vec![]),
         Some(Json::Array(a)) => a
             .iter()
-            .map(|v| unhex(v.as_str().ok_or_else(|| Error::new(format!("client: {k} item not a string")))?))
+            .map(|v| {
+                unhex(
+                    v.as_str()
+                        .ok_or_else(|| Error::new(format!("client: {k} item not a string")))?,
+                )
+            })
             .collect(),
         _ => bail!("client: {k} must be an array"),
     }
@@ -144,7 +153,12 @@ fn vbytes_list(items: Vec<Vec<u8>>) -> Value {
     Value::Array(items.into_iter().map(Value::Bytes).collect())
 }
 fn map(pairs: Vec<(u64, Value)>) -> Value {
-    Value::Map(pairs.into_iter().map(|(k, v)| (Value::Uint(k), v)).collect())
+    Value::Map(
+        pairs
+            .into_iter()
+            .map(|(k, v)| (Value::Uint(k), v))
+            .collect(),
+    )
 }
 
 /// JSON → CBOR Value: objects become text-keyed maps, numbers must be
@@ -154,16 +168,24 @@ fn json_to_value(j: &Json) -> Result<Value> {
     Ok(match j {
         Json::Null => return Err(Error::new("cbor: null is not encodable")),
         Json::Bool(b) => {
-            if *b { Value::Uint(1) } else { Value::Uint(0) }
+            if *b {
+                Value::Uint(1)
+            } else {
+                Value::Uint(0)
+            }
         }
         Json::Number(n) => {
-            let u = n.as_u64().ok_or_else(|| Error::new("cbor: numbers must be unsigned integers"))?;
+            let u = n
+                .as_u64()
+                .ok_or_else(|| Error::new("cbor: numbers must be unsigned integers"))?;
             Value::Uint(u)
         }
         Json::String(s) => Value::Text(s.clone()),
         Json::Array(a) => Value::Array(a.iter().map(json_to_value).collect::<Result<Vec<_>>>()?),
         Json::Object(o) => Value::Map(
-            o.iter().map(|(k, v)| Ok((Value::Text(k.clone()), json_to_value(v)?))).collect::<Result<Vec<_>>>()?,
+            o.iter()
+                .map(|(k, v)| Ok((Value::Text(k.clone()), json_to_value(v)?)))
+                .collect::<Result<Vec<_>>>()?,
         ),
     })
 }
@@ -191,7 +213,8 @@ fn value_to_json(v: &Value) -> Json {
     }
 }
 fn mget(m: &Value, k: u64) -> Result<&Value> {
-    m.map_get_uint(k).ok_or_else(|| Error::new(format!("client: response missing label {k}")))
+    m.map_get_uint(k)
+        .ok_or_else(|| Error::new(format!("client: response missing label {k}")))
 }
 fn mbytes(m: &Value, k: u64) -> Result<String> {
     Ok(hex(cbor::as_bytes(mget(m, k)?)?))
@@ -311,7 +334,12 @@ fn sender_from(j: &Json) -> Result<Sender> {
     })
 }
 
-fn identity_from_seeds(root_seed: Vec<u8>, sign_seed: Vec<u8>, enc_seed: Vec<u8>, device_id: Vec<u8>) -> Result<Json> {
+fn identity_from_seeds(
+    root_seed: Vec<u8>,
+    sign_seed: Vec<u8>,
+    enc_seed: Vec<u8>,
+    device_id: Vec<u8>,
+) -> Result<Json> {
     if root_seed.len() != 32 {
         bail!("client: root seed must be 32 octets");
     }
@@ -439,7 +467,12 @@ pub fn verify_descriptor(descriptor_hex: &str, now: u64) -> Result<Json> {
 /// Verifies a contact's account chain: root SPKI -> account ID, manifest
 /// signed by that root, active, unexpired, binding the given device
 /// signing key. Returns the verified device facts.
-pub fn verify_contact(root_spki: &[u8], manifest_cose: &[u8], signing_spki: &[u8], now: u64) -> Result<Json> {
+pub fn verify_contact(
+    root_spki: &[u8],
+    manifest_cose: &[u8],
+    signing_spki: &[u8],
+    now: u64,
+) -> Result<Json> {
     let root = crypto::parse_mldsa_spki(root_spki)?;
     let ms = cose::parse(manifest_cose)?;
     if ms.kid()? != crypto::fingerprint(root_spki) {
@@ -496,7 +529,12 @@ pub fn safety_code(a: &[u8], b: &[u8]) -> Result<String> {
 /// returned by [`verify_descriptor`]. `body` is op-specific JSON.
 pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64) -> Result<Json> {
     let sender = sender_from(id_j)?;
-    if !sender.account_known && !matches!(op, OP_HANDLE_CHECK | OP_REGISTER | OP_PAIRING_READ | OP_PAIRING_WRITE) {
+    if !sender.account_known
+        && !matches!(
+            op,
+            OP_HANDLE_CHECK | OP_REGISTER | OP_PAIRING_READ | OP_PAIRING_WRITE
+        )
+    {
         bail!("client: operation {op} needs the account identity");
     }
     let cbody = match op {
@@ -506,13 +544,25 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
                 p.push((0, vbytes(sender.encryption_spki.clone())));
             }
             // Optional handle availability check before registration.
-            if let Some(h) = body.get("handle").and_then(Json::as_str).filter(|h| !h.is_empty()) {
+            if let Some(h) = body
+                .get("handle")
+                .and_then(Json::as_str)
+                .filter(|h| !h.is_empty())
+            {
                 p.push((1, Value::Text(h.to_string())));
             }
             map(p)
         }
         OP_REGISTER => map(vec![
-            (0, Value::Text(body.get("username").and_then(Json::as_str).unwrap_or("").into())),
+            (
+                0,
+                Value::Text(
+                    body.get("username")
+                        .and_then(Json::as_str)
+                        .unwrap_or("")
+                        .into(),
+                ),
+            ),
             (1, vbytes(ident(id_j)?.root_spki)),
             (2, vbytes(sender.device_id.clone())),
             (3, vbytes(sender.signing_spki.clone())),
@@ -525,7 +575,10 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
         OP_LOOKUP => map(vec![(0, Value::Text(s(body, "address")?.into()))]),
         OP_PREKEY_UPLOAD => map(vec![(0, vbytes_list(hex_list(body, "records")?))]),
         OP_SEND => map(vec![(0, vbytes_list(hex_list(body, "envelopes")?))]),
-        OP_FETCH => map(vec![(0, Value::Uint(body.get("max").and_then(Json::as_u64).unwrap_or(0)))]),
+        OP_FETCH => map(vec![(
+            0,
+            Value::Uint(body.get("max").and_then(Json::as_u64).unwrap_or(0)),
+        )]),
         OP_ACK => map(vec![(0, vbytes_list(hex_list(body, "message_ids")?))]),
         OP_PROFILE_PUBLISH => {
             let mut p = vec![(0, vbytes(hx(body, "record")?))];
@@ -534,7 +587,10 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             }
             map(p)
         }
-        OP_PROFILE_AVATAR => map(vec![(0, vbytes(hx(body, "account_id")?)), (1, vbytes(hx(body, "digest")?))]),
+        OP_PROFILE_AVATAR => map(vec![
+            (0, vbytes(hx(body, "account_id")?)),
+            (1, vbytes(hx(body, "digest")?)),
+        ]),
         // §12.1: the SUBSCRIBE request may carry the relay's resume token
         // (label 0) on reconnect; a plain subscribe sends an empty body.
         OP_SUBSCRIBE => match hx_opt(body, "resume_token")? {
@@ -542,7 +598,10 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
             None => map(vec![]),
         },
         OP_ICE_SERVERS => map(vec![]),
-        OP_TRANSFER_GET => map(vec![(0, vbytes(hx(body, "transfer_id")?)), (1, Value::Uint(u(body, "index")?))]),
+        OP_TRANSFER_GET => map(vec![
+            (0, vbytes(hx(body, "transfer_id")?)),
+            (1, Value::Uint(u(body, "index")?)),
+        ]),
         // §20: an absent subscription document removes it.
         OP_PUSH_REGISTER => match body.get("subscription").and_then(Json::as_str) {
             Some(sub) if !sub.trim().is_empty() => map(vec![(0, vbytes(sub.as_bytes().to_vec()))]),
@@ -597,7 +656,13 @@ pub fn control_request(id_j: &Json, relay: &Json, op: u64, body: &Json, now: u64
     Ok(json!({ "blob": hex(&blob), "request_id": hex(&request_id) }))
 }
 
-fn build_control(sender: &Sender, relay: &Json, op: u64, cbody: Value, now: u64) -> Result<(Vec<u8>, Vec<u8>)> {
+fn build_control(
+    sender: &Sender,
+    relay: &Json,
+    op: u64,
+    cbody: Value,
+    now: u64,
+) -> Result<(Vec<u8>, Vec<u8>)> {
     let payload = protocol::encode_control(op, cbody)?;
     let enc_spki = hx(relay, "service_encryption_spki")?;
     let ek = crypto::parse_mlkem_spki(&enc_spki)?;
@@ -624,7 +689,13 @@ fn build_control(sender: &Sender, relay: &Json, op: u64, cbody: Value, now: u64)
 /// Verifies and decrypts a CONTROL_RESPONSE and decodes the op-specific
 /// body. Fails closed on any check (§9.7): wrong relay, wrong addressee,
 /// mismatched request ID, bad signature, or undecryptable content.
-pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, blob_hex: &str) -> Result<Json> {
+pub fn control_response(
+    id_j: &Json,
+    relay: &Json,
+    op: u64,
+    request_id: &str,
+    blob_hex: &str,
+) -> Result<Json> {
     let sender = sender_from(id_j)?;
     let (status, body) = open_control(&sender, relay, request_id, &unhex(blob_hex)?)?;
     decode_response(op, status, body)
@@ -632,7 +703,12 @@ pub fn control_response(id_j: &Json, relay: &Json, op: u64, request_id: &str, bl
 
 /// Verifies a CONTROL_RESPONSE from the pinned relay to this device for the
 /// given request, and returns (status, body).
-fn open_control(sender: &Sender, relay: &Json, request_id: &str, blob: &[u8]) -> Result<(u64, Value)> {
+fn open_control(
+    sender: &Sender,
+    relay: &Json,
+    request_id: &str,
+    blob: &[u8],
+) -> Result<(u64, Value)> {
     let (env, s1) = envelope::open(blob)?;
     if env.class != Class::ControlResponse {
         bail!("client: not a control response");
@@ -650,7 +726,11 @@ fn open_control(sender: &Sender, relay: &Json, request_id: &str, blob: &[u8]) ->
     }
     let signer = crypto::parse_mldsa_spki(&hx(relay, "service_signing_spki")?)?;
     envelope::verify(&s1, &signer)?;
-    let payload = cms::decrypt(&env.cms, &crypto::fingerprint(&sender.encryption_spki), &sender.enc)?;
+    let payload = cms::decrypt(
+        &env.cms,
+        &crypto::fingerprint(&sender.encryption_spki),
+        &sender.enc,
+    )?;
     protocol::parse_control(&payload)
 }
 
@@ -658,7 +738,10 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
     let out = if status == 22 {
         // PROFILE_REJECTED carries {0: reason, 1: [keys]} (§31.6).
         let keys = match body.map_get_uint(1) {
-            Some(v) => cbor::as_array(v)?.iter().map(|k| cbor::as_text(k).map(String::from)).collect::<Result<Vec<_>>>()?,
+            Some(v) => cbor::as_array(v)?
+                .iter()
+                .map(|k| cbor::as_text(k).map(String::from))
+                .collect::<Result<Vec<_>>>()?,
             None => vec![],
         };
         json!({ "reason": body.map_get_uint(0).map(cbor::as_text).transpose()?.unwrap_or(""), "keys": keys })
@@ -751,7 +834,10 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
             OP_ICE_SERVERS => {
                 let mut servers = vec![];
                 for e in cbor::as_array(mget(&body, 0)?)? {
-                    let urls = cbor::as_array(mget(e, 0)?)?.iter().map(|u| cbor::as_text(u).map(String::from)).collect::<Result<Vec<_>>>()?;
+                    let urls = cbor::as_array(mget(e, 0)?)?
+                        .iter()
+                        .map(|u| cbor::as_text(u).map(String::from))
+                        .collect::<Result<Vec<_>>>()?;
                     servers.push(json!({
                         "urls": urls,
                         "username": e.map_get_uint(1).map(cbor::as_text).transpose()?,
@@ -761,19 +847,26 @@ fn decode_response(op: u64, status: u64, body: Value) -> Result<Json> {
                 json!({ "servers": servers, "ttl": cbor::as_uint(mget(&body, 1)?)? })
             }
             OP_PROFILE_AVATAR => json!({ "avatar": mbytes(&body, 0)? }),
-            OP_TRANSFER_PUT => json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 }),
+            OP_TRANSFER_PUT => {
+                json!({ "received": cbor::as_uint(mget(&body, 0)?)?, "complete": cbor::as_uint(mget(&body, 1)?)? == 1 })
+            }
             #[cfg(feature = "spt1_1")]
             OP_MANIFEST_UPDATE => json!({ "dropped": cbor::as_uint(mget(&body, 0)?)? }),
             #[cfg(feature = "spt1_1")]
             OP_SYNC_PUT => json!({ "generation": cbor::as_uint(mget(&body, 0)?)? }),
             #[cfg(feature = "spt1_1")]
-            OP_SYNC_GET => json!({ "generation": cbor::as_uint(mget(&body, 0)?)?, "blob": mbytes(&body, 1)? }),
-            OP_PUSH_REGISTER | OP_PAIRING_OPEN | OP_PAIRING_WRITE | OP_PAIRING_RESPOND | OP_DEVICE_ADD => {
+            OP_SYNC_GET => {
+                json!({ "generation": cbor::as_uint(mget(&body, 0)?)?, "blob": mbytes(&body, 1)? })
+            }
+            OP_PUSH_REGISTER | OP_PAIRING_OPEN | OP_PAIRING_WRITE | OP_PAIRING_RESPOND
+            | OP_DEVICE_ADD => {
                 json!({})
             }
             OP_PAIRING_READ => {
                 let grab = |l: u64| -> Result<Option<String>> {
-                    body.map_get_uint(l).map(|v| cbor::as_bytes(v).map(hex)).transpose()
+                    body.map_get_uint(l)
+                        .map(|v| cbor::as_bytes(v).map(hex))
+                        .transpose()
                 };
                 json!({
                     "beacon": grab(0)?,
@@ -839,7 +932,8 @@ fn b32_decode(code: &str) -> Result<Vec<u8>> {
             _ => B32
                 .iter()
                 .position(|&x| x as char == c)
-                .ok_or_else(|| Error::new("client: pairing code has an invalid character"))? as u32,
+                .ok_or_else(|| Error::new("client: pairing code has an invalid character"))?
+                as u32,
         };
         acc = (acc << 5) | v;
         bits += 5;
@@ -919,11 +1013,21 @@ fn pairing_signed_payload(label: &[u8], pairs: &[(u64, Value)]) -> Result<Vec<u8
     Ok(msg)
 }
 
-fn pairing_sign_map(id: &Ident, label: &[u8], pairs: Vec<(u64, Value)>, sig_label: u64) -> Result<Vec<u8>> {
+fn pairing_sign_map(
+    id: &Ident,
+    label: &[u8],
+    pairs: Vec<(u64, Value)>,
+    sig_label: u64,
+) -> Result<Vec<u8>> {
     pairing_sign_map_with(&id.sign, label, pairs, sig_label)
 }
 
-fn pairing_sign_map_with(sign: &SignKey, label: &[u8], pairs: Vec<(u64, Value)>, sig_label: u64) -> Result<Vec<u8>> {
+fn pairing_sign_map_with(
+    sign: &SignKey,
+    label: &[u8],
+    pairs: Vec<(u64, Value)>,
+    sig_label: u64,
+) -> Result<Vec<u8>> {
     let msg = pairing_signed_payload(label, &pairs)?;
     let sig = crypto::sign(sign, &msg);
     let mut all = pairs;
@@ -931,7 +1035,12 @@ fn pairing_sign_map_with(sign: &SignKey, label: &[u8], pairs: Vec<(u64, Value)>,
     cbor::encode(&map(all))
 }
 
-fn pairing_verify_map(blob: &[u8], label: &[u8], sig_label: u64, signer_spki: &[u8]) -> Result<Value> {
+fn pairing_verify_map(
+    blob: &[u8],
+    label: &[u8],
+    sig_label: u64,
+    signer_spki: &[u8],
+) -> Result<Value> {
     if blob.len() > PAIRING_MAX_BLOB {
         bail!("client: pairing blob too large");
     }
@@ -1072,7 +1181,13 @@ pub fn pairing_request_read(blob: &[u8], secret: &[u8]) -> Result<Json> {
 
 /// Seals the provision response (root seed + account facts) to the new
 /// device and signs it under the existing device key.
-pub fn pairing_response_new(id_j: &Json, username: &str, epoch: u64, new_encryption_spki: &[u8], now: u64) -> Result<Json> {
+pub fn pairing_response_new(
+    id_j: &Json,
+    username: &str,
+    epoch: u64,
+    new_encryption_spki: &[u8],
+    now: u64,
+) -> Result<Json> {
     let id = ident(id_j)?;
     let pairs = vec![
         (0, Value::Uint(PAIRING_VERSION)),
@@ -1206,9 +1321,17 @@ pub fn manifest_info(manifest_cose_hex: &str) -> Result<Json> {
 /// interval in seconds (refresh and revocation may share one epoch).
 /// Signature-legal transitions are the relay's check (§5.1); this builder
 /// only refuses statuses it could not have produced.
-pub fn manifest_update(id_j: &Json, entries: &Json, epoch: u64, now: u64, validity: u64) -> Result<Json> {
+pub fn manifest_update(
+    id_j: &Json,
+    entries: &Json,
+    epoch: u64,
+    now: u64,
+    validity: u64,
+) -> Result<Json> {
     let id = ident(id_j)?;
-    let list = entries.as_array().ok_or_else(|| Error::new("client: entries must be an array"))?;
+    let list = entries
+        .as_array()
+        .ok_or_else(|| Error::new("client: entries must be an array"))?;
     if list.is_empty() {
         bail!("client: a manifest update must cover at least one device");
     }
@@ -1254,54 +1377,104 @@ pub fn manifest_update(id_j: &Json, entries: &Json, epoch: u64, now: u64, validi
 /// Encrypts a text message to one recipient device's one-time prekey and
 /// signs the PEER_MESSAGE envelope (§12.2). `to` holds account_id,
 /// device_id, prekey_spki, and the recipient relay's server_id.
-pub fn seal_text(id_j: &Json, to: &Json, text: &str, reply_to: Option<Vec<u8>>, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
+pub fn seal_text(
+    id_j: &Json,
+    to: &Json,
+    text: &str,
+    reply_to: Option<Vec<u8>>,
+    now: u64,
+    ttl: u64,
+    fixed_id: Option<&[u8]>,
+) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
     let conv = crypto::conversation_id(&id.account_id, &recipient)?;
-    seal_inner_id(id_j, to, &PeerMessage {
-        conversation_id: conv,
-        content_type: protocol::PEER_CONTENT_TEXT,
-        created_at: now,
-        text: Some(text.to_string()),
-        reply_to,
-        ..Default::default()
-    }, now, ttl, fixed_id)
+    seal_inner_id(
+        id_j,
+        to,
+        &PeerMessage {
+            conversation_id: conv,
+            content_type: protocol::PEER_CONTENT_TEXT,
+            created_at: now,
+            text: Some(text.to_string()),
+            reply_to,
+            ..Default::default()
+        },
+        now,
+        ttl,
+        fixed_id,
+    )
 }
 
 /// A 1:1 attachment letter (§14): manifest + locations, optional caption.
 #[allow(clippy::too_many_arguments)] // mirrors the FFI call's argument list one to one
-pub fn seal_attachment(id_j: &Json, to: &Json, manifest: &Json, locations: &Json, caption: &str, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
+pub fn seal_attachment(
+    id_j: &Json,
+    to: &Json,
+    manifest: &Json,
+    locations: &Json,
+    caption: &str,
+    now: u64,
+    ttl: u64,
+    fixed_id: Option<&[u8]>,
+) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
-    seal_inner_id(id_j, to, &PeerMessage {
-        conversation_id: crypto::conversation_id(&id.account_id, &recipient)?,
-        content_type: protocol::PEER_CONTENT_ATTACHMENT,
-        created_at: now,
-        text: (!caption.is_empty()).then(|| caption.to_string()),
-        attachment_manifest: Some(attachment::encode_payload(manifest, locations)?),
-        ..Default::default()
-    }, now, ttl, fixed_id)
+    seal_inner_id(
+        id_j,
+        to,
+        &PeerMessage {
+            conversation_id: crypto::conversation_id(&id.account_id, &recipient)?,
+            content_type: protocol::PEER_CONTENT_ATTACHMENT,
+            created_at: now,
+            text: (!caption.is_empty()).then(|| caption.to_string()),
+            attachment_manifest: Some(attachment::encode_payload(manifest, locations)?),
+            ..Default::default()
+        },
+        now,
+        ttl,
+        fixed_id,
+    )
 }
 
 /// Pairwise extension content (§32.1: group state 64, sender key 65),
 /// conversation ID = group ID, payload in label 6.
-pub fn seal_extension(id_j: &Json, to: &Json, content_type: u64, conversation_id: &[u8], body: Vec<u8>, now: u64, ttl: u64) -> Result<Json> {
+pub fn seal_extension(
+    id_j: &Json,
+    to: &Json,
+    content_type: u64,
+    conversation_id: &[u8],
+    body: Vec<u8>,
+    now: u64,
+    ttl: u64,
+) -> Result<Json> {
     if !matches!(
         content_type,
-        group::CT_GROUP_STATE | group::CT_SENDER_KEY | protocol::PEER_CONTENT_DEVICE_MIRROR
-            | protocol::PEER_CONTENT_TYPING | protocol::PEER_CONTENT_READ
-            | protocol::PEER_CONTENT_EDIT | protocol::PEER_CONTENT_RETRACT
-            | protocol::PEER_CONTENT_REACTION | protocol::PEER_CONTENT_PACK
+        group::CT_GROUP_STATE
+            | group::CT_SENDER_KEY
+            | protocol::PEER_CONTENT_DEVICE_MIRROR
+            | protocol::PEER_CONTENT_TYPING
+            | protocol::PEER_CONTENT_READ
+            | protocol::PEER_CONTENT_EDIT
+            | protocol::PEER_CONTENT_RETRACT
+            | protocol::PEER_CONTENT_REACTION
+            | protocol::PEER_CONTENT_PACK
     ) {
         bail!("client: only pairwise extension content types may be sealed this way");
     }
-    seal_inner(id_j, to, &PeerMessage {
-        conversation_id: conversation_id.to_vec(),
-        content_type,
-        created_at: now,
-        body: Some(body),
-        ..Default::default()
-    }, now, ttl)
+    seal_inner(
+        id_j,
+        to,
+        &PeerMessage {
+            conversation_id: conversation_id.to_vec(),
+            content_type,
+            created_at: now,
+            body: Some(body),
+            ..Default::default()
+        },
+        now,
+        ttl,
+    )
 }
 
 fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> Result<Json> {
@@ -1311,7 +1484,14 @@ fn seal_inner(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64) -> R
 /// `fixed_id` lets one letter sent to several devices of an account carry
 /// the same message ID everywhere, so every copy dedupes against the others
 /// and against the sender's own outbox entry.
-fn seal_inner_id(id_j: &Json, to: &Json, pm: &PeerMessage, now: u64, ttl: u64, fixed_id: Option<&[u8]>) -> Result<Json> {
+fn seal_inner_id(
+    id_j: &Json,
+    to: &Json,
+    pm: &PeerMessage,
+    now: u64,
+    ttl: u64,
+    fixed_id: Option<&[u8]>,
+) -> Result<Json> {
     let id = ident(id_j)?;
     let recipient = hx(to, "account_id")?;
     let device = hx(to, "device_id")?;
@@ -1416,7 +1596,9 @@ pub fn open_peer(id_j: &Json, item: &Json, prekeys: &Json, now: u64) -> Result<J
             if pm.conversation_id != crypto::conversation_id(&id.account_id, &sender_account)? {
                 bail!("client: conversation ID does not match the participants");
             }
-            if pm.content_type == protocol::PEER_CONTENT_ATTACHMENT && pm.attachment_manifest.is_none() {
+            if pm.content_type == protocol::PEER_CONTENT_ATTACHMENT
+                && pm.attachment_manifest.is_none()
+            {
                 bail!("client: attachment letter without a manifest");
             }
         }
@@ -1470,12 +1652,18 @@ fn verify_peer_outer(id: &Ident, item: &Json, now: u64) -> Result<(Envelope, Vec
     }
     let root_spki = hx(item, "sender_root_spki")?;
     let signing_spki = hx(item, "sender_signing_spki")?;
-    let contact = verify_contact(&root_spki, &hx(item, "sender_manifest")?, &signing_spki, now)?;
+    let contact = verify_contact(
+        &root_spki,
+        &hx(item, "sender_manifest")?,
+        &signing_spki,
+        now,
+    )?;
     let sender_account = crypto::account_id(&root_spki);
     if env.sender_account_id.as_deref() != Some(&sender_account[..]) {
         bail!("client: sender bundle does not match the envelope sender");
     }
-    if Some(s(&contact, "device_id")?.to_string()) != env.sender_device_id.as_ref().map(|d| hex(d)) {
+    if Some(s(&contact, "device_id")?.to_string()) != env.sender_device_id.as_ref().map(|d| hex(d))
+    {
         bail!("client: sender device is not the device bound by the manifest");
     }
     if s1.kid()? != crypto::fingerprint(&signing_spki) {
@@ -1502,7 +1690,9 @@ const CALL_SIGNAL_INFO: &[u8] = b"Stillpost SPT/1 call signal key";
 
 pub fn call_signal_key(secret: &[u8]) -> Result<Vec<u8>> {
     let mut out = vec![0u8; 32];
-    hkdf::Hkdf::<sha2::Sha256>::new(None, secret).expand(CALL_SIGNAL_INFO, &mut out).map_err(|_| Error::new("call: hkdf"))?;
+    hkdf::Hkdf::<sha2::Sha256>::new(None, secret)
+        .expand(CALL_SIGNAL_INFO, &mut out)
+        .map_err(|_| Error::new("call: hkdf"))?;
     Ok(out)
 }
 
@@ -1526,11 +1716,19 @@ pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Resu
         (1, Value::Uint(kind)),
         (5, Value::Uint(now)),
     ];
-    if let Some(sdp) = sig.get("sdp").and_then(Json::as_str).filter(|s| !s.is_empty()) {
+    if let Some(sdp) = sig
+        .get("sdp")
+        .and_then(Json::as_str)
+        .filter(|s| !s.is_empty())
+    {
         pairs.push((2, Value::Text(sdp.into())));
     }
     // Group-call fields (§16.8): the group, the group call, and the roster.
-    if let Some(g) = sig.get("group_id").and_then(Json::as_str).filter(|g| !g.is_empty()) {
+    if let Some(g) = sig
+        .get("group_id")
+        .and_then(Json::as_str)
+        .filter(|g| !g.is_empty())
+    {
         let gid = unhex(g)?;
         let gcid = hx(sig, "group_call_id")?;
         if gid.len() != 48 || gcid.len() != 16 {
@@ -1539,7 +1737,12 @@ pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Resu
         pairs.push((6, vbytes(gid)));
         pairs.push((7, vbytes(gcid)));
         let mut roster = vec![];
-        for r in sig.get("roster").and_then(Json::as_array).into_iter().flatten() {
+        for r in sig
+            .get("roster")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
             let (a, d) = (hx(r, "account_id")?, hx(r, "device_id")?);
             if a.len() != 48 || d.len() != 16 {
                 bail!("call: malformed roster entry");
@@ -1552,18 +1755,32 @@ pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Resu
         pairs.push((8, Value::Array(roster)));
     }
     if let Some(m) = sig.get("media") {
-        pairs.push((3, map(vec![
-            (0, Value::Uint(m["audio"].as_bool().unwrap_or(true) as u64)),
-            (1, Value::Uint(m["video"].as_bool().unwrap_or(false) as u64)),
-            (2, Value::Uint(m["presenting"].as_bool().unwrap_or(false) as u64)),
-        ])));
+        pairs.push((
+            3,
+            map(vec![
+                (0, Value::Uint(m["audio"].as_bool().unwrap_or(true) as u64)),
+                (1, Value::Uint(m["video"].as_bool().unwrap_or(false) as u64)),
+                (
+                    2,
+                    Value::Uint(m["presenting"].as_bool().unwrap_or(false) as u64),
+                ),
+            ]),
+        ));
     }
     let cms_der = if kind == CALL_OFFER {
         pairs.push((4, vbytes(secret)));
         let prekey = hx(to, "prekey_spki")?;
-        cms::encrypt(&cbor::encode(&map(pairs))?, &crypto::fingerprint(&prekey), &crypto::parse_mlkem_spki(&prekey)?)?
+        cms::encrypt(
+            &cbor::encode(&map(pairs))?,
+            &crypto::fingerprint(&prekey),
+            &crypto::parse_mlkem_spki(&prekey)?,
+        )?
     } else {
-        cms::encrypt_kek(&cbor::encode(&map(pairs))?, &call_id, &call_signal_key(&secret)?)?
+        cms::encrypt_kek(
+            &cbor::encode(&map(pairs))?,
+            &call_id,
+            &call_signal_key(&secret)?,
+        )?
     };
     let message_id = crypto::random_vec(16)?;
     let env = Envelope {
@@ -1581,7 +1798,9 @@ pub fn seal_call(id_j: &Json, to: &Json, sig: &Json, now: u64, ttl: u64) -> Resu
         expires_at: now + ttl,
         cms: cms_der,
     };
-    Ok(json!({ "envelope": hex(&envelope::build(&env, &id.sign)?), "message_id": hex(&message_id) }))
+    Ok(
+        json!({ "envelope": hex(&envelope::build(&env, &id.sign)?), "message_id": hex(&message_id) }),
+    )
 }
 
 /// Verifies and opens a CALL_SIGNAL (§16.1). `calls` lists the secrets of
@@ -1602,7 +1821,11 @@ pub fn open_call(id_j: &Json, item: &Json, prekeys: &Json, calls: &Json, now: u6
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|p| hx(p, "seed").ok().and_then(|s| crypto::mlkem_from_seed(&s).ok()))
+                .filter_map(|p| {
+                    hx(p, "seed")
+                        .ok()
+                        .and_then(|s| crypto::mlkem_from_seed(&s).ok())
+                })
                 .find(|dk| crypto::fingerprint(&crypto::mlkem_spki(dk)) == ski)
                 .ok_or_else(|| Error::new("call: no local one-time prekey matches this offer"))?;
             prekey_ski = Some(hex(&ski));
@@ -1624,7 +1847,11 @@ pub fn open_call(id_j: &Json, item: &Json, prekeys: &Json, calls: &Json, now: u6
     let m = cbor::decode(&payload)?;
     let call_id = cbor::as_bytes(mget(&m, 0)?)?.to_vec();
     let kind = cbor::as_uint(mget(&m, 1)?)?;
-    let secret = m.map_get_uint(4).map(cbor::as_bytes).transpose()?.map(<[u8]>::to_vec);
+    let secret = m
+        .map_get_uint(4)
+        .map(cbor::as_bytes)
+        .transpose()?
+        .map(<[u8]>::to_vec);
     // An offer must be prekey-sealed with a secret; nothing else may carry one.
     if (kind == CALL_OFFER) != prekey_ski.is_some() || (kind == CALL_OFFER) != secret.is_some() {
         bail!("call: signal form does not match its type");
@@ -1702,13 +1929,18 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
     if kid.len() != 20 {
         bail!("client: malformed group key identifier");
     }
-    let (chain_id, iter) = (hex(&kid[..16]), u32::from_be_bytes([kid[16], kid[17], kid[18], kid[19]]) as u64);
+    let (chain_id, iter) = (
+        hex(&kid[..16]),
+        u32::from_be_bytes([kid[16], kid[17], kid[18], kid[19]]) as u64,
+    );
     let sender_hex = hex(&sender_account);
     let chain = chains
         .as_array()
         .and_then(|cs| cs.iter().find(|c| c["chain_id"] == chain_id.as_str()))
         .ok_or_else(|| Error::new("client: WAITING_FOR_KEY"))?;
-    if chain["owner_account"] != sender_hex.as_str() || chain["owner_device"] != sender_device.as_str() {
+    if chain["owner_account"] != sender_hex.as_str()
+        || chain["owner_device"] != sender_device.as_str()
+    {
         bail!("client: chain does not belong to the signing device");
     }
     if chain["group_id"] != state["group_id"] || !group::is_member(state, &sender_hex) {
@@ -1717,8 +1949,17 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
     let (mk, advanced) = group::receive_key(chain, iter)?;
     let payload = cms::decrypt_kek(&env.cms, &mk)?;
     let pm = protocol::parse_peer_message(&payload)?;
-    protocol::check_peer_binding(&pm, &sender_account, &sender_device_raw, &id.account_id, &id.device_id, &env.message_id)?;
-    if pm.content_type != group::CT_GROUP_TEXT || hex(&pm.conversation_id) != chain["group_id"].as_str().unwrap_or("") {
+    protocol::check_peer_binding(
+        &pm,
+        &sender_account,
+        &sender_device_raw,
+        &id.account_id,
+        &id.device_id,
+        &env.message_id,
+    )?;
+    if pm.content_type != group::CT_GROUP_TEXT
+        || hex(&pm.conversation_id) != chain["group_id"].as_str().unwrap_or("")
+    {
         bail!("client: group text does not belong to this chain's group");
     }
     Ok(json!({
@@ -1737,12 +1978,27 @@ pub fn open_group(id_j: &Json, item: &Json, chains: &Json, state: &Json, now: u6
 /// Encrypts one group text under the sending chain and builds one signed
 /// envelope per recipient device (§32.1.5). The returned chain is advanced;
 /// the caller must persist it before submitting, so no key is reused.
-pub fn seal_group(id_j: &Json, chain: &Json, text: &str, recipients: &Json, now: u64, ttl: u64) -> Result<Json> {
+pub fn seal_group(
+    id_j: &Json,
+    chain: &Json,
+    text: &str,
+    recipients: &Json,
+    now: u64,
+    ttl: u64,
+) -> Result<Json> {
     seal_group_with(id_j, chain, text, None, recipients, now, ttl)
 }
 
 /// As [`seal_group`], optionally carrying an attachment (manifest, locations).
-pub fn seal_group_with(id_j: &Json, chain: &Json, text: &str, att: Option<(&Json, &Json)>, recipients: &Json, now: u64, ttl: u64) -> Result<Json> {
+pub fn seal_group_with(
+    id_j: &Json,
+    chain: &Json,
+    text: &str,
+    att: Option<(&Json, &Json)>,
+    recipients: &Json,
+    now: u64,
+    ttl: u64,
+) -> Result<Json> {
     let id = ident(id_j)?;
     let gid = hx(chain, "group_id")?;
     let ck = hx(chain, "chain_key")?;
@@ -1753,12 +2009,21 @@ pub fn seal_group_with(id_j: &Json, chain: &Json, text: &str, att: Option<(&Json
         content_type: group::CT_GROUP_TEXT,
         created_at: now,
         text: (!text.is_empty()).then(|| text.to_string()),
-        attachment_manifest: att.map(|(m, l)| attachment::encode_payload(m, l)).transpose()?,
+        attachment_manifest: att
+            .map(|(m, l)| attachment::encode_payload(m, l))
+            .transpose()?,
         ..Default::default()
     })?;
-    let cms_der = cms::encrypt_kek(&payload, &group::key_id(&hx(chain, "chain_id")?, iter)?, &mk)?;
+    let cms_der = cms::encrypt_kek(
+        &payload,
+        &group::key_id(&hx(chain, "chain_id")?, iter)?,
+        &mk,
+    )?;
     let mut envelopes = vec![];
-    for r in recipients.as_array().ok_or_else(|| Error::new("client: recipients must be a list"))? {
+    for r in recipients
+        .as_array()
+        .ok_or_else(|| Error::new("client: recipients must be a list"))?
+    {
         let message_id = crypto::random_vec(16)?;
         let env = Envelope {
             class: Class::PeerMessage,
@@ -1802,8 +2067,14 @@ pub fn frame(j: &Json, bytes: &[u8]) -> Vec<u8> {
 
 pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
     match method {
-        "seal_chunk" => Ok(frame(&json!({}), &attachment::seal_chunk(&args["manifest"], u(args, "index")?, data)?)),
-        "open_chunk" => Ok(frame(&json!({}), &attachment::open_chunk(&args["manifest"], u(args, "index")?, data)?)),
+        "seal_chunk" => Ok(frame(
+            &json!({}),
+            &attachment::seal_chunk(&args["manifest"], u(args, "index")?, data)?,
+        )),
+        "open_chunk" => Ok(frame(
+            &json!({}),
+            &attachment::open_chunk(&args["manifest"], u(args, "index")?, data)?,
+        )),
         // Upload one sealed chunk: returns {request_id} and the envelope.
         "transfer_put" => {
             let id = sender_from(&args["identity"])?;
@@ -1824,7 +2095,8 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
                 }
             }
             let body = map(pairs);
-            let (blob, rid) = build_control(&id, &args["relay"], OP_TRANSFER_PUT, body, u(args, "now")?)?;
+            let (blob, rid) =
+                build_control(&id, &args["relay"], OP_TRANSFER_PUT, body, u(args, "now")?)?;
             Ok(frame(&json!({ "request_id": hex(&rid) }), &blob))
         }
         // Verify a TRANSFER_GET response and open its chunk in one step:
@@ -1833,7 +2105,10 @@ pub fn call_bin(method: &str, args: &Json, data: &[u8]) -> Result<Vec<u8>> {
             let id = sender_from(&args["identity"])?;
             let (status, body) = open_control(&id, &args["relay"], s(args, "request_id")?, data)?;
             if status != 0 {
-                return Ok(frame(&json!({ "status": status, "status_name": status_name(status) }), &[]));
+                return Ok(frame(
+                    &json!({ "status": status, "status_name": status_name(status) }),
+                    &[],
+                ));
             }
             let sealed = cbor::as_bytes(mget(&body, 0)?)?;
             let plain = attachment::open_chunk(&args["manifest"], u(args, "index")?, sealed)?;
@@ -1857,8 +2132,17 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
     let now = || u(args, "now");
     match method {
         "new_identity" => new_identity(),
-        "manifest" => manifest(&args["identity"], now()?, args.get("epoch").and_then(Json::as_u64).unwrap_or(1)),
-        "new_prekey" => new_prekey(&args["identity"], now()?, u(args, "ttl")?, args.get("last_resort").map(|v| v == true).unwrap_or(false)),
+        "manifest" => manifest(
+            &args["identity"],
+            now()?,
+            args.get("epoch").and_then(Json::as_u64).unwrap_or(1),
+        ),
+        "new_prekey" => new_prekey(
+            &args["identity"],
+            now()?,
+            u(args, "ttl")?,
+            args.get("last_resort").map(|v| v == true).unwrap_or(false),
+        ),
         "verify_descriptor" => verify_descriptor(s(args, "descriptor")?, now()?),
         "verify_contact" => verify_contact(
             &hx(args, "root_spki")?,
@@ -1868,10 +2152,19 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         ),
         "account_id" => Ok(json!(hex(&crypto::account_id(&hx(args, "root_spki")?)))),
         // The fingerprint a contact compares over a trusted channel (§7.4).
-        "fingerprint" => Ok(json!({ "fingerprint": hex(&crypto::fingerprint(&hx(args, "spki")?)) })),
+        "fingerprint" => {
+            Ok(json!({ "fingerprint": hex(&crypto::fingerprint(&hx(args, "spki")?)) }))
+        }
         "sign_profile" => {
             let id = ident(&args["identity"])?;
-            crate::profile::sign(&id.root, &id.root_spki, &id.account_id, &args["records"], u(args, "sequence")?, now()?)
+            crate::profile::sign(
+                &id.root,
+                &id.root_spki,
+                &id.account_id,
+                &args["records"],
+                u(args, "sequence")?,
+                now()?,
+            )
         }
         // Live form validation with the exact relay rules (NFC applied first,
         // as sign_profile does).
@@ -1879,7 +2172,10 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             use unicode_normalization::UnicodeNormalization;
             let k = s(args, "key")?;
             let v: String = s(args, "value")?.trim().nfc().collect();
-            Ok(json!(v.is_empty() || (crate::profile::valid_key(k) && crate::profile::valid_value(k, &v))))
+            Ok(json!(
+                v.is_empty()
+                    || (crate::profile::valid_key(k) && crate::profile::valid_value(k, &v))
+            ))
         }
         "verify_profile" => crate::profile::verify(&hx(args, "root_spki")?, &hx(args, "record")?),
         "sha384" => Ok(json!(hex(&crypto::fingerprint(&hx(args, "data")?)))),
@@ -1907,35 +2203,101 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         }
         "group_encode_state" => group::encode_state(&args["state"]),
         "group_accept_state" => group::accept_state(
-            args["current"].as_str(), args["parent"].as_str(), s(args, "payload")?, s(args, "sender")?, s(args, "me")?,
+            args["current"].as_str(),
+            args["parent"].as_str(),
+            s(args, "payload")?,
+            s(args, "sender")?,
+            s(args, "me")?,
         ),
         "group_new_chain" => group::new_chain(s(args, "group_id")?, u(args, "epoch")?),
         "group_sender_key" => group::encode_sender_key(&args["chain"]),
-        "group_parse_sender_key" => group::parse_sender_key(s(args, "body")?, s(args, "owner_account")?, s(args, "owner_device")?),
-        "seal_extension" => seal_extension(
-            &args["identity"], &args["to"], u(args, "content_type")?, &hx(args, "conversation_id")?, hx(args, "body")?, now()?, u(args, "ttl")?,
+        "group_parse_sender_key" => group::parse_sender_key(
+            s(args, "body")?,
+            s(args, "owner_account")?,
+            s(args, "owner_device")?,
         ),
-        "seal_call" => seal_call(&args["identity"], &args["to"], &args["signal"], now()?, u(args, "ttl")?),
-        "open_call" => open_call(&args["identity"], &args["item"], &args["prekeys"], &args["calls"], now()?),
-        "open_group" => open_group(&args["identity"], &args["item"], &args["chains"], &args["state"], now()?),
+        "seal_extension" => seal_extension(
+            &args["identity"],
+            &args["to"],
+            u(args, "content_type")?,
+            &hx(args, "conversation_id")?,
+            hx(args, "body")?,
+            now()?,
+            u(args, "ttl")?,
+        ),
+        "seal_call" => seal_call(
+            &args["identity"],
+            &args["to"],
+            &args["signal"],
+            now()?,
+            u(args, "ttl")?,
+        ),
+        "open_call" => open_call(
+            &args["identity"],
+            &args["item"],
+            &args["prekeys"],
+            &args["calls"],
+            now()?,
+        ),
+        "open_group" => open_group(
+            &args["identity"],
+            &args["item"],
+            &args["chains"],
+            &args["state"],
+            now()?,
+        ),
         "seal_group" => {
-            let att = args.get("manifest").filter(|m| !m.is_null()).map(|m| (m, &args["locations"]));
-            seal_group_with(&args["identity"], &args["chain"], args["text"].as_str().unwrap_or(""), att, &args["recipients"], now()?, u(args, "ttl")?)
+            let att = args
+                .get("manifest")
+                .filter(|m| !m.is_null())
+                .map(|m| (m, &args["locations"]));
+            seal_group_with(
+                &args["identity"],
+                &args["chain"],
+                args["text"].as_str().unwrap_or(""),
+                att,
+                &args["recipients"],
+                now()?,
+                u(args, "ttl")?,
+            )
         }
         "attachment_new" => attachment::new_file(
-            u(args, "size")?, s(args, "digest")?, args["name"].as_str().unwrap_or(""), args["media_type"].as_str().unwrap_or(""), u(args, "expires_at")?,
+            u(args, "size")?,
+            s(args, "digest")?,
+            args["name"].as_str().unwrap_or(""),
+            args["media_type"].as_str().unwrap_or(""),
+            u(args, "expires_at")?,
         ),
         "seal_attachment" => seal_attachment(
-            &args["identity"], &args["to"], &args["manifest"], &args["locations"], args["caption"].as_str().unwrap_or(""), now()?, u(args, "ttl")?,
-            args.get("message_id").filter(|v| !v.is_null()).map(|_| hx(args, "message_id")).transpose()?.as_deref(),
+            &args["identity"],
+            &args["to"],
+            &args["manifest"],
+            &args["locations"],
+            args["caption"].as_str().unwrap_or(""),
+            now()?,
+            u(args, "ttl")?,
+            args.get("message_id")
+                .filter(|v| !v.is_null())
+                .map(|_| hx(args, "message_id"))
+                .transpose()?
+                .as_deref(),
         ),
         "safety_code" => Ok(json!(safety_code(&hx(args, "a")?, &hx(args, "b")?)?)),
-        "conversation_id" => Ok(json!(hex(&crypto::conversation_id(&hx(args, "a")?, &hx(args, "b")?)?))),
+        "conversation_id" => Ok(json!(hex(&crypto::conversation_id(
+            &hx(args, "a")?,
+            &hx(args, "b")?
+        )?))),
         // Generic deterministic-CBOR codec: hex in, JSON out and back. Lets
         // callers build extension payloads without hand-rolling encoders.
         "cbor_encode" => Ok(json!(hex(&cbor::encode(&json_to_value(&args["value"])?)?))),
         "cbor_decode" => Ok(value_to_json(&cbor::decode(&unhex(s(args, "hex")?)?)?)),
-        "control_request" => control_request(&args["identity"], &args["relay"], u(args, "op")?, &args["body"], now()?),
+        "control_request" => control_request(
+            &args["identity"],
+            &args["relay"],
+            u(args, "op")?,
+            &args["body"],
+            now()?,
+        ),
         "control_response" => control_response(
             &args["identity"],
             &args["relay"],
@@ -1952,10 +2314,14 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             &pairing_secret_bytes(args)?,
             now()?,
         ),
-        "pairing_beacon_read" => pairing_beacon_read(&hx(args, "beacon")?, &pairing_secret_bytes(args)?),
+        "pairing_beacon_read" => {
+            pairing_beacon_read(&hx(args, "beacon")?, &pairing_secret_bytes(args)?)
+        }
         "pairing_identity_new" => pairing_identity_new(),
         "pairing_request_new" => pairing_request_new(args, now()?),
-        "pairing_request_read" => pairing_request_read(&hx(args, "request")?, &pairing_secret_bytes(args)?),
+        "pairing_request_read" => {
+            pairing_request_read(&hx(args, "request")?, &pairing_secret_bytes(args)?)
+        }
         "pairing_response_new" => pairing_response_new(
             &args["identity"],
             s(args, "username")?,
@@ -1973,7 +2339,13 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "device_identity_seeded" => device_identity_seeded(args),
         "manifest_at" => manifest_at(&args["identity"], u(args, "epoch")?, now()?),
         "manifest_info" => manifest_info(s(args, "manifest")?),
-        "manifest_update" => manifest_update(&args["identity"], &args["entries"], u(args, "epoch")?, now()?, u(args, "validity")?),
+        "manifest_update" => manifest_update(
+            &args["identity"],
+            &args["entries"],
+            u(args, "epoch")?,
+            now()?,
+            u(args, "validity")?,
+        ),
         "seal_text" => seal_text(
             &args["identity"],
             &args["to"],
@@ -1981,14 +2353,20 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             hx_opt(args, "reply_to")?,
             now()?,
             u(args, "ttl")?,
-            args.get("message_id").filter(|v| !v.is_null()).map(|_| hx(args, "message_id")).transpose()?.as_deref(),
+            args.get("message_id")
+                .filter(|v| !v.is_null())
+                .map(|_| hx(args, "message_id"))
+                .transpose()?
+                .as_deref(),
         ),
         // One letter to many devices of an account: the caller picks the ID
         // once and every seal reuses it, so all copies dedupe.
         "new_message_id" => Ok(json!(hex(&crypto::random_vec(16)?))),
         // Parse-only: the message ID of an envelope, so a client can
         // acknowledge (discard) one that failed verification.
-        "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?.0.message_id))),
+        "envelope_id" => Ok(json!(hex(&envelope::open(&hx(args, "envelope")?)?
+            .0
+            .message_id))),
         // SPT/1.1 §13: the discovery record parser. The lookup itself
         // rides the client's platform; this is the pure string work.
         #[cfg(feature = "spt1_1")]
@@ -1996,7 +2374,12 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
             let recs: Vec<String> = args
                 .get("records")
                 .and_then(Json::as_array)
-                .map(|a| a.iter().filter_map(Json::as_str).map(String::from).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Json::as_str)
+                        .map(String::from)
+                        .collect()
+                })
                 .unwrap_or_default();
             match crate::discovery::parse_discovery(&recs) {
                 Some(d) => Ok(json!({
@@ -2022,13 +2405,17 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         "stillcode_encode" => {
             let kind = u(args, "kind")? as u8;
             let rows = crate::stillcode::encode(kind, &hx(args, "data")?).map_err(Error::new)?;
-            let tracks: Vec<String> = rows.iter().map(|r| r.iter().map(|&b| if b { '1' } else { '0' }).collect()).collect();
+            let tracks: Vec<String> = rows
+                .iter()
+                .map(|r| r.iter().map(|&b| if b { '1' } else { '0' }).collect())
+                .collect();
             Ok(json!({ "tracks": tracks }))
         }
         // A greyscale frame, base64 of w*h bytes. Null when no code reads.
         "stillcode_decode" => {
             let (w, h) = (u(args, "w")? as usize, u(args, "h")? as usize);
-            let luma = crate::stillcode::b64_decode(s(args, "luma")?).ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
+            let luma = crate::stillcode::b64_decode(s(args, "luma")?)
+                .ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
             match crate::stillcode::decode(w, h, &luma) {
                 Some(d) => Ok(json!({ "kind": d.kind, "data": hex(&d.payload) })),
                 None => Ok(json!(null)),
@@ -2038,7 +2425,8 @@ pub fn call(method: &str, args: &Json) -> Result<Json> {
         // code cannot be read yet: {cx, cy, r, conf} (pixels; conf 0..1 is how clearly the cells show), or null.
         "stillcode_locate" => {
             let (w, h) = (u(args, "w")? as usize, u(args, "h")? as usize);
-            let luma = crate::stillcode::b64_decode(s(args, "luma")?).ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
+            let luma = crate::stillcode::b64_decode(s(args, "luma")?)
+                .ok_or_else(|| Error::new("stillcode: luma is not base64"))?;
             match crate::stillcode::locate(w, h, &luma) {
                 Some(l) => Ok(json!({ "cx": l.cx, "cy": l.cy, "r": l.r, "conf": l.conf })),
                 None => Ok(json!(null)),
@@ -2197,7 +2585,8 @@ mod tests {
 
         // Same letter, but the device no longer considers the prekey
         // flagged (e.g. after rotation): no notice from the label alone.
-        let opened = open_peer(&b, &item(&sealed), &json!([{"seed": flagged["seed"]}]), now).unwrap();
+        let opened =
+            open_peer(&b, &item(&sealed), &json!([{"seed": flagged["seed"]}]), now).unwrap();
         assert_eq!(opened["last_resort"], false);
 
         // Ordinary prekey, sender sets label 12 explicitly: notice on.
@@ -2206,7 +2595,13 @@ mod tests {
             "prekey_spki": ordinary["spki"], "server_id": null, "last_resort": true,
         });
         let sealed = seal_text(&a, &to, "disclosed", None, now, 600, None).unwrap();
-        let opened = open_peer(&b, &item(&sealed), &json!([{"seed": ordinary["seed"]}]), now).unwrap();
+        let opened = open_peer(
+            &b,
+            &item(&sealed),
+            &json!([{"seed": ordinary["seed"]}]),
+            now,
+        )
+        .unwrap();
         assert_eq!(opened["last_resort"], true);
     }
 
@@ -2214,69 +2609,165 @@ mod tests {
     #[test]
     fn group_end_to_end() {
         let now = 1_796_040_000;
-        let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
+        let (a, b, c) = (
+            new_identity().unwrap(),
+            new_identity().unwrap(),
+            new_identity().unwrap(),
+        );
         let mfa = manifest(&a, now, 1).unwrap();
         let mfc = manifest(&c, now, 1).unwrap();
         let gid = hex(&crypto::random_vec(48).unwrap());
         let mem = |x: &Json, role: u64| json!({ "account_id": x["account_id"], "server_id": hex(&[5; 48]), "host": "r.test", "username": "u", "role": role });
-        let st = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
-            "members": [mem(&a, 1), mem(&b, 0)] })).unwrap();
-        let item_from = |x: &Json, mf: &Json, env: &Json| json!({
-            "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
-        });
+        let st = group::encode_state(
+            &json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
+            "members": [mem(&a, 1), mem(&b, 0)] }),
+        )
+        .unwrap();
+        let item_from = |x: &Json, mf: &Json, env: &Json| {
+            json!({
+                "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
+            })
+        };
 
         // A distributes its chain to B pairwise; B binds it to A's device.
         let chain = group::new_chain(&gid, 0).unwrap();
         let pk = new_prekey(&b, now, 3600, false).unwrap();
         let to_b = json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk["spki"], "server_id": null });
-        let skm = seal_extension(&a, &to_b, group::CT_SENDER_KEY, &unhex(&gid).unwrap(),
-            unhex(group::encode_sender_key(&chain).unwrap().as_str().unwrap()).unwrap(), now, 600).unwrap();
-        let got = open_peer(&b, &item_from(&a, &mfa, &skm["envelope"]), &json!([{"seed": pk["seed"]}]), now).unwrap();
+        let skm = seal_extension(
+            &a,
+            &to_b,
+            group::CT_SENDER_KEY,
+            &unhex(&gid).unwrap(),
+            unhex(group::encode_sender_key(&chain).unwrap().as_str().unwrap()).unwrap(),
+            now,
+            600,
+        )
+        .unwrap();
+        let got = open_peer(
+            &b,
+            &item_from(&a, &mfa, &skm["envelope"]),
+            &json!([{"seed": pk["seed"]}]),
+            now,
+        )
+        .unwrap();
         assert_eq!(got["content_type"], group::CT_SENDER_KEY);
-        let held = group::parse_sender_key(got["body"].as_str().unwrap(),
-            got["sender_account_id"].as_str().unwrap(), got["sender_device_id"].as_str().unwrap()).unwrap();
+        let held = group::parse_sender_key(
+            got["body"].as_str().unwrap(),
+            got["sender_account_id"].as_str().unwrap(),
+            got["sender_device_id"].as_str().unwrap(),
+        )
+        .unwrap();
 
         // Two texts; B reads them out of order.
         let rb = json!([{ "account_id": b["account_id"], "device_id": b["device_id"], "server_id": null }]);
         let m1 = seal_group(&a, &chain, "first", &rb, now, 600).unwrap();
         let m2 = seal_group(&a, &m1["chain"], "second", &rb, now, 600).unwrap();
         let state = &st["state"];
-        let o2 = open_group(&b, &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]), &json!([held]), state, now).unwrap();
+        let o2 = open_group(
+            &b,
+            &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]),
+            &json!([held]),
+            state,
+            now,
+        )
+        .unwrap();
         assert_eq!(o2["text"], "second");
-        let o1 = open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([o2["chain"]]), state, now).unwrap();
+        let o1 = open_group(
+            &b,
+            &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]),
+            &json!([o2["chain"]]),
+            state,
+            now,
+        )
+        .unwrap();
         assert_eq!(o1["text"], "first");
         // Replay with the advanced chain fails.
-        assert!(open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([o1["chain"]]), state, now).is_err());
+        assert!(
+            open_group(
+                &b,
+                &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]),
+                &json!([o1["chain"]]),
+                state,
+                now
+            )
+            .is_err()
+        );
 
         // Text before its key: reported as waiting.
-        let e = open_group(&b, &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]), &json!([]), state, now).unwrap_err();
+        let e = open_group(
+            &b,
+            &item_from(&a, &mfa, &m1["envelopes"][0]["envelope"]),
+            &json!([]),
+            state,
+            now,
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("WAITING_FOR_KEY"));
 
         // C (not a member) holds a copy of A's chain and seals with it under
         // its own signature: refused, the chain belongs to A's device.
         let mc = seal_group(&c, &chain, "forged", &rb, now, 600).unwrap();
-        assert!(open_group(&b, &item_from(&c, &mfc, &mc["envelopes"][0]["envelope"]), &json!([held]), state, now).is_err());
+        assert!(
+            open_group(
+                &b,
+                &item_from(&c, &mfc, &mc["envelopes"][0]["envelope"]),
+                &json!([held]),
+                state,
+                now
+            )
+            .is_err()
+        );
 
         // D is a member, so it legitimately holds A's chain, and seals with it
         // under its own signature. Only the chain-owner binding stops this.
         let d = new_identity().unwrap();
         let mfd = manifest(&d, now, 1).unwrap();
-        let st_d = group::encode_state(&json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
-            "members": [mem(&a, 1), mem(&b, 0), mem(&d, 0)] })).unwrap();
+        let st_d = group::encode_state(
+            &json!({ "group_id": gid, "epoch": 0, "name": "Engines", "created_at": now,
+            "members": [mem(&a, 1), mem(&b, 0), mem(&d, 0)] }),
+        )
+        .unwrap();
         let md = seal_group(&d, &chain, "pretending to be A", &rb, now, 600).unwrap();
-        let err = open_group(&b, &item_from(&d, &mfd, &md["envelopes"][0]["envelope"]), &json!([held]), &st_d["state"], now).unwrap_err();
+        let err = open_group(
+            &b,
+            &item_from(&d, &mfd, &md["envelopes"][0]["envelope"]),
+            &json!([held]),
+            &st_d["state"],
+            now,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("signing device"), "{err}");
 
         // A group text smuggled through the prekey path is refused on open.
         let pk3 = new_prekey(&b, now, 3600, false).unwrap();
         let smuggled = seal_inner(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk3["spki"], "server_id": null }),
             &PeerMessage { conversation_id: unhex(&gid).unwrap(), content_type: group::CT_GROUP_TEXT, created_at: now, text: Some("x".into()), ..Default::default() }, now, 600).unwrap();
-        assert!(open_peer(&b, &item_from(&a, &mfa, &smuggled["envelope"]), &json!([{"seed": pk3["seed"]}]), now).is_err());
+        assert!(
+            open_peer(
+                &b,
+                &item_from(&a, &mfa, &smuggled["envelope"]),
+                &json!([{"seed": pk3["seed"]}]),
+                now
+            )
+            .is_err()
+        );
 
         // A removed from the state: its texts are refused.
-        let st_no_a = group::encode_state(&json!({ "group_id": gid, "epoch": 1, "prev_hash": st["hash"], "name": "Engines",
-            "created_at": now, "members": [mem(&b, 1)] })).unwrap();
-        assert!(open_group(&b, &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]), &json!([held]), &st_no_a["state"], now).is_err());
+        let st_no_a = group::encode_state(
+            &json!({ "group_id": gid, "epoch": 1, "prev_hash": st["hash"], "name": "Engines",
+            "created_at": now, "members": [mem(&b, 1)] }),
+        )
+        .unwrap();
+        assert!(
+            open_group(
+                &b,
+                &item_from(&a, &mfa, &m2["envelopes"][0]["envelope"]),
+                &json!([held]),
+                &st_no_a["state"],
+                now
+            )
+            .is_err()
+        );
 
         // Group text is never accepted through the prekey path.
         let pk2 = new_prekey(&b, now, 3600, false).unwrap();
@@ -2287,41 +2778,100 @@ mod tests {
     #[test]
     fn call_signalling() {
         let now = 1_796_040_000;
-        let (a, b, c) = (new_identity().unwrap(), new_identity().unwrap(), new_identity().unwrap());
+        let (a, b, c) = (
+            new_identity().unwrap(),
+            new_identity().unwrap(),
+            new_identity().unwrap(),
+        );
         let mfa = manifest(&a, now, 1).unwrap();
         let mfb = manifest(&b, now, 1).unwrap();
         let mfc = manifest(&c, now, 1).unwrap();
         let pk = new_prekey(&b, now, 3600, false).unwrap();
-        let item = |x: &Json, mf: &Json, env: &Json| json!({
-            "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
-        });
+        let item = |x: &Json, mf: &Json, env: &Json| {
+            json!({
+                "envelope": env, "sender_root_spki": x["root_spki"], "sender_manifest": mf["manifest"], "sender_signing_spki": x["signing_spki"],
+            })
+        };
         let call_id = hex(&crypto::random_vec(16).unwrap());
         let secret = hex(&crypto::random_vec(32).unwrap());
         let to_b = json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk["spki"], "server_id": null });
         let offer = seal_call(&a, &to_b, &json!({ "call_id": call_id, "type": CALL_OFFER, "secret": secret, "sdp": "v=0 offer", "media": { "audio": true, "video": true } }), now, 90).unwrap();
-        let got = open_call(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), &json!([]), now).unwrap();
-        assert_eq!((got["type"].as_u64(), got["sdp"].as_str(), got["secret"].as_str()), (Some(CALL_OFFER), Some("v=0 offer"), Some(secret.as_str())));
+        let got = open_call(
+            &b,
+            &item(&a, &mfa, &offer["envelope"]),
+            &json!([{ "seed": pk["seed"] }]),
+            &json!([]),
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                got["type"].as_u64(),
+                got["sdp"].as_str(),
+                got["secret"].as_str()
+            ),
+            (Some(CALL_OFFER), Some("v=0 offer"), Some(secret.as_str()))
+        );
         assert_eq!(got["media"]["video"], true);
 
         // B answers under the call key; A opens it with the secret it made.
         let to_a = json!({ "account_id": a["account_id"], "device_id": a["device_id"], "server_id": null });
         let answer = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ANSWER, "secret": secret, "sdp": "v=0 answer" }), now, 90).unwrap();
         let calls = json!([{ "call_id": call_id, "secret": secret }]);
-        let ans = open_call(&a, &item(&b, &mfb, &answer["envelope"]), &json!([]), &calls, now).unwrap();
+        let ans = open_call(
+            &a,
+            &item(&b, &mfb, &answer["envelope"]),
+            &json!([]),
+            &calls,
+            now,
+        )
+        .unwrap();
         assert_eq!(ans["sdp"], "v=0 answer");
         assert!(ans["secret"].is_null(), "only offers carry the secret");
 
         // A device that never received the offer cannot forge an answer.
         let wrong = hex(&crypto::random_vec(32).unwrap());
-        let forged = seal_call(&c, &to_a, &json!({ "call_id": call_id, "type": CALL_ANSWER, "secret": wrong, "sdp": "x" }), now, 90).unwrap();
-        assert!(open_call(&a, &item(&c, &mfc, &forged["envelope"]), &json!([]), &calls, now).is_err());
+        let forged = seal_call(
+            &c,
+            &to_a,
+            &json!({ "call_id": call_id, "type": CALL_ANSWER, "secret": wrong, "sdp": "x" }),
+            now,
+            90,
+        )
+        .unwrap();
+        assert!(
+            open_call(
+                &a,
+                &item(&c, &mfc, &forged["envelope"]),
+                &json!([]),
+                &calls,
+                now
+            )
+            .is_err()
+        );
         // Unknown call: refused.
-        assert!(open_call(&a, &item(&b, &mfb, &answer["envelope"]), &json!([]), &json!([]), now).is_err());
+        assert!(
+            open_call(
+                &a,
+                &item(&b, &mfb, &answer["envelope"]),
+                &json!([]),
+                &json!([]),
+                now
+            )
+            .is_err()
+        );
         // An "offer" under the call key (no prekey) is refused.
         let pk2 = new_prekey(&b, now, 3600, false).unwrap();
         let replay_offer = seal_call(&a, &json!({ "account_id": b["account_id"], "device_id": b["device_id"], "prekey_spki": pk2["spki"], "server_id": null }),
             &json!({ "call_id": call_id, "type": CALL_HANGUP, "secret": secret }), now, 90).unwrap();
-        let h = open_call(&b, &item(&a, &mfa, &replay_offer["envelope"]), &json!([]), &calls, now).unwrap();
+        let h = open_call(
+            &b,
+            &item(&a, &mfa, &replay_offer["envelope"]),
+            &json!([]),
+            &calls,
+            now,
+        )
+        .unwrap();
         assert_eq!(h["type"], CALL_HANGUP);
         // Peer messages are not call signals and vice versa.
         // Group call fields round-trip; a roster signal outside a group call is refused.
@@ -2329,18 +2879,56 @@ mod tests {
         let gcid = hex(&crypto::random_vec(16).unwrap());
         let roster = json!([{ "account_id": a["account_id"], "device_id": a["device_id"] }]);
         let gr = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret, "group_id": gid, "group_call_id": gcid, "roster": roster }), now, 90).unwrap();
-        let got = open_call(&a, &item(&b, &mfb, &gr["envelope"]), &json!([]), &calls, now).unwrap();
+        let got = open_call(
+            &a,
+            &item(&b, &mfb, &gr["envelope"]),
+            &json!([]),
+            &calls,
+            now,
+        )
+        .unwrap();
         assert_eq!(got["group"]["group_call_id"], gcid.as_str());
         assert_eq!(got["group"]["roster"][0]["account_id"], a["account_id"]);
-        let bare = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret }), now, 90).unwrap();
-        assert!(open_call(&a, &item(&b, &mfb, &bare["envelope"]), &json!([]), &calls, now).is_err());
-        let nine: Vec<Json> = (0..9).map(|_| json!({ "account_id": hex(&[1; 48]), "device_id": hex(&[2; 16]) })).collect();
+        let bare = seal_call(
+            &b,
+            &to_a,
+            &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret }),
+            now,
+            90,
+        )
+        .unwrap();
+        assert!(
+            open_call(
+                &a,
+                &item(&b, &mfb, &bare["envelope"]),
+                &json!([]),
+                &calls,
+                now
+            )
+            .is_err()
+        );
+        let nine: Vec<Json> = (0..9)
+            .map(|_| json!({ "account_id": hex(&[1; 48]), "device_id": hex(&[2; 16]) }))
+            .collect();
         assert!(seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_ROSTER, "secret": secret, "group_id": gid, "group_call_id": gcid, "roster": nine }), now, 90).is_err());
         // Media state (presentation) round-trips.
         let ms = seal_call(&b, &to_a, &json!({ "call_id": call_id, "type": CALL_MEDIA, "secret": secret, "media": { "audio": true, "video": true, "presenting": true } }), now, 90).unwrap();
-        let got = open_call(&a, &item(&b, &mfb, &ms["envelope"]), &json!([]), &calls, now).unwrap();
+        let got = open_call(
+            &a,
+            &item(&b, &mfb, &ms["envelope"]),
+            &json!([]),
+            &calls,
+            now,
+        )
+        .unwrap();
         assert_eq!(got["media"]["presenting"], true);
-        let e = open_peer(&b, &item(&a, &mfa, &offer["envelope"]), &json!([{ "seed": pk["seed"] }]), now).unwrap_err();
+        let e = open_peer(
+            &b,
+            &item(&a, &mfa, &offer["envelope"]),
+            &json!([{ "seed": pk["seed"] }]),
+            now,
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("not a peer message"), "{e}");
     }
 
@@ -2357,7 +2945,11 @@ mod tests {
         // The new device types the code, reads and verifies the beacon.
         let key = pairing_key(&json!({ "code": code })).unwrap();
         assert_eq!(key["beacon_key"], p["beacon_key"]);
-        let b = pairing_beacon_read(&hx(&beacon, "beacon").unwrap(), &hx(&key, "secret").unwrap()).unwrap();
+        let b = pairing_beacon_read(
+            &hx(&beacon, "beacon").unwrap(),
+            &hx(&key, "secret").unwrap(),
+        )
+        .unwrap();
         assert_eq!(b["account_id"], a["account_id"]);
         assert_eq!(b["username"], "alice");
         assert_eq!(b["signing_spki"], a["signing_spki"]);
@@ -2367,29 +2959,55 @@ mod tests {
         *bad.last_mut().unwrap() ^= 1;
         assert!(pairing_beacon_read(&bad, &hx(&key, "secret").unwrap()).is_err());
         let other = pairing_new().unwrap();
-        assert!(pairing_beacon_read(&hx(&beacon, "beacon").unwrap(), &hx(&other, "secret").unwrap()).is_err());
+        assert!(
+            pairing_beacon_read(
+                &hx(&beacon, "beacon").unwrap(),
+                &hx(&other, "secret").unwrap()
+            )
+            .is_err()
+        );
 
         // The new device makes fresh keys (without the root, which arrives
         // later) and a signed request.
         let fresh = pairing_identity_new().unwrap();
         let req = pairing_request_new(&json!({ "identity": &fresh, "code": code }), now).unwrap();
-        let seen = pairing_request_read(&hx(&req, "request").unwrap(), &hx(&p, "secret").unwrap()).unwrap();
+        let seen = pairing_request_read(&hx(&req, "request").unwrap(), &hx(&p, "secret").unwrap())
+            .unwrap();
         assert_eq!(seen["signing_spki"], fresh["signing_spki"]);
         assert_eq!(seen["encryption_spki"], fresh["encryption_spki"]);
         // A relay that knows only the beacon key cannot forge a request:
         // an unsealed or differently sealed blob is refused outright.
-        let hostile = pairing_request_new(&json!({ "identity": &fresh, "code": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA" }), now).unwrap();
-        assert!(pairing_request_read(&hx(&hostile, "request").unwrap(), &hx(&p, "secret").unwrap()).is_err());
-        assert!(pairing_request_read(&hx(&req, "request").unwrap(), &hx(&other, "secret").unwrap()).is_err());
+        let hostile = pairing_request_new(
+            &json!({ "identity": &fresh, "code": "AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAA" }),
+            now,
+        )
+        .unwrap();
+        assert!(
+            pairing_request_read(
+                &hx(&hostile, "request").unwrap(),
+                &hx(&p, "secret").unwrap()
+            )
+            .is_err()
+        );
+        assert!(
+            pairing_request_read(
+                &hx(&req, "request").unwrap(),
+                &hx(&other, "secret").unwrap()
+            )
+            .is_err()
+        );
 
         // The existing device seals the root seed to the new device.
-        let resp = pairing_response_new(&a, "alice", 1, &hx(&fresh, "encryption_spki").unwrap(), now).unwrap();
+        let resp =
+            pairing_response_new(&a, "alice", 1, &hx(&fresh, "encryption_spki").unwrap(), now)
+                .unwrap();
         let got = pairing_response_read(
             &fresh,
             &hx(&resp, "response").unwrap(),
             &hx(&b, "signing_spki").unwrap(),
             &hx(&b, "account_id").unwrap(),
-        ).unwrap();
+        )
+        .unwrap();
         assert_eq!(got["root_seed"], a["root_seed"]);
         assert_eq!(got["epoch"].as_u64(), Some(1));
 
@@ -2399,7 +3017,8 @@ mod tests {
             "sign_seed": fresh["sign_seed"],
             "enc_seed": fresh["enc_seed"],
             "device_id": fresh["device_id"],
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(paired["account_id"], a["account_id"]);
         assert_eq!(paired["signing_spki"], fresh["signing_spki"]);
         assert_eq!(paired["encryption_spki"], fresh["encryption_spki"]);
@@ -2413,18 +3032,24 @@ mod tests {
 
         // Sealing to the wrong device, or a response citing another account, fails.
         let outsider = new_identity().unwrap();
-        assert!(pairing_response_read(
-            &outsider,
-            &hx(&resp, "response").unwrap(),
-            &hx(&b, "signing_spki").unwrap(),
-            &hx(&b, "account_id").unwrap(),
-        ).is_err());
-        assert!(pairing_response_read(
-            &fresh,
-            &hx(&resp, "response").unwrap(),
-            &hx(&b, "signing_spki").unwrap(),
-            &hx(&outsider, "account_id").unwrap(),
-        ).is_err());
+        assert!(
+            pairing_response_read(
+                &outsider,
+                &hx(&resp, "response").unwrap(),
+                &hx(&b, "signing_spki").unwrap(),
+                &hx(&b, "account_id").unwrap(),
+            )
+            .is_err()
+        );
+        assert!(
+            pairing_response_read(
+                &fresh,
+                &hx(&resp, "response").unwrap(),
+                &hx(&b, "signing_spki").unwrap(),
+                &hx(&outsider, "account_id").unwrap(),
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -2440,32 +3065,50 @@ mod tests {
 
         // Before pairing, read and write work with a placeholder account.
         let read = control_request(
-            &fresh, &relay, OP_PAIRING_READ,
-            &json!({ "unregistered": true, "beacon_key": beacon_key }), now,
-        ).unwrap();
+            &fresh,
+            &relay,
+            OP_PAIRING_READ,
+            &json!({ "unregistered": true, "beacon_key": beacon_key }),
+            now,
+        )
+        .unwrap();
         assert!(!read["blob"].as_str().unwrap().is_empty());
         let write = control_request(
-            &fresh, &relay, OP_PAIRING_WRITE,
-            &json!({ "beacon_key": beacon_key, "request": hex(&[2u8; 8]) }), now,
-        ).unwrap();
+            &fresh,
+            &relay,
+            OP_PAIRING_WRITE,
+            &json!({ "beacon_key": beacon_key, "request": hex(&[2u8; 8]) }),
+            now,
+        )
+        .unwrap();
         assert!(!write["blob"].as_str().unwrap().is_empty());
 
         // Everything else, including DEVICE_ADD, needs the real account.
-        assert!(control_request(
-            &fresh, &relay, OP_DEVICE_ADD,
-            &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }), now,
-        ).is_err());
+        assert!(
+            control_request(
+                &fresh,
+                &relay,
+                OP_DEVICE_ADD,
+                &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }),
+                now,
+            )
+            .is_err()
+        );
         let mut claiming = fresh.clone();
         claiming["account_id"] = json!(hex(&[4u8; 48]));
-        assert!(control_request(
-            &claiming, &relay, OP_DEVICE_ADD,
-            &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }), now,
-        ).is_ok());
+        assert!(
+            control_request(
+                &claiming,
+                &relay,
+                OP_DEVICE_ADD,
+                &json!({ "manifest": hex(&[3u8; 8]), "prekeys": [] }),
+                now,
+            )
+            .is_ok()
+        );
 
         // A full identity still supplies its own account.
         let a = new_identity().unwrap();
-        assert!(control_request(
-            &a, &relay, OP_FETCH, &json!({ "max": 10 }), now,
-        ).is_ok());
+        assert!(control_request(&a, &relay, OP_FETCH, &json!({ "max": 10 }), now,).is_ok());
     }
 }

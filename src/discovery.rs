@@ -70,7 +70,11 @@ fn parse_one(raw: &str) -> Option<Discovery> {
                 serves = Some(v.to_string());
             }
             "label" => {
-                if v.is_empty() || v.len() > 64 || !v.chars().all(|c| c.is_ascii_graphic()) || label.is_some() {
+                if v.is_empty()
+                    || v.len() > 64
+                    || !v.chars().all(|c| c.is_ascii_graphic())
+                    || label.is_some()
+                {
                     return None;
                 }
                 label = Some(v.to_string());
@@ -85,7 +89,12 @@ fn parse_one(raw: &str) -> Option<Discovery> {
     if first || (endpoint.is_some() && serves.is_some()) {
         return None;
     }
-    Some(Discovery { root, endpoint, serves, label })
+    Some(Discovery {
+        root,
+        endpoint,
+        serves,
+        label,
+    })
 }
 
 /// `https://host[:port]` — exactly an origin, no path, no query. The
@@ -116,7 +125,9 @@ fn valid_host(v: &str) -> bool {
     v.split('.').all(|label| {
         !label.is_empty()
             && label.len() <= 63
-            && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
             && !label.starts_with('-')
             && !label.ends_with('-')
     })
@@ -134,12 +145,14 @@ mod tests {
 
     #[test]
     fn forward_and_reverse() {
-        let d = parse_discovery(&[rec("v=spt1 root=<R> endpoint=https://relay.stillpost.dev")]).unwrap();
+        let d = parse_discovery(&[rec("v=spt1 root=<R> endpoint=https://relay.stillpost.dev")])
+            .unwrap();
         assert_eq!(d.root, ROOT);
         assert_eq!(d.endpoint.as_deref(), Some("https://relay.stillpost.dev"));
         assert!(d.serves.is_none());
 
-        let d = parse_discovery(&[rec("v=spt1 root=<R> serves=stillpost.dev label=Stillpost")]).unwrap();
+        let d = parse_discovery(&[rec("v=spt1 root=<R> serves=stillpost.dev label=Stillpost")])
+            .unwrap();
         assert_eq!(d.serves.as_deref(), Some("stillpost.dev"));
         assert_eq!(d.label.as_deref(), Some("Stillpost"));
         assert!(d.endpoint.is_none());
@@ -168,14 +181,14 @@ mod tests {
     #[test]
     fn malformed_forms_fall_through() {
         for bad in [
-            "endpoint=https://x.example".to_string(),                // no version gate
-            "v=spt1".to_string(),                                    // no root
-            "v=spt1 root=xyz endpoint=https://x.example".to_string(),// bad root
-            rec("v=spt1 root=<R> endpoint=http://x.example"),        // not https
-            rec("v=spt1 root=<R> endpoint=https://x.example/p"),     // path
+            "endpoint=https://x.example".to_string(), // no version gate
+            "v=spt1".to_string(),                     // no root
+            "v=spt1 root=xyz endpoint=https://x.example".to_string(), // bad root
+            rec("v=spt1 root=<R> endpoint=http://x.example"), // not https
+            rec("v=spt1 root=<R> endpoint=https://x.example/p"), // path
             rec("v=spt1 root=<R> endpoint=https://x.example serves=y.example"), // both roles
-            rec("v=spt1 root=<R> serves=-bad.example"),              // bad label host
-            rec("v=spt1 root=<R> serves=x.example label="),          // empty label
+            rec("v=spt1 root=<R> serves=-bad.example"), // bad label host
+            rec("v=spt1 root=<R> serves=x.example label="), // empty label
         ] {
             let b = bad.clone();
             assert!(parse_discovery(&[b]).is_none(), "accepted {bad}");

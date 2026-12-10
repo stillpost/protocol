@@ -21,7 +21,7 @@ use ml_kem::{DecapsulationKey, EncapsulationKey, MlKem1024};
 use sha2::{Digest, Sha256, Sha384};
 
 use crate::der;
-use crate::{bail, Error, Result};
+use crate::{Error, Result, bail};
 
 // Wire constants (specification §4.7).
 pub const CONTENT_TYPE: &str = "application/stillpost-spt1+cbor";
@@ -103,8 +103,10 @@ pub fn verify(pk: &VerifyKey, msg: &[u8], sig: &[u8]) -> Result<()> {
     if sig.len() != MLDSA87_SIG_SIZE {
         bail!("crypto: ML-DSA-87 signature has wrong length");
     }
-    let s = Signature::<MlDsa87>::try_from(sig).map_err(|_| Error::new("crypto: malformed ML-DSA signature"))?;
-    pk.verify(msg, &s).map_err(|_| Error::new("crypto: ML-DSA signature invalid"))
+    let s = Signature::<MlDsa87>::try_from(sig)
+        .map_err(|_| Error::new("crypto: malformed ML-DSA signature"))?;
+    pk.verify(msg, &s)
+        .map_err(|_| Error::new("crypto: ML-DSA signature invalid"))
 }
 
 // ---------------------------------------------------------------------------
@@ -179,7 +181,10 @@ fn parse_spki(spki_der: &[u8], oid: &str, size: usize, name: &str) -> Result<Vec
     }
     let raw = &bs.content[1..];
     if raw.len() != size {
-        bail!("crypto: {name} public key must be {size} bytes, got {}", raw.len());
+        bail!(
+            "crypto: {name} public key must be {size} bytes, got {}",
+            raw.len()
+        );
     }
     Ok(raw.to_vec())
 }
@@ -234,7 +239,8 @@ pub fn derive_kek(shared: &[u8], other_info: &[u8], kek_length: usize) -> Result
 }
 
 pub fn aes_key_wrap(kek: &[u8], key: &[u8]) -> Result<Vec<u8>> {
-    let kw = KwAes256::new_from_slice(kek).map_err(|_| Error::new("crypto: KEK must be 256 bits"))?;
+    let kw =
+        KwAes256::new_from_slice(kek).map_err(|_| Error::new("crypto: KEK must be 256 bits"))?;
     let mut buf = vec![0u8; key.len() + 8];
     let out = kw
         .wrap_key(key, &mut buf)
@@ -246,7 +252,8 @@ pub fn aes_key_unwrap(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>> {
     if wrapped.len() < 24 {
         bail!("crypto: wrapped key too short");
     }
-    let kw = KwAes256::new_from_slice(kek).map_err(|_| Error::new("crypto: KEK must be 256 bits"))?;
+    let kw =
+        KwAes256::new_from_slice(kek).map_err(|_| Error::new("crypto: KEK must be 256 bits"))?;
     let mut buf = vec![0u8; wrapped.len() - 8];
     let out = kw
         .unwrap_key(wrapped, &mut buf)
@@ -258,11 +265,17 @@ pub fn aes_key_unwrap(kek: &[u8], wrapped: &[u8]) -> Result<Vec<u8>> {
 // AES-256-GCM (12-byte nonce, 16-byte tag)
 // ---------------------------------------------------------------------------
 
-pub fn aes_gcm_encrypt(key: &[u8], nonce: &[u8], pt: &[u8], aad: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
+pub fn aes_gcm_encrypt(
+    key: &[u8],
+    nonce: &[u8],
+    pt: &[u8],
+    aad: &[u8],
+) -> Result<(Vec<u8>, Vec<u8>)> {
     if nonce.len() != 12 {
         bail!("crypto: nonce must be 12 octets");
     }
-    let c = Aes256Gcm::new_from_slice(key).map_err(|_| Error::new("crypto: AES-GCM key must be 32 bytes"))?;
+    let c = Aes256Gcm::new_from_slice(key)
+        .map_err(|_| Error::new("crypto: AES-GCM key must be 32 bytes"))?;
     let n = aes_gcm::Nonce::try_from(nonce).map_err(|_| Error::new("crypto: bad nonce"))?;
     let mut sealed = c
         .encrypt(&n, Payload { msg: pt, aad })
@@ -271,14 +284,21 @@ pub fn aes_gcm_encrypt(key: &[u8], nonce: &[u8], pt: &[u8], aad: &[u8]) -> Resul
     Ok((sealed, tag))
 }
 
-pub fn aes_gcm_decrypt(key: &[u8], nonce: &[u8], ct: &[u8], tag: &[u8], aad: &[u8]) -> Result<Vec<u8>> {
+pub fn aes_gcm_decrypt(
+    key: &[u8],
+    nonce: &[u8],
+    ct: &[u8],
+    tag: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>> {
     if nonce.len() != 12 {
         bail!("crypto: nonce must be 12 octets");
     }
     if tag.len() != 16 {
         bail!("crypto: tag must be 16 octets");
     }
-    let c = Aes256Gcm::new_from_slice(key).map_err(|_| Error::new("crypto: AES-GCM key must be 32 bytes"))?;
+    let c = Aes256Gcm::new_from_slice(key)
+        .map_err(|_| Error::new("crypto: AES-GCM key must be 32 bytes"))?;
     let n = aes_gcm::Nonce::try_from(nonce).map_err(|_| Error::new("crypto: bad nonce"))?;
     let mut buf = ct.to_vec();
     buf.extend_from_slice(tag);
@@ -291,14 +311,18 @@ mod tests {
     use super::*;
 
     fn hex(s: &str) -> Vec<u8> {
-        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
     }
 
     #[test]
     fn rfc3394_256() {
         let kek = hex("000102030405060708090A0B0C0D0E0F101112131415161718191A1B1C1D1E1F");
         let key = hex("00112233445566778899AABBCCDDEEFF000102030405060708090A0B0C0D0E0F");
-        let want = hex("28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21");
+        let want =
+            hex("28C9F404C4B810F4CBCCB35CFB87F8263F5786E2D80ED326CBC7F0E71A99F43BFB988B9B7A02DD21");
         let w = aes_key_wrap(&kek, &key).unwrap();
         assert_eq!(w, want);
         assert_eq!(aes_key_unwrap(&kek, &w).unwrap(), key);
@@ -330,7 +354,10 @@ mod tests {
     fn conversation_id_symmetric() {
         let a = vec![0x0a; 48];
         let b = vec![0x0b; 48];
-        assert_eq!(conversation_id(&a, &b).unwrap(), conversation_id(&b, &a).unwrap());
+        assert_eq!(
+            conversation_id(&a, &b).unwrap(),
+            conversation_id(&b, &a).unwrap()
+        );
     }
 
     #[test]
