@@ -1,0 +1,17 @@
+[package]
+name = "pamp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+description = "Private Asynchronous Messaging Protocol (PAMP): wire types, key schedule, and ratchet. No I/O, no async, no networking."
+repository = "https://github.com/stillpost/protocol"
+readme = "README.md"
+keywords = ["pamp", "messaging", "protocol", "crypto"]
+categories = ["cryptography", "encoding"]
+
+[dependencies]
+hkdf = "0.13"
+sha2 = "0.11"
+hmac = "0.13"
+getrandom = "0.3"

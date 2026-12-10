@@ -1,0 +1,61 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: identity, roster, lease, revocation.
+
+device-entry = {
+  1 => device-id,            ; device identifier
+  2 => hybrid-sig-pk,        ; device signature public key
+  3 => hybrid-kem-pk,        ; device KEM public key
+  4 => unix-seconds,         ; lease start
+  5 => unix-seconds,         ; lease end
+  6 => device-role,          ; role
+  7 => device-status,        ; status
+}
+
+device-role = &(
+  primary: 1,
+  secondary: 2,
+)
+
+device-status = &(
+  active: 1,
+  retired: 2,
+  revoked: 3,
+)
+
+roster = {
+  1 => account-id,           ; account
+  2 => roster-version,       ; version
+  3 => [1* device-entry],    ; devices
+  4 => hybrid-sig,           ; root signature (or device signature for renewal)
+}
+
+intro-key = {
+  1 => hybrid-kem-pk,        ; intro KEM public key
+  2 => [1* one-time-kem],    ; one-time prekey spool
+}
+
+one-time-kem = {
+  1 => uint,                 ; key id
+  2 => hybrid-kem-pk,        ; one-time KEM public key
+}
+
+revocation = {
+  1 => account-id,
+  2 => device-id,            ; device being revoked
+  3 => revocation-flavour,   ; retired or compromised
+  4 => roster-version,       ; roster version after revocation
+  5 => hybrid-sig,           ; signature by a current device (or root)
+  6 => bool,                 ; remote-wipe requested (compromised only)
+}
+
+revocation-flavour = &(
+  retired: 1,
+  compromised: 2,
+)
+
+succession-statement = {
+  1 => account-id,           ; old account
+  2 => account-id,           ; new account
+  3 => hybrid-sig,           ; signature by the old root
+  4 => unix-seconds,         ; issued at
+}

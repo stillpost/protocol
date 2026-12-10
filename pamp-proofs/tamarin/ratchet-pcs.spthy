@@ -1,0 +1,35 @@
+theory RatchetPCS
+/* PCS-1: Healing after k rekey rounds. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: kdf/2, next_chain/1, rekey/2
+
+rule Init:
+  [ Fr(~sk) ]
+  --[ Init() ]->
+  [ St(~sk) ]
+
+rule Rekey:
+  [ St(k), Fr(~r) ]
+  --[ Rekey() ]->
+  [ St(rekey(k, ~r)) ]
+
+rule Send:
+  [ St(k), Fr(~m) ]
+  --[ Send(~m), Secret(~m) ]->
+  [ Out(senc(~m, k)) ]
+
+rule Compromise:
+  [ St(k) ]
+  --[ Compromise(k) ]->
+  [ Out(k) ]
+
+/* PCS-1: if the state is compromised, then at least one rekey happens,
+   then a message is sent, the adversary does not learn that message. */
+lemma healing_after_rekey [sources]:
+  "All m #i #j #l. Secret(m)@i & Compromise(m)@j & Rekey()@l & #j < #l & #l < #i ==> not (Ex #n. K(m)@n)"
+
+end

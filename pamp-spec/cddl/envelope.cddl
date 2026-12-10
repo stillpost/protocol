@@ -1,0 +1,54 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: sealed envelope, mailbox, shaping.
+
+envelope = {
+  1 => mailbox-token,        ; routing label
+  2 => size-class,           ; size bucket
+  3 => time-class,           ; time bucket
+  4 => bytes,                ; sealed body (ratchet header + content + fill)
+}
+
+; Body, after decryption:
+envelope-body = {
+  1 => session-id,           ; session
+  2 => uint,                 ; ratchet counter
+  3 => envelope-nonce,       ; random nonce
+  4 => ratchet-mac,          ; per-message MAC
+  5 => aead-nonce,           ; AEAD nonce
+  6 => bytes,                ; AEAD ciphertext
+  7 => bytes,                ; shaping fill
+}
+
+delivery-capability = bytes .size 32
+
+deposit-request = {
+  1 => mailbox-token,
+  2 => delivery-capability,
+  3 => envelope,
+}
+
+fetch-request = {
+  1 => mailbox-token,
+  2 => uint,                 ; from counter (0 = all)
+}
+
+ack = {
+  1 => mailbox-token,
+  2 => envelope-nonce,
+  3 => uint,                 ; counter acknowledged
+  4 => hybrid-sig,           ; signed by the receiving device
+}
+
+failure-report = {
+  1 => mailbox-token,
+  2 => envelope-nonce,
+  3 => failure-reason,
+  4 => hybrid-sig,
+}
+
+failure-reason = &(
+  ttl-expired: 1,
+  mailbox-full: 2,
+  capability-revoked: 3,
+  unknown-mailbox: 4,
+)

@@ -1,0 +1,26 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: session handshake and ratchet.
+
+session-init = {
+  1 => account-id,           ; sender account
+  2 => device-id,            ; sender device
+  3 => hybrid-kem-ct,        ; encapsulation to intro key
+  4 => bytes .size 32,       ; sender ratchet KEM public key
+  5 => bytes .size 32,       ; PSK commitment (32 bytes; 0 if none)
+  6 => uint,                 ; profile id
+}
+
+rekey = {
+  1 => bytes .size 32,       ; new ratchet KEM public key
+  2 => hybrid-kem-ct,        ; encapsulation to peer's ratchet key
+  3 => uint,                 ; rekey round number
+}
+
+session-state = {
+  1 => session-id,
+  2 => uint,                 ; send counter
+  3 => uint,                 ; recv counter
+  4 => uint,                 ; skipped keys used
+  5 => bytes,                ; chain key (64 bytes)
+  6 => bytes,                ; root key (64 bytes, in memory only)
+}

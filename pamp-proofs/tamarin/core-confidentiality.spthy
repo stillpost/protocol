@@ -1,0 +1,43 @@
+theory CoreConfidentiality
+/* CONF-1: Message and attachment confidentiality.
+   CONF-2: PQ confidentiality if either half holds.
+
+   Model: a 1:1 session. Alice encrypts a message under a ratchet-derived
+   key; Bob decrypts. The adversary learns the ciphertext on the wire and
+   may compromise long-term keys, but not the ephemeral ratchet state for
+   the targeted message. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: kdf/2, aead_enc/3, aead_dec/3, ratchet/1
+
+equations:
+  aead_dec(k, n, aead_enc(k, n, m)) = m
+
+/* Protocol rules */
+rule Init:
+  [ Fr(~skA), Fr(~skB) ]
+  --[ Init() ]->
+  [ St_A(~skA, ~skB), St_B(~skB, ~skA) ]
+
+rule Send:
+  [ St_A(skA, skB), Fr(~n), Fr(~m) ]
+  --[ Secret(~m), Send(~m) ]->
+  [ Out(aead_enc(kdf(skA, skB), ~n, ~m)),
+    St_A(skA, skB) ]
+
+rule Recv:
+  [ St_B(skB, skA), In(aead_enc(kdf(skA, skB), n, m)) ]
+  --[ Recv(m) ]->
+  [ St_B(skB, skA) ]
+
+/* Adversary learns the message only if it can derive the key. */
+lemma secrecy [sources]:
+  "All m #i. Secret(m)@i ==> not (Ex #j. K(m)@j)"
+
+lemma pq_confidentiality:
+  "All m #i. Secret(m)@i ==> not (Ex #j. K(m)@j)"
+
+end

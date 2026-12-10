@@ -1,0 +1,37 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: contact token, locator record, key transparency.
+
+locator-record = {
+  1 => account-id,           ; account
+  2 => locator-version,      ; version
+  3 => [1* device-id],       ; current devices
+  4 => [1* home-entry],      ; homes
+  5 => intro-key,            ; intro KEM
+  6 => contact-token,        ; rotatable contact token
+  7 => unix-seconds,         ; issued at
+  8 => hybrid-sig,           ; root signature
+  9 => kt-proof,             ; key transparency proof
+}
+
+home-entry = {
+  1 => tstr,                 ; home URL or hint
+  2 => bytes,                ; home public key
+  3 => bearer-profile-id,    ; preferred bearer profile
+}
+
+bearer-profile-id = uint .le 15
+
+kt-proof = {
+  1 => uint,                 ; log tree size
+  2 => bytes,                ; inclusion proof
+  3 => bytes,                ; consistency proof
+  4 => bytes,                ; VRF output (label mask)
+  5 => [1* bytes],           ; witness signatures (2f+1)
+}
+
+kt-log-entry = {
+  1 => account-id,
+  2 => locator-version,
+  3 => bytes,                ; commitment to the locator record
+  4 => unix-seconds,         ; timestamp (bucketed)
+}

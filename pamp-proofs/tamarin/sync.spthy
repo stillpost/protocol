@@ -1,0 +1,26 @@
+theory Sync
+/* SYNC-1: Sync blob secrecy and rollback detection. */
+
+begin
+
+builtins: hashing, symmetric-encryption, signing
+
+functions: enc/2, kdf/2
+
+rule Publish:
+  [ Fr(~blob), Fr(~key) ]
+  --[ Publish(~blob) ]->
+  [ Out(enc(~blob, ~key)) ]
+
+rule Rollback:
+  [ In(enc(~old, ~key)) ]
+  --[ Rollback(~old) ]->
+  [ ]
+
+lemma secrecy:
+  "All b #i. Publish(b)@i ==> not (Ex #j. K(b)@j)"
+
+lemma rollback_detected:
+  "All o n #i #j. (Publish(o)@i & Publish(n)@j & #i < #j) ==> not (Accept(o)@j)"
+
+end

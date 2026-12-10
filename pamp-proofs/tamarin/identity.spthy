@@ -1,0 +1,25 @@
+theory Identity
+/* ID-1: Locator binds to root and roster.
+   ID-2: Key transparency detects equivocation. */
+
+begin
+
+builtins: diffie-hellman, hashing, signing
+
+functions: sign/2, verify/3, vrf/2
+
+rule Publish:
+  [ Fr(~sk), Fr(~rec) ]
+  --[ Publish(~rec) ]->
+  [ Published(~sk, ~rec), Out(sign(~sk, ~rec)) ]
+
+rule Verify:
+  [ Published(sk, rec) ]
+  --[ Verified(rec) ]->
+  [ ]
+
+/* ID-1: a verified record was published by the root first. */
+lemma locator_binding:
+  "All rec #i. Verified(rec)@i ==> Ex #j. Publish(rec)@j & #j < #i"
+
+end

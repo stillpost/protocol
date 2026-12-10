@@ -1,3 +1,7 @@
+[workspace]
+members = ["pamp"]
+resolver = "2"
+
 [package]
 name = "stillpost"
 version = "0.3.2"
@@ -21,7 +25,7 @@ spt1 = []
 spt1_1 = ["spt1"]
 
 [dependencies]
-pamp = { path = "../client/crates/pamp" }
+pamp = { path = "pamp" }
 stillcode = "0.1"
 aes-gcm = "0.11.1"
 aes-kw = "0.3.1"

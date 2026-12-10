@@ -1,0 +1,287 @@
+---
+title: "PAMP Devices, Backup and Migration"
+abbrev: "PAMP Devices"
+docname: draft-stillpost-pamp-devices-00
+category: info
+submissiontype: independent
+ipr: trust200902
+area: "Applications and Real-Time"
+workgroup: "Independent Submission"
+keyword:
+  - messaging
+  - devices
+  - backup
+  - migration
+date: 2026-12-10
+author:
+    name: Rajdeep Malakar
+    organization: Stillpost
+    email: "raj@isworking.dev"
+normative:
+  RFC8949:
+  RFC5869:
+informative:
+  RFC3552:
+  RFC6973:
+  RFC7942:
+--- abstract
+
+This document defines device management, backup and migration in the
+Private Asynchronous Messaging Protocol (PAMP). It covers the lease, the
+two revocation flavours, the sync blob under its rotating key, the
+recovery phrase as the root of trust, the backup container and the
+one-way migration from the Stillpost Protocol 1.x line with its signed
+succession statement. It carries DEV-1, DEV-2, DEV-3 and SYNC-1.
+
+--- middle
+
+# Introduction
+
+A PAMP account is a root key, and the root key lives only when the user
+enters the recovery phrase. Between those moments, devices act for the
+account under leases. This document defines how a device joins, how it
+loses authority, how the account state travels between devices, and how
+an account moves from the 1.x line to PAMP.
+
+The recovery phrase is the single point of failure and the single way
+back. The protocol does not store it and does not recover it. A user who
+loses the phrase and every device loses the account.
+
+## Requirements language
+
+{::boilerplate bcp14-tagged}
+
+# Terminology
+
+| Term | Meaning |
+|---|---|
+| Lease | The time for which a device may act. |
+| Retired | Forward removal: no new messages, keeps old ones. |
+| Compromised | Retired plus remote wipe and forced rekey. |
+| Sync blob | The encrypted account state that travels between devices. |
+| Sync key | The key under which the sync blob is encrypted. |
+| Recovery phrase | The secret from which the root key is derived. |
+| Backup container | The encrypted full-account backup. |
+| Succession statement | The signed record that moves an account from 1.x to PAMP. |
+
+# Device lifecycle
+
+## Joining
+
+A new device joins by pairing, as defined in the core document. The
+existing device's root key signs a roster entry with a 30-day lease. The
+new device receives no history by default; the user may choose none, the
+last 30 days, or everything at pairing time. History never travels
+through a stored relay blob.
+
+## Lease
+
+The default lease is 30 days. The user may set any value from 1 day to
+365 days. A lease that has ended removes authority: homes refuse
+envelopes, rooms drop the device, and the sync key rotates away from it.
+A device whose lease is ending is warned 7 days in advance.
+
+## Renewal
+
+A current device renews another device's lease by signing a roster update.
+The root key is not needed for renewal. A device cannot renew its own
+lease; it must be renewed by a peer.
+
+## Revocation
+
+Two flavours exist and the specification must not merge them:
+
+- **Retired**: the device is removed forward. It cannot read new
+  messages, and rooms rekey. It keeps what it already has.
+- **Compromised**: as retired, plus a signed remote-wipe request and a
+  forced rekey of every contact's session with the account.
+
+The protocol does not promise that a wipe executes. A thief who keeps
+the device offline keeps the data. The remote-wipe request is delivered
+as an ordinary envelope and waits in the mailbox until the device
+connects.
+
+# Sync blob
+
+## What it holds
+
+The sync blob holds the conversation list, read watermarks, settings and
+contact tokens. It does not hold message history, which is device-local.
+It does not hold keys, which are derived.
+
+## Encryption
+
+The sync blob is encrypted under the sync key, derived from the root key
+with the label `pamp/sync/1`:
+
+```
+sync-key = HKDF-Expand(root-key, "pamp/sync/1", 32)
+```
+
+The sync key rotates when a device is removed: a new root-derived key is
+used and the old blob is invalidated. A device that is removed cannot
+read the new blob even if it still holds an old copy.
+
+## Storage
+
+The sync blob is stored as a normal envelope at both homes, under a
+mailbox token derived for sync. It is fetched on device startup and on
+manual sync. A device that cannot reach either home uses its last cached
+copy and marks the sync state stale.
+
+## Rollback detection
+
+The sync blob carries a monotone version counter. A device accepts a
+blob only if its version is greater than any it has seen. A home that
+serves an old blob is detected (SYNC-1).
+
+# Backup container
+
+A backup is a container encrypted under a key derived from the recovery
+phrase. The container holds the roster, the locator, the contact list
+and the sync blob. The phrase derives the root key, so a restored device
+can issue itself a roster.
+
+## Format
+
+```
+backup-container = {
+  1 => uint,                  ; format version (1)
+  2 => bytes,                 ; salt (16 bytes)
+  3 => bytes,                 ; encrypted payload
+  4 => bytes,                 ; authentication tag (16 bytes)
+}
+```
+
+The encryption key is derived from the phrase with Argon2id (parameters
+fixed by the edition) and the label `pamp/backup/1`. The payload is
+deterministic CBOR. A backup is portable: it can be stored on paper, on
+a stick, or in a cloud the user trusts.
+
+## Restore
+
+A restored device derives the root key from the phrase, decrypts the
+container, issues itself a roster entry and publishes a new locator. It
+must also revoke the device that was lost, using the compromised flavour
+if the loss was a theft.
+
+# Recovery phrase
+
+The recovery phrase is 24 words from a fixed wordlist, encoding 256
+bits of entropy. It derives the root key through Argon2id and the label
+`pamp/root-derive/1`. The phrase is never stored on a device. A client
+shows it once at setup, asks the user to write it down, and never shows
+it again unless the user explicitly requests it.
+
+A client MUST NOT transmit the phrase, MUST NOT screenshot it, MUST NOT
+copy it to the clipboard without a warning, and MUST NOT store it in a
+keychain or password manager on the user's behalf.
+
+# Migration from 1.x
+
+Migration from the Stillpost Protocol 1.x line is one-way and
+deliberate. A 1.x backup container imports into a PAMP client. Keys are
+re-derived under the new domain labels. A signed succession statement is
+published: it names the old account root and the new one, and it travels
+over 1.x as an ordinary message so old contacts can see where the account
+went.
+
+## Succession statement
+
+```
+succession-statement = {
+  1 => bytes,                 ; old account root (public key)
+  2 => bytes,                 ; new account root (public key)
+  3 => unix-seconds,          ; issued at
+  4 => hybrid-sig,            ; signed by the old root
+}
+```
+
+The statement is signed by the old root key, so a 1.x client can verify
+it with the old account's public key. It is published on the 1.x relay
+as a normal message to each contact, and it is also published in the
+PAMP locator log as a migration record.
+
+## What imports
+
+The importer brings across the contact list, the conversation list and
+the message history that the user selects. It does not bring across keys,
+sessions or device state. Every session is re-established under PAMP.
+
+# Properties carried by this document
+
+| ID | Property | Status in this draft |
+|---|---|---|
+| DEV-1 | Revoked device is cut off | target |
+| DEV-2 | Root key absent from devices | target |
+| DEV-3 | Expired lease removes authority | target |
+| SYNC-1 | Sync blob secrecy and rollback detection | target |
+
+"target" means the statement exists and the artifact does not.
+
+# Security considerations
+
+**The recovery phrase is a single point of failure.** It is also the only
+way back from a lost device. Clients must explain this and must not store
+the phrase.
+
+**A stolen unlocked device is lost.** No protocol fixes that. The
+compromised-revocation flow limits the damage forward and does not
+recover what the thief already read.
+
+**Backup containers are valuable.** A backup container holds the whole
+account. It must be stored where the phrase is stored, or where the user
+accepts the risk. A backup without the phrase is useless; a phrase
+without a backup leaves the user starting over.
+
+**Migration is one-way.** A user who migrates cannot un-migrate. The
+succession statement is permanent and is published to every contact. The
+client must warn before it starts.
+
+# Privacy considerations
+
+**The sync blob is opaque to the home.** It is stored as an envelope and
+the home cannot read it. The home sees the token, the size and the time,
+as with any envelope.
+
+**The backup container is opaque to its storage.** Wherever the user puts
+it, the storage learns only the size and the time. The content is
+sealed under a key derived from the phrase.
+
+# IANA considerations
+
+This document asks for the backup container format and the succession
+statement to be documented in the PAMP registry.
+
+# Implementation status
+
+No implementation exists. Devices and backup are built after the core, the
+locator and the relay.
+
+# References
+
+## Normative references
+
+- {{RFC2119}}, {{RFC8174}}: requirement language.
+- {{RFC8949}}: deterministic CBOR.
+- {{RFC5869}}: HKDF.
+
+## Informative references
+
+- {{RFC3552}}: security considerations.
+- {{RFC6973}}: privacy considerations.
+- {{RFC7942}}: implementation status.
+
+--- back
+
+# Appendix A. Constants
+
+| Constant | Value |
+|---|---|
+| Default lease | 30 days |
+| Lease range | 1 to 365 days |
+| Lease warning | 7 days before expiry |
+| Sync blob version | monotone counter |
+| Recovery phrase | 24 words, 256 bits |
+| Backup format version | 1 |
+| Sync key length | 32 bytes |

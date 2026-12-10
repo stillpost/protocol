@@ -1,0 +1,43 @@
+name: spec
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - run: gem install kramdown-rfc
+      - run: sudo apt-get update && sudo apt-get install -y idnits
+      - run: gem install xml2rfc --no-document || true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install xml2rfc
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install cddl --locked
+      - name: Render every draft
+        run: make drafts
+      - name: Check the CDDL parses
+        run: |
+          cat cddl/*.cddl > /tmp/pamp-all.cddl
+          cddl compile-cddl --cddl /tmp/pamp-all.cddl
+      - name: Lint the drafts
+        run: |
+          for f in drafts/*.txt; do idnits "$f"; done
+      - name: Check the vectors reproduce
+        run: |
+          ruby testvectors/generate-key-schedule.rb > /tmp/key-schedule.txt
+          diff -u testvectors/key-schedule.txt /tmp/key-schedule.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drafts
+          path: |
+            drafts/*.txt
+            drafts/*.xml

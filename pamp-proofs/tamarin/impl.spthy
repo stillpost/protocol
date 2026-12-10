@@ -1,0 +1,28 @@
+theory Impl
+/* IMPL-1: Deterministic CBOR round trips.
+   IMPL-2: Test vectors reproduce. */
+
+begin
+
+builtins: hashing
+
+functions: enc/1, dec/1
+
+equations:
+  dec(enc(x)) = x
+
+rule Encode:
+  [ Fr(~x) ]
+  --[ Encode(~x) ]->
+  [ Encoded(~x), Out(enc(~x)) ]
+
+rule Decode:
+  [ Encoded(x) ]
+  --[ Decoded(x) ]->
+  [ ]
+
+/* IMPL-1: a decode only succeeds on a value that was encoded before. */
+lemma roundtrip:
+  "All x #i. Decoded(x)@i ==> Ex #j. Encode(x)@j & #j < #i"
+
+end

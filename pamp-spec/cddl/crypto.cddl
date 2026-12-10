@@ -1,0 +1,47 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: algorithm identifiers and hybrid crypto containers.
+
+; --- algorithm identifiers (registry values) ---
+alg-kem-hybrid    = 1   ; X448 + ML-KEM-1024, X-Wing combiner
+alg-sig-hybrid    = 1   ; Ed448 + ML-DSA-87
+alg-aead-aes      = 1   ; AES-256-GCM
+alg-aead-chacha   = 2   ; ChaCha20-Poly1305
+alg-hash-sha512   = 1
+alg-hash-sha3-256 = 2
+alg-hash-blake3   = 3
+
+; --- hybrid KEM encapsulation ---
+; The classical half is X448 (RFC 7748); the PQ half is ML-KEM-1024 (FIPS 203).
+; ct_x is the X448 ephemeral public key (56 bytes).
+hybrid-kem-ct = {
+  1 => bytes .size 56,     ; ct_x  (X448 ephemeral public key)
+  2 => bytes .size 1568,   ; ct_ml (ML-KEM-1024 ciphertext)
+}
+
+hybrid-kem-pk = {
+  1 => bytes .size 56,     ; pk_x  (X448 public key)
+  2 => bytes .size 1568,   ; pk_ml (ML-KEM-1024 public key)
+}
+
+; --- hybrid signature (COSE profile, reuses RFC 10073 prefix and labels) ---
+; sig = mldsa_sig (4627 bytes) || trad_sig (114 bytes, Ed448)
+; pk  = mldsa_pk  (2592 bytes) || trad_pk  (57 bytes,  Ed448)
+hybrid-sig = bytes .size 4741
+hybrid-sig-pk = bytes .size 2649
+
+; --- COSE composite signature profile (PAMP-defined; proposed to LAMPS) ---
+; M' = Prefix || Label || len(ctx) || ctx || PH(M)
+; Prefix = "CompositeAlgorithmSignatures2025" (ASCII)
+; Label  = per-algorithm string, e.g. "COMPSIG-MLDSA87-ED448-SHA512"
+; Both components sign the same M'. Verification requires both to succeed.
+cose-composite-profile = {
+  1 => tstr,   ; label
+  2 => bytes,  ; ctx
+  3 => uint,   ; ph (0 = SHA-512, 1 = SHA3-256)
+}
+
+; --- ratchet MAC ---
+ratchet-mac = bytes .size 16
+
+; --- nonce ---
+aead-nonce = bytes .size 12

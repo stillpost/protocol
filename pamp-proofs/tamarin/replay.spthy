@@ -1,0 +1,24 @@
+theory Replay
+/* REPL-1: Replay rejected without a clock. */
+
+begin
+
+builtins: hashing, symmetric-encryption
+
+functions: mac/2
+
+rule Send:
+  [ Fr(~m), Fr(~n) ]
+  --[ Send(~m, ~n) ]->
+  [ Nonce(~n), Out(<~m, ~n, mac(~m, ~n)>) ]
+
+rule Recv:
+  [ Nonce(n) ]
+  --[ Recv(n) ]->
+  [ ]
+
+/* REPL-1: each nonce lets at most one message through (no replay). */
+lemma no_replay:
+  "All n #i #j. Recv(n)@i & Recv(n)@j ==> #i = #j"
+
+end

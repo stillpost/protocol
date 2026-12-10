@@ -1,0 +1,41 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: common types, identifiers, lengths, buckets.
+; All byte strings are deterministic CBOR (RFC 8949 section 4.2).
+
+; --- length constants (bytes) ---
+ACCOUNT-ID-FULL   = 48
+ACCOUNT-ID-COMMIT = 32
+DEVICE-ID         = 16
+MAILBOX-TOKEN     = 32
+ENVELOPE-NONCE    = 16
+SESSION-ID        = 32
+ROOM-ID           = 32
+MAX-SKIPPED-KEYS  = 1000
+
+; --- identifiers ---
+account-id        = bytes .size 48
+account-commit    = bytes .size 32
+device-id         = bytes .size 16
+mailbox-token     = bytes .size 32
+session-id        = bytes .size 32
+room-id           = bytes .size 32
+envelope-nonce    = bytes .size 16
+contact-token     = bytes .size 32
+
+; --- bucketed values ---
+; A size class is an index into the profile's bucket table.
+size-class        = uint .le 63
+; A time class is an index into the profile's time bucket table.
+time-class        = uint .le 63
+
+; --- timestamps (seconds since epoch, used only for leases and TTL, never for security) ---
+unix-seconds      = uint
+
+; --- TTL for a message (signed inside the encrypted body) ---
+ttl-seconds       = uint
+
+; --- version counters ---
+roster-version    = uint
+locator-version   = uint
+epoch             = uint
+sequence          = uint

@@ -1,0 +1,52 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: message content types.
+
+content = {
+  1 => content-type,
+  2 => bytes,                ; payload (CBOR, per type)
+  3 => ttl-seconds,          ; 0 = no expiry
+  4 => uint,                 ; thread id (0 = none)
+  5 => uint,                 ; parent message id (0 = none)
+}
+
+content-type = &(
+  text: 1,
+  attachment: 2,
+  reaction: 3,
+  reply: 4,
+  edit: 5,
+  withdraw: 6,
+  poll: 7,
+  view-once: 8,
+  sticker: 9,
+  receipt: 10,
+  typing: 11,
+  read-state: 12,
+  room-control: 13,
+)
+
+attachment = {
+  1 => tstr,                 ; mime type
+  2 => uint,                 ; size in bytes
+  3 => bytes,                ; content key (32 bytes)
+  4 => [1* chunk-ref],       ; chunks
+}
+
+chunk-ref = {
+  1 => bytes .size 32,       ; chunk hash
+  2 => uint,                 ; chunk size
+  3 => uint,                 ; bearer profile id
+}
+
+poll = {
+  1 => tstr,                 ; question
+  2 => [2* tstr],            ; options
+  3 => bool,                 ; anonymous
+  4 => uint,                 ; closes at (unix seconds, 0 = never)
+}
+
+view-once = {
+  1 => content-type,         ; wrapped type
+  2 => bytes,                ; wrapped payload
+  3 => uint,                 ; view count (1 default)
+}

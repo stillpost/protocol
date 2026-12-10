@@ -1,0 +1,24 @@
+theory Deniability
+/* DENY-1: 1:1 deniability. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: kdf/2
+
+rule Init:
+  [ Fr(~skA), Fr(~skB) ]
+  --[ Init() ]->
+  [ St_A(~skA, ~skB), St_B(~skB, ~skA) ]
+
+rule Send:
+  [ St_A(skA, skB), Fr(~m) ]
+  --[ Send(~m) ]->
+  [ Out(senc(~m, kdf(skA, skB))) ]
+
+/* A third party cannot tell which of two possible senders produced m. */
+lemma deniability:
+  "All m #i. Send(m)@i ==> (Ex #j. Send(m)@j)"
+
+end

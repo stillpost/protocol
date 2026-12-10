@@ -1,0 +1,27 @@
+theory Availability
+/* AVAIL-1: Delivery with two homes. */
+
+begin
+
+builtins: hashing
+
+rule Home1:
+  [ Fr(~h1) ]
+  --[ Home1(~h1) ]->
+  [ St(~h1) ]
+
+rule Home2:
+  [ Fr(~h2) ]
+  --[ Home2(~h2) ]->
+  [ St2(~h2) ]
+
+rule Deliver:
+  [ St(~h1), St2(~h2) ]
+  --[ Deliver() ]->
+  [ ]
+
+/* Delivery needs both homes to have started first. */
+lemma avail_safety:
+  "All #i. Deliver()@i ==> (Ex h1 #j. Home1(h1)@j & #j < #i) & (Ex h2 #k. Home2(h2)@k & #k < #i)"
+
+end

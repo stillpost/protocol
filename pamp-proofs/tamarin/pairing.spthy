@@ -1,0 +1,32 @@
+theory Pairing
+/* PAIR-1: Pairing authenticity.
+   PAIR-2: PSK single use and mixed into the schedule. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: kdf/3, commit/1
+
+rule Init:
+  [ Fr(~psk) ]
+  --[ Init(~psk) ]->
+  [ St(~psk) ]
+
+rule Pair:
+  [ St(~psk), Fr(~m) ]
+  --[ Pair(~psk, ~m), Used(~psk) ]->
+  [ Out(senc(~m, kdf(~psk, ~m, 'pamp'))) ]
+
+rule Reuse:
+  [ St(~psk) ]
+  --[ Reuse(~psk) ]->
+  [ ]
+
+lemma authenticity:
+  "All p m #i. Pair(p, m)@i ==> Ex #j. Init(p)@j & #j < #i"
+
+lemma psk_single_use:
+  "All p #i #j. (Used(p)@i & Used(p)@j) ==> #i = #j"
+
+end

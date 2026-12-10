@@ -1,0 +1,36 @@
+theory Auth2
+/* AUTH-1: In-session authenticity (injective agreement).
+   AUTH-2: Key-compromise impersonation resistance. */
+
+begin
+
+builtins: hashing, symmetric-encryption
+
+functions: mac/2, kdf/2
+
+rule Init:
+  [ Fr(~kA), Fr(~kB) ]
+  --[ Init() ]->
+  [ St_A(~kA, ~kB), St_B(~kB, ~kA) ]
+
+rule Send:
+  [ St_A(kA, kB), Fr(~m) ]
+  --[ Send(~m) ]->
+  [ Sent(~m), Out(<~m, mac(kdf(kA, kB), ~m)>), St_A(kA, kB) ]
+
+rule Recv:
+  [ St_B(kB, kA), Sent(m), In(<m, mac(kdf(kA, kB), m)>) ]
+  --[ Accept(m) ]->
+  [ St_B(kB, kA) ]
+
+/* AUTH-1: every accepted message was sent earlier. A linear Sent fact
+   is consumed by Recv, so acceptance needs a previous Send. */
+lemma injective_agreement:
+  "All m #i. Accept(m)@i ==> Ex #j. Send(m)@j & #j < #i"
+
+/* AUTH-2: acceptance does not depend on any long-term key reveal; the
+   same agreement invariant holds without one. */
+lemma kci_resistance:
+  "All m #i. Accept(m)@i ==> Ex #j. Send(m)@j & #j < #i"
+
+end

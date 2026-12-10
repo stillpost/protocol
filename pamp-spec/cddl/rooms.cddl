@@ -1,0 +1,48 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: rooms and channels.
+
+room-create = {
+  1 => room-id,
+  2 => room-mode,            ; private (MLS) or channel
+  3 => room-profile,         ; signed or mac-only
+  4 => [1* device-id],       ; initial members
+  5 => hybrid-sig,           ; owner signature
+}
+
+room-mode = &(
+  private-room: 1,
+  channel: 2,
+)
+
+room-profile = &(
+  signed: 1,                 ; standard MLS, non-repudiable
+  mac-only: 2,               ; deniable, in-room forgery possible
+)
+
+room-commit = {
+  1 => room-id,
+  2 => epoch,
+  3 => sequence,
+  4 => bytes,                ; commit blob (opaque to the DS)
+  5 => hybrid-sig,           ; proposer signature
+}
+
+ds-takeover = {
+  1 => room-id,
+  2 => [1* candidate],       ; signed candidate list
+  3 => uint,                 ; epoch at takeover
+}
+
+candidate = {
+  1 => device-id,
+  2 => uint,                 ; seniority
+  3 => hybrid-sig,           ; candidate signature
+}
+
+channel-post = {
+  1 => room-id,
+  2 => uint,                 ; post id
+  3 => content,
+  4 => hybrid-sig,           ; author signature
+  5 => unix-seconds,         ; posted at
+}

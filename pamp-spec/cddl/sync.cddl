@@ -1,0 +1,35 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: sync blob and backup container.
+
+sync-blob = {
+  1 => uint,                 ; blob version
+  2 => bytes,                ; encrypted payload (rotating sync key)
+  3 => bytes,                ; signature by a roster device
+  4 => uint,                 ; monotone counter (rollback detection)
+}
+
+sync-payload = {
+  1 => [1* conversation-entry],
+  2 => [1* read-watermark],
+  3 => bytes,                ; settings
+}
+
+conversation-entry = {
+  1 => bytes .size 32,       ; conversation id
+  2 => bool,                 ; archived
+  3 => bool,                 ; pinned
+  4 => uint,                 ; last read counter
+}
+
+read-watermark = {
+  1 => bytes .size 32,       ; conversation id
+  2 => uint,                 ; counter
+  3 => unix-seconds,         ; at
+}
+
+backup-container = {
+  1 => uint,                 ; format version
+  2 => bytes,                ; encrypted payload (hybrid KEM to phrase-derived key)
+  3 => bytes,                ; salt
+  4 => bytes,                ; nonce
+}

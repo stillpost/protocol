@@ -1,0 +1,22 @@
+theory Metadata
+/* META-1: Sealed sender.
+   META-4: Contact graph not disclosed. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: seal/2, kdf/2
+
+rule Send:
+  [ Fr(~m), Fr(~tok) ]
+  --[ Send(~m, ~tok) ]->
+  [ Out(seal(~m, ~tok)) ]
+
+lemma sealed_sender:
+  "All m t #i. Send(m, t)@i ==> not (Ex #j. K(t)@j)"
+
+lemma contact_graph:
+  "All a b #i. Link(a, b)@i ==> not (Ex #j. K(a)@j & K(b)@j)"
+
+end

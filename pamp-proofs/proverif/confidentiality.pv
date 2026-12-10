@@ -1,0 +1,15 @@
+(* ProVerif model for CONF-1: message confidentiality. *)
+
+free c: channel.
+
+fun senc(bitstring, bitstring): bitstring.
+fun sdec(bitstring, bitstring): bitstring.
+equation forall m: bitstring, k: bitstring; sdec(senc(m, k), k) = m.
+
+free skA: bitstring [private].
+free skB: bitstring [private].
+free m: bitstring [private].
+
+process
+  out(c, senc(m, skA));
+  0

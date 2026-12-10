@@ -1,0 +1,27 @@
+theory Censorship
+/* CENS-1: Blocking resistance (empirical; model captures the transport fallback). */
+
+begin
+
+builtins: hashing
+
+rule Direct:
+  [ ]
+  --[ Direct() ]->
+  [ Out('direct') ]
+
+rule Onion:
+  [ ]
+  --[ Onion() ]->
+  [ Out('onion') ]
+
+rule Fallback:
+  [ ]
+  --[ Fallback() ]->
+  [ Out('fallback') ]
+
+/* Every byte the model emits comes from one of the three transports. */
+lemma cens_safety:
+  "All x #i. Out(x)@i ==> (x = 'direct' | x = 'onion' | x = 'fallback')"
+
+end

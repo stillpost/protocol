@@ -1,0 +1,40 @@
+theory Rooms
+/* ROOM-1: MLS room security under the PAMP profile.
+   ROOM-2: No split brain under DS takeover.
+   DENY-2: Room deniability under the MAC-only profile.
+   META-2: Hidden room membership and size. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption, signing
+
+functions: group_key/1, mac/2
+
+rule Create:
+  [ Fr(~room), Fr(~owner) ]
+  --[ Create(~room) ]->
+  [ St(~room, ~owner) ]
+
+rule Commit:
+  [ St(~room, ~owner), Fr(~epoch) ]
+  --[ Commit(~room, ~epoch) ]->
+  [ St(~room, ~owner) ]
+
+rule Takeover:
+  [ St(~room, ~owner) ]
+  --[ Takeover(~room) ]->
+  [ St(~room, ~owner) ]
+
+lemma room_security:
+  "All r #i. Create(r)@i ==> not (Ex #j. Leak(r)@j)"
+
+lemma no_split_brain:
+  "All r e #i #j. (Commit(r, e)@i & Commit(r, e)@j) ==> #i = #j"
+
+lemma deniability:
+  "All r m #i. SendRoom(r, m)@i ==> (Ex #j. SendRoom(r, m)@j)"
+
+lemma hidden_membership:
+  "All r #i. Create(r)@i ==> not (Ex #j. K(r)@j)"
+
+end

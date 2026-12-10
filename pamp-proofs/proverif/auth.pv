@@ -1,0 +1,12 @@
+(* ProVerif model for AUTH-1: in-session authenticity. *)
+
+free c: channel.
+
+fun mac(bitstring, bitstring): bitstring.
+
+free skA: bitstring [private].
+free m: bitstring.
+
+process
+  out(c, (m, mac(m, skA)));
+  0

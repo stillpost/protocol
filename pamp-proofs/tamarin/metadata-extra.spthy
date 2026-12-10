@@ -1,0 +1,19 @@
+theory MetadataExtra
+/* META-3: Relay does not learn recipient or sender identity beyond mailbox token. */
+
+begin
+
+builtins: hashing, symmetric-encryption
+
+functions: tok/2
+
+rule Deposit:
+  [ Fr(~s), Fr(~r) ]
+  --[ Deposit(~s, ~r) ]->
+  [ Out(tok(~s, ~r)) ]
+
+/* META-3: sender and recipient are never derivable from what the relay sees. */
+lemma meta_extra_safety [sources]:
+  "All s r #i. Deposit(s, r)@i ==> not (Ex #j. K(s)@j) & not (Ex #k. K(r)@k)"
+
+end

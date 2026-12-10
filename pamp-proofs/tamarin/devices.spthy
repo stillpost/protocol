@@ -1,0 +1,35 @@
+theory Devices
+/* DEV-1: Revoked device is cut off.
+   DEV-2: Root key absent from devices.
+   DEV-3: Expired lease removes authority. */
+
+begin
+
+builtins: hashing, signing
+
+functions: lease_ok/2
+
+rule Join:
+  [ Fr(~dev), Fr(~root) ]
+  --[ Join(~dev) ]->
+  [ St(~dev, ~root) ]
+
+rule Revoke:
+  [ St(~dev, ~root) ]
+  --[ Revoke(~dev) ]->
+  [ ]
+
+rule Act:
+  [ St(~dev, ~root) ]
+  --[ Act(~dev) ]->
+  [ Out(~dev) ]
+
+/* DEV-1: no act happens after the state is revoked (Revoke consumes it). */
+lemma revoked_cut_off:
+  "All d #i #j. Revoke(d)@i & Act(d)@j ==> #j < #i"
+
+/* DEV-3: every act follows a join; authority comes from the join. */
+lemma act_after_join:
+  "All d #i. Act(d)@i ==> Ex #j. Join(d)@j & #j < #i"
+
+end

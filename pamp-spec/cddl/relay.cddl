@@ -1,0 +1,30 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: relay operations, errors, bearer interface.
+
+relay-op = &(
+  deposit: 1,
+  fetch: 2,
+  ack: 3,
+  capability-issue: 4,
+  capability-revoke: 5,
+  locator-get: 6,
+  locator-resolve: 7,
+  locator-publish: 8,
+  prekey-count: 9,
+  mailbox-delete: 10,
+)
+
+relay-error = {
+  1 => uint,                 ; code
+  2 => tstr,                 ; title
+  3 => tstr,                 ; detail
+}
+
+; bearer interface (abstract; each binding profiles it)
+bearer-capabilities = {
+  1 => uint,                 ; max frame size
+  2 => bool,                 ; supports resume
+  3 => bool,                 ; supports push wake-up
+  4 => uint,                 ; rekey cadence (messages)
+  5 => uint,                 ; shaping budget (bytes per minute)
+}

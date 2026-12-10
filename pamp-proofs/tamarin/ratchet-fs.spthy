@@ -1,0 +1,28 @@
+theory RatchetForwardSecrecy
+/* FS-1: Forward secrecy. */
+
+begin
+
+builtins: diffie-hellman, hashing, symmetric-encryption
+
+functions: kdf/2, next_chain/1
+
+rule Init:
+  [ Fr(~sk) ]
+  --[ Init() ]->
+  [ St(~sk) ]
+
+rule Step:
+  [ St(k), Fr(~n), Fr(~m) ]
+  --[ Send(~m), Chain(~n) ]->
+  [ St(next_chain(k)), Out(senc(~m, k)) ]
+
+rule Compromise:
+  [ St(k) ]
+  --[ Compromise(k) ]->
+  [ Out(k) ]
+
+lemma forward_secrecy:
+  "All m k #i #j. Send(m)@i & Compromise(k)@j & #i < #j ==> not (K(m)@j)"
+
+end
