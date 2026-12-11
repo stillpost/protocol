@@ -91,6 +91,9 @@ pub struct LocatorRecord {
     /// 0 = the root key signed, 1 = a roster device signed.
     pub signer: u64,
     pub signer_device: Option<[u8; 16]>,
+    /// Optional staged update: effective at this Unix time. Absent means
+    /// effective immediately.
+    pub effective_time: Option<u64>,
 }
 
 impl LocatorRecord {
@@ -102,7 +105,7 @@ impl LocatorRecord {
                 .collect(),
         );
         let homes = Value::Array(self.homes.iter().map(|h| h.to_value()).collect());
-        Value::Map(vec![
+        let mut fields = vec![
             (Value::Uint(1), Value::Bytes(self.account_id.to_vec())),
             (Value::Uint(2), Value::Uint(self.version)),
             (Value::Uint(3), devices),
@@ -114,7 +117,11 @@ impl LocatorRecord {
             (Value::Uint(9), self.kt_proof.to_value()),
             (Value::Uint(10), self.roster.to_value()),
             (Value::Uint(11), self.signer_value()),
-        ])
+        ];
+        if let Some(t) = self.effective_time {
+            fields.push((Value::Uint(12), Value::Uint(t)));
+        }
+        Value::Map(fields)
     }
 
     fn signer_value(&self) -> Value {
@@ -183,6 +190,7 @@ impl LocatorRecord {
                     None => None,
                 }
             },
+            effective_time: get(m, 12).ok().and_then(|v| as_uint(v).ok()),
         })
     }
 
@@ -245,6 +253,7 @@ mod tests {
     #[test]
     fn locator_roundtrip() {
         let lr = LocatorRecord {
+            effective_time: None,
             account_id: [0x11; 48],
             version: 7,
             devices: vec![[0x22; 16]],
@@ -295,6 +304,7 @@ mod tests {
     #[test]
     fn print_locator_vector() {
         let lr = LocatorRecord {
+            effective_time: None,
             account_id: [0x11; 48],
             version: 7,
             devices: vec![[0x22; 16]],

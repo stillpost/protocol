@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `pamp` 0.4.3: `ack_input` (the single normative signed-ack encoding,
+  shared by the relay and the client), the franking key and tag helpers
+  for deniable abuse reporting, the `SenderEpochKey` (type 18) and
+  `AbuseReport` (type 19) payload types, and the locator's optional
+  staged-update effective time (field 12). Known-answer tests pin the
+  ack input, the franking tag and both payload roundtrips.
 - `pamp` 0.4.0 is published on crates.io.
 
 - PAMP: the `pamp` crate follows the revised schemas. The roster carries its

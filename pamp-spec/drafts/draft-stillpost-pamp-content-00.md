@@ -284,8 +284,8 @@ abuse reporting, turned around: the proof travels to the reported
 account's own devices, not to a moderation server.
 
 Each sealed body is implicitly franked. The franking key is
-`HKDF-Expand(K_mac_i, "pamp/franking/1", 32)`, derived from the message
-MAC key of the reported message, and the tag is
+`HMAC-SHA-512(K_mac_i, "pamp/franking/1")`, cut to 32 bytes, derived
+from the message MAC key of the reported message, and the tag is
 `HMAC-SHA-512(franking-key, SHA-512(envelope))`, cut to 32 bytes. Both
 endpoints can derive the key and recompute the tag; nothing goes on the
 wire with the ordinary message.

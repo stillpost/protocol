@@ -353,3 +353,81 @@ fn hex_full(b: &[u8]) -> String {
     }
     s
 }
+
+
+/// The signed deposit acknowledgement input, per the relay draft:
+/// `{1: "pamp/ack/1", 2: seq, 3: envelope-hash, 4: home-id, 5: time-bucket}`,
+/// deterministically encoded. This is the single normative implementation:
+/// the relay signs these bytes and the client verifies them.
+pub fn ack_input(
+    home_id: &[u8; 32],
+    seq: u64,
+    envelope: &[u8],
+    bucket: u64,
+) -> Result<Vec<u8>> {
+    use sha2::{Digest, Sha512};
+    let hash = Sha512::digest(envelope);
+    let input = Value::Map(vec![
+        (Value::Uint(1), Value::Text("pamp/ack/1".into())),
+        (Value::Uint(2), Value::Uint(seq)),
+        (Value::Uint(3), Value::Bytes(hash[..32].to_vec())),
+        (Value::Uint(4), Value::Bytes(home_id.to_vec())),
+        (Value::Uint(5), Value::Uint(bucket)),
+    ]);
+    encode(&input)
+}
+
+
+#[cfg(test)]
+mod ack_and_types_tests {
+    use super::*;
+    use crate::{franking_key, franking_tag};
+    use crate::{AbuseReport, SenderEpochKey};
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn ack_input_is_pinned() {
+        let home_id = [3u8; 32];
+        let env = vec![5u8; 40];
+        let out = ack_input(&home_id, 9, &env, 12345).unwrap();
+        // Structure pin: map(5), key 1, text "pamp/ack/1" first; the two
+        // 32-byte hash fields in the middle; the bucket last.
+        assert_eq!(&hex(&out)[..14], "a5016a70616d70", "map(5), key 1, text");
+        assert_eq!(&hex(&out)[out.len() * 2 - 6..], "193039", "bucket last");
+        let v = decode(&out).unwrap();
+        let m = as_map(&v).unwrap();
+        assert_eq!(as_text(get(m, 1).unwrap()).unwrap(), "pamp/ack/1");
+        assert_eq!(as_uint(get(m, 2).unwrap()).unwrap(), 9);
+        assert_eq!(as_uint(get(m, 5).unwrap()).unwrap(), 12345);
+    }
+
+    #[test]
+    fn franking_is_deterministic() {
+        let k_mac = [7u8; 32];
+        let env = vec![1u8, 2, 3];
+        let k1 = franking_key(&k_mac);
+        let k2 = franking_key(&k_mac);
+        assert_eq!(k1, k2);
+        let t1 = franking_tag(&k1, &env);
+        let t2 = franking_tag(&k1, &env);
+        assert_eq!(t1, t2);
+        assert_ne!(t1, franking_tag(&k1, &[9u8, 2, 3]), "binds the envelope");
+    }
+
+    #[test]
+    fn sender_epoch_key_roundtrip() {
+        let k = SenderEpochKey { key: [9u8; 32], epoch: 4 };
+        let back = SenderEpochKey::decode(&k.encode().unwrap()).unwrap();
+        assert_eq!(k, back);
+    }
+
+    #[test]
+    fn abuse_report_roundtrip() {
+        let r = AbuseReport { envelope: vec![7u8; 33], tag: [2u8; 32] };
+        let back = AbuseReport::decode(&r.encode().unwrap()).unwrap();
+        assert_eq!(r, back);
+    }
+}

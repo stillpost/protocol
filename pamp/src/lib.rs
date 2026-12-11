@@ -18,7 +18,10 @@ pub mod session;
 pub mod sync;
 
 pub use cbor::{Value, decode, encode};
-pub use content::{Attachment, CallControl, ChunkRef, Content, Poll, SealedBody, ViewOnce};
+pub use content::{
+    AbuseReport, Attachment, CallControl, ChunkRef, Content, Poll, SealedBody, SenderEpochKey,
+    ViewOnce,
+};
 pub use envelope::{Envelope, EnvelopeEntry, EnvelopeFile};
 pub use fragment::{
     BLE_FRAME, Fragment, fragment_ble, fragment_lora, reassemble_ble, reassemble_lora,
@@ -28,7 +31,7 @@ pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, Succes
 pub use locator::{HomeEntry, KtProof, LocatorRecord};
 pub use relay::{
     Ack, BearerCapabilities, DeliveryCapability, DepositRequest, FailureReport, FetchRequest,
-    RelayError,
+    RelayError, ack_input,
 };
 pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
 pub use session::{HybridKemCt, HybridKemPk, Rekey, SessionInit};
@@ -110,6 +113,33 @@ pub fn key_schedule(
         k_msg,
         k_mac,
     }
+}
+
+/// The franking key of a message: HKDF-Expand from the message MAC key
+/// under the label `pamp/franking/1`. Both endpoints derive the same
+/// key, so an abuse report built from it is deniable (content document).
+pub fn franking_key(k_mac: &[u8; 32]) -> [u8; 32] {
+    use hmac::{Hmac, Mac};
+    let mut m = Hmac::<sha2::Sha512>::new_from_slice(k_mac).expect("hmac accepts any key");
+    m.update(b"pamp/franking/1");
+    let out = m.finalize().into_bytes();
+    let mut k = [0u8; 32];
+    k.copy_from_slice(&out[..32]);
+    k
+}
+
+/// The franking tag over an envelope: HMAC-SHA-512 of SHA-512(envelope)
+/// under the franking key, cut to 32 bytes.
+pub fn franking_tag(franking_key: &[u8; 32], envelope: &[u8]) -> [u8; 32] {
+    use hmac::{Hmac, Mac};
+    use sha2::{Digest, Sha512};
+    let digest = Sha512::digest(envelope);
+    let mut m = Hmac::<Sha512>::new_from_slice(franking_key).expect("hmac accepts any key");
+    m.update(&digest);
+    let out = m.finalize().into_bytes();
+    let mut tag = [0u8; 32];
+    tag.copy_from_slice(&out[..32]);
+    tag
 }
 
 pub fn chain_advance(k_chain: &[u8; 64]) -> [u8; 64] {

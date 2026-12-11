@@ -410,3 +410,78 @@ fn hex_full(b: &[u8]) -> String {
     }
     s
 }
+
+
+/// The sender's per-epoch sending MAC key for a bounded room (rooms
+/// document, type 18). Sealed under the collective epoch protection like
+/// any other content item.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SenderEpochKey {
+    pub key: [u8; 32],
+    pub epoch: u64,
+}
+
+impl SenderEpochKey {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Bytes(self.key.to_vec())),
+            (Value::Uint(2), Value::Uint(self.epoch)),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        let b = as_bytes(get(m, 1)?)?;
+        if b.len() != 32 {
+            return Err(Error::new("sender epoch key size"));
+        }
+        let mut key = [0u8; 32];
+        key.copy_from_slice(b);
+        Ok(SenderEpochKey {
+            key,
+            epoch: as_uint(get(m, 2)?)?,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
+/// A deniable abuse report (content document, type 19). The reporter
+/// embeds the reported envelope verbatim and a franking tag both
+/// endpoints can recompute; the tag proves nothing to a third party.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AbuseReport {
+    pub envelope: Vec<u8>,
+    pub tag: [u8; 32],
+}
+
+impl AbuseReport {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Bytes(self.envelope.clone())),
+            (Value::Uint(2), Value::Bytes(self.tag.to_vec())),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        let b = as_bytes(get(m, 2)?)?;
+        if b.len() != 32 {
+            return Err(Error::new("abuse report tag size"));
+        }
+        let mut tag = [0u8; 32];
+        tag.copy_from_slice(b);
+        Ok(AbuseReport {
+            envelope: as_bytes(get(m, 1)?)?.to_vec(),
+            tag,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
