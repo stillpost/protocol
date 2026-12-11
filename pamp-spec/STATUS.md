@@ -80,9 +80,10 @@ and `sync` to match the drafts:
   roster and signer, fetch and ack shapes, backup container fields, size
   class table and the `push-subscribe` operation. Sealed bodies now carry
   the ratchet counter, a random nonce, a per-message MAC, the content item
-  and the fill, and the client checks the MAC. `pamp` 0.4.0 is published
-  on crates.io.
-- The client does not yet implement skipped keys, the replay window or
-  healing.
+  and the fill, and the client checks the MAC. The client keeps a
+  skipped-key window, rejects replays and has a healing call. `pamp`
+  0.4.2 is published on crates.io.
+- The relay binds a mailbox to one capability. It does not sign acks,
+  persist, run key transparency or send push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.

@@ -81,7 +81,7 @@ envelope-entry = {
   2 => size-class,            ; bucket
   3 => time-class,            ; bucket
   4 => bytes,                 ; sealed body
-  5 => bytes,                 ; envelope nonce (16 bytes)
+  5 => bytes,                 ; envelope nonce (12 bytes)
 }
 ~~~
 

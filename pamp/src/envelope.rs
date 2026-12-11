@@ -6,7 +6,7 @@ use crate::{Error, Result};
 pub const ENVELOPE_VERSION: u64 = 1;
 
 pub type MailboxToken = [u8; 32];
-pub type EnvelopeNonce = [u8; 16];
+pub type EnvelopeNonce = [u8; 12];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Envelope {
@@ -95,7 +95,7 @@ impl EnvelopeEntry {
         let size_class = as_uint(get(2)?)?;
         let time_class = as_uint(get(3)?)?;
         let body = as_bytes(get(4)?)?.to_vec();
-        let nonce = get_bytes::<16>(get(5)?)?;
+        let nonce = get_bytes::<12>(get(5)?)?;
         Ok(EnvelopeEntry {
             mailbox_token,
             size_class,
@@ -208,7 +208,7 @@ mod tests {
                 size_class: 1,
                 time_class: 0,
                 body: vec![0xde, 0xad],
-                nonce: [0x33; 16],
+                nonce: [0x33; 12],
             }],
             signature: vec![0x44; 16],
         };
@@ -234,7 +234,7 @@ mod tests {
                 size_class: 1,
                 time_class: 0,
                 body: vec![0xde, 0xad],
-                nonce: [0x33; 16],
+                nonce: [0x33; 12],
             }],
             signature: vec![0x44; 16],
         };

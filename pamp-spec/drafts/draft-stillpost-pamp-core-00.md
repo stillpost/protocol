@@ -529,11 +529,12 @@ The reference implementation is the `pamp` crate 0.4.0. It implements the
 wire types in this document, the hybrid root and device keys, the X448 plus
 ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
 phrase encoding and derivation, the backup container, and the sealed body
-with its random nonce and per-message MAC. The client advances its chain
-and counters, but it does not yet implement skipped keys, the replay
-window or healing. Those are the next milestone, and every property that
-depends on them remains "target" until they exist. The `stillpost-client`
-0.5.0 crate is the first consumer.
+with its random nonce and per-message MAC. The client advances its chain,
+keeps a 64-counter skipped-key window, rejects a replay by counter and
+nonce, and mixes a rekey secret when healing is requested. It has no
+automatic healing trigger, and every property that depends on automatic
+healing remains "target". The `stillpost-client` 0.5.2 crate is the first
+consumer.
 
 # References
 

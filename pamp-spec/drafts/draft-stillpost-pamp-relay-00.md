@@ -418,9 +418,9 @@ This document asks for:
 
 The reference relay is `pamp-relay` (Rust). It serves deposit, fetch,
 ack, prekey-count and mailbox-delete from an in-memory store, with the
-shape of this document. It does not yet enforce capability binding to a
-mailbox token, sign acknowledgements, implement the locator or key
-transparency operations, send push wake-ups, or persist. It proxies the
+shape of this document. It binds a mailbox to the first
+capability it sees. It does not yet sign acknowledgements, implement the
+locator or key transparency operations, send push wake-ups, or persist. It proxies the
 legacy SPT/1 and SPT/1.1 relay at `/v1`, including the WebSocket stream,
 so old clients keep working while PAMP is built. The `pamp` crate holds
 the shared wire types.
