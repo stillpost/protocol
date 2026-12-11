@@ -37,6 +37,9 @@ normative:
     seriesinfo:
       FIPS: "204"
 informative:
+  RFC3552:
+  RFC6973:
+  RFC7942:
   RFC9420:
   RFC9750:
   RFC9605:
@@ -49,6 +52,7 @@ informative:
     date: 2025-09
     seriesinfo:
       NIST: "SP 800-227"
+  RFC8610:
 --- abstract
 
 This document defines the cryptographic core of the Private Asynchronous
@@ -81,7 +85,7 @@ the core and does not change it.
 An account has one root key pair. The signature component is hybrid:
 ML-DSA-87 ({{FIPS204}}) and Ed448 ({{RFC8032}}), both required. The KEM
 component is ML-KEM-1024 ({{FIPS203}}). No part of the root is classical
-only: a quantum adversary that breaks Ed448 still cannot forge a roster
+only: a quantum adversary that breaks Ed448 {{RFC8032}} still cannot forge a roster
 or a locator. The root private key exists only when the recovery phrase
 is entered: at setup, at recovery, or for a rare administrative action.
 A device does not hold it between these events (DEV-2).
@@ -99,7 +103,7 @@ MUST reject a root signature of any other length and MUST verify both
 halves.
 
 The account identifier is the 48-byte output of SHA-512 over the domain
-label `"pamp/account-id/1"` followed by the deterministic CBOR encoding
+label `"pamp/account-id/1"` followed by the deterministic CBOR {{RFC8949}} encoding
 of the byte string that holds `root-pk`, truncated to 48 bytes. It is the
 only form used in records. A 32-byte commitment to the same value is used
 inside pairing codes (see the Stillcode document); it is never used as an identifier
@@ -108,7 +112,7 @@ in a record or on the wire.
 ## Device keys
 
 A device holds a hybrid signature key pair (Ed448 plus ML-DSA-87) and a
-hybrid KEM key pair (X448 plus ML-KEM-1024). It also holds a device
+hybrid KEM key pair (X448 {{RFC7748}} plus ML-KEM-1024). It also holds a device
 identifier: the 16-byte hash of its public key under the domain label
 `"pamp/device-id/1"`. The device identifier is not secret and is not an
 address; it labels a roster entry.
@@ -147,7 +151,7 @@ device offline keeps the data.
 
 ## Intro key
 
-An account publishes one intro key in its locator: an ML-KEM-1024 public
+An account publishes one intro key in its locator: an ML-KEM {{FIPS203}}-1024 public
 key with an X448 public key, combined as a hybrid KEM. A stranger who
 wants to start a session encapsulates a secret to that intro key and
 sends the ciphertext in the first message. The intro key is long-lived;
@@ -169,7 +173,7 @@ recipient's X448 public key. The result is 64 bytes. The construction follows th
 of {{I-D.irtf-cfrg-hybrid-kems}} and NIST SP 800-227 section 4.6.2, with
 its own hash, label and input order.
 
-The combiner is a dual-PRF: if either `ss_ml` or `ss_x` is unknown to the
+The combiner is a dual-PRF {{SP800-227}}: if either `ss_ml` or `ss_x` is unknown to the
 adversary, the output is pseudorandom. CONF-2 depends on this. A
 combiner that is not a dual-PRF voids the post-quantum confidentiality
 claim.
@@ -243,6 +247,10 @@ Every HKDF call carries a distinct label. The labels are:
 | `pamp/root-derive/1` | recovery phrase to root seed |
 | `pamp/device-id/1` | device identifier |
 | `pamp/account-id/1` | account identifier |
+
+The room and call labels derive from the MLS {{RFC9420}} exporter and
+its extensions {{RFC9750}}; the call label additionally follows the
+SFrame {{RFC9605}} exporter interface.
 
 A parser or implementation that reuses a label across two roles is a bug
 and breaks the proof.
@@ -365,12 +373,36 @@ profile, and the constants are:
 Whichever comes first triggers a rekey. A receiver that has not replied
 for longer than the time bound still heals on its next message.
 
+## Healing triggers
+
+Healing has no interactive step. A rekey offer is the sender of the
+offer publishing a fresh hybrid KEM public key for the session (the
+same `Rekey` structure the key schedule defines), sealed as part of an
+ordinary message; the peer encapsulates a new secret to that key when
+it processes the message and sends the encapsulation back in its next
+message, whereupon both sides mix it into the chain key. The triggers
+are:
+
+1. **On send.** A client MUST attach a fresh rekey offer to every `k`-th
+   sealed message, where `k` is the rekey cadence of the bearer profile
+   (the `rekey cadence` field of the bearer capabilities).
+2. **On fetch.** A client MUST apply every pending rekey offer it
+   receives before it opens any later message in the same fetch.
+3. **On timer.** A client MUST send a rekey offer when the profile's
+   time bound expires, even if it has sent nothing.
+
+A peer that is offline when the offer is sent still heals: the offer
+waits in its mailbox and is answered on its next fetch, and the
+encapsulation reaches the offering side in the next message after
+that. No simultaneous liveness is required at any point.
+
 ## Healing bound
 
 PCS-1 is bounded: healing is claimed after `k` completed rekey rounds,
-where `k` is the rekey cadence of the profile. If the peer never
-answers, the session does not heal, and the property does not claim that
-it does. This is stated, not hidden.
+where a round completes when the encapsulation that answers an offer
+has been processed by the offering side. The only case that does not
+heal is a peer that never fetches again;
+the property does not claim that it does. This is stated, not hidden.
 
 ## Skipped keys
 
@@ -486,6 +518,8 @@ companion properties document holds the precise statements.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **The combiner is the load-bearing assumption.** CONF-2 holds only if the
 combiner above is a dual-PRF. Implementations MUST use it and MUST NOT
 substitute a simpler hash. Its input order is normative: `ss_ml`,
@@ -510,6 +544,8 @@ after use.
 
 # Privacy considerations
 
+This section follows {{RFC6973}}.
+
 The core holds no metadata beyond what the ratchet needs. The ratchet
 counter is per session and is not linkable across sessions. The intro key
 is public and is the only long-lived public value an account publishes
@@ -525,34 +561,18 @@ they are fixed by this document.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate 0.4.0. It implements the
+This section follows {{RFC7942}}.
+
+The reference implementation is the `pamp` crate 0.4.2. It implements the
 wire types in this document, the hybrid root and device keys, the X448 plus
 ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
 phrase encoding and derivation, the backup container, and the sealed body
 with its random nonce and per-message MAC. The client advances its chain,
 keeps a 64-counter skipped-key window, rejects a replay by counter and
-nonce, and mixes a rekey secret when healing is requested. It has no
-automatic healing trigger, and every property that depends on automatic
-healing remains "target". The `stillpost-client` 0.5.2 crate is the first
-consumer.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC5869}}: HKDF.
-- {{RFC7748}}: X448.
-- {{RFC8032}}: Ed448.
-- {{RFC8949}}: deterministic CBOR.
-- {{FIPS203}}, {{FIPS204}}: ML-KEM and ML-DSA.
-
-## Informative references
-
-- {{RFC9420}}, {{RFC9750}}: MLS, for the comparison of room profiles.
-- {{RFC10073}}: composite ML-DSA signatures.
-- {{RFC9605}}: SFrame.
-- {{I-D.irtf-cfrg-hybrid-kems}} and {{SP800-227}}: hybrid combiners.
+nonce, and mixes a rekey secret when healing is requested. The automatic healing
+triggers of Section 8 are not yet in the code, and every property that
+depends on them remains "target". The `stillpost-client` 0.5.2 crate is
+the first consumer.
 
 --- back
 
@@ -575,4 +595,4 @@ consumer.
 
 The normative schema is `cddl/crypto.cddl`, `cddl/identity.cddl` and
 `cddl/session.cddl` in the `pamp-spec` repository. The types in this
-document are the human-readable form; the CDDL wins on any disagreement.
+document are the human-readable form; the CDDL {{RFC8610}} wins on any disagreement.

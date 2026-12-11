@@ -10,7 +10,7 @@ workgroup: "Independent Submission"
 keyword:
   - messaging
   - post-quantum
-  - key-transparency
+  - key transparency
   - locator
 date: 2026-12-10
 author:
@@ -19,7 +19,6 @@ author:
     email: "raj@isworking.dev"
 normative:
   RFC8949:
-  RFC5869:
   RFC7748:
   RFC8032:
   FIPS203:
@@ -39,17 +38,18 @@ normative:
 informative:
   I-D.ietf-keytrans-protocol:
   I-D.ietf-keytrans-architecture:
-  RFC9420:
   RFC6973:
   RFC3552:
   RFC7942:
+  I-D.irtf-cfrg-hybrid-kems:
+  RFC8610:
 --- abstract
 
 This document defines the locator and the contact token of the Private
 Asynchronous Messaging Protocol (PAMP). The locator is the signed record
 that maps an account to its current devices, its two homes and its intro
 key. The contact token is the rotatable, unlinkable pointer that a
-person hands to another person. It also defines the key transparency log
+person hands to another person. It also defines the key.transparency log
 that lets a client detect that a locator was equivocated, and the DNS
 discovery records that let a client find a home from a domain. It carries
 the properties ID-1, ID-2 and META-4.
@@ -66,7 +66,7 @@ This document provides all three.
 
 The locator is the single source of truth for an account's reachability.
 It is signed by the root key, versioned by a monotone counter, and
-committed to a key transparency log. The contact token is a public,
+committed to a key.transparency log {{I-D.ietf-keytrans-architecture}}. The contact token is a public,
 rotatable value that resolves to an account through the locator without
 revealing the account identifier to anyone who holds the token. DNS
 discovery lets a domain advertise a home without the client having to
@@ -132,14 +132,14 @@ log operator, which stores the token-to-label index built when the record
 was published. The operator learns the token (a public value) and returns
 the label; it does not learn the account from the request, and the label
 is pseudorandom under the VRF (Section 5). The client then fetches the
-record by label and verifies it against the key transparency log before
+record by label and verifies it against the key.transparency log {{I-D.ietf-keytrans-protocol}} before
 it trusts the account identifier inside it.
 
 # Locator record
 
 ## Schema
 
-A locator record is a CBOR map with the following fields. The CDDL is in
+A locator record is a CBOR map with the following fields. The CDDL {{RFC8610}} is in
 `cddl/locator.cddl` in the `pamp-spec` repository and wins on any
 disagreement.
 
@@ -175,7 +175,7 @@ home-entry = {
 }
 ~~~
 
-`intro-key` is a map `{1: pk-x (56 bytes), 2: pk-ml (1568 bytes)}`, the
+`intro-key` is a map `{1: pk-x (56 bytes), 2: pk-ml (1568 bytes)}` — an X448 {{RFC7748}} key and an ML-KEM-1024 {{FIPS203}} key — the
 same encoding the identity document uses for a device KEM key. The KEM
 combiner is the one in the core document. Field 2 of the map form carried
 one-time prekeys: `{1: intro-kem-pk, 2: [1* one-time-kem]}`. The spool is
@@ -183,11 +183,11 @@ optional and may be empty.
 
 ## Signing
 
-The signature covers the deterministic CBOR encoding of a map that holds
+The signature covers the deterministic CBOR {{RFC8949}} encoding of a map that holds
 fields 1 through 7, 10 and `{11: signer}`. It does not cover field 8 (the
 signature itself) or field 9 (the KT proof): the proof is added by the log
 operator and is not part of the signed content. The signature algorithm
-is the hybrid ML-DSA-87 plus Ed448 of the core document.
+is the hybrid ML-DSA-87 {{FIPS204}} plus Ed448 {{RFC8032}} of the core document.
 
 A new locator and a locator that changes the root-signed roster are signed
 by the root key. A locator that only changes homes, intro key, contact
@@ -211,6 +211,40 @@ it has seen for that account. A stale or equal version is rejected with
 no further processing. This is what stops a home from serving an old
 record (ID-1).
 
+A new locator and a locator that changes the root-signed roster are
+signed by the root key; a locator that only rotates homes, intro key,
+contact tokens or the spool may be signed by a device (Section 3.2). A
+staged update (field 12 set) is signed the same way; what differs is
+when it takes effect, not who signed it.
+
+## Staged updates and the veto window
+
+There are no accounts, so a hostile locator update is the account
+takeover of this protocol. A locator record MAY carry field 12, an
+effective time in the future. A record whose effective time has not
+arrived is **staged**: homes MUST keep serving the current record until
+that time, and clients that observe a staged record MUST surface a
+"locator change pending" notice to the account's devices. The staged
+record enters the key.transparency log like any other, so contacts see
+it as an unverified addition under the usual warning rule.
+
+Any current device MAY veto a staged update by publishing a locator with
+a higher version and an effective time at or before the staged one. A
+veto wins because the version rule accepts only higher versions. A
+client that holds a live device MUST veto automatically when it sees a
+staged update it did not author. The veto window is 24 hours by default,
+which matches the locator refresh cadence; a root-signed roster policy
+MAY shorten it, including to zero for users who prefer convenience.
+
+The recovery phrase bypasses the window: it derives the root key, and a
+root-signed locator is effective immediately. This is the intended
+escape hatch, and it is safe because the root key exists nowhere except
+when derived from the phrase.
+
+The property is ID-3: a locator takeover requires the recovery phrase,
+or a staged update that survives its veto window with no live device
+objecting.
+
 ## Homes, exactly two
 
 An account has two homes in normal operation. Setup may start with one;
@@ -233,7 +267,7 @@ sees a list that does not match the roster rejects the record.
 
 The intro key is long-lived. Forward secrecy for the first message comes
 from the one-time prekey spool published alongside the locator: a list
-of hybrid KEM public keys, each usable once. The spool is refilled by the
+of hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} public keys, each usable once. The spool is refilled by the
 device when it is low. The relay reports the remaining count so the pool
 cannot starve silently. If the spool is empty, the sender uses the intro
 key alone and the first message has reduced forward secrecy; the client
@@ -351,10 +385,16 @@ key by the hybrid signature and to the roster by the device list it
 contains. A home cannot substitute a different device list without
 breaking the signature.
 
-ID-2 (key transparency detects equivocation): the combined tree, the
+ID-2 (key.transparency detects equivocation): the combined tree, the
 witness co-signing, the in-band gossip and the merge delay together
 ensure that a log operator that serves different records to different
 clients is detected within one gossip round.
+
+ID-3 (locator takeover is hard without the phrase): a locator update
+that a current device did not sign is either vetoed by a live device
+within the veto window or requires the recovery phrase. A staged update
+is visible to contacts through the key.transparency log before it takes
+effect.
 
 # DNS discovery
 
@@ -410,6 +450,8 @@ lets a home move endpoints without breaking existing clients.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **A stolen root key can replace the locator.** The merge delay limits
 the damage to a 24-hour window, and gossip detects the change, but the
 account MUST be recovered from the phrase. The protocol does not promise
@@ -431,6 +473,8 @@ pointers. Authentication comes from the pinned home key, not from DNS.
 A client that trusts DNS without pinning is broken.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **The contact graph is not disclosed.** A home sees mailbox tokens and
 envelope sizes. It does not see which account a token belongs to, which
@@ -454,42 +498,24 @@ This document asks for:
 
 - the `pamp:` URI scheme, for contact tokens, pairing codes and locator
   hints, as described in the architecture document;
-- the key-transparency head content type `kt-head` (value 17), used for
+- the key.transparency head content type `kt-head` (value 17), used for
   in-band gossip of tree heads;
-- a registry of PAMP key transparency log modes, with the combined-tree
+- a registry of PAMP key.transparency log modes, with the combined-tree
   mode as the initial entry;
 - the DNS TXT record formats above to be documented in the PAMP
   registry section.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate implements the locator, home-entry and proof types and
 their CBOR, and the `stillpost-client` crate builds and signs a locator
-record. The key transparency log, VRF labels, witnesses, gossip, the
+record. The key.transparency log, VRF labels, witnesses, gossip, the
 contact index, DNS discovery and the locator relay operations are not
 implemented; `pamp-relay` answers `not_found` for locator-get and
 locator-resolve and 501 for locator-publish. Those properties remain
 "target".
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC5869}}: HKDF.
-- {{RFC7748}}: X448.
-- {{RFC8032}}: Ed448.
-- {{FIPS203}}, {{FIPS204}}: ML-KEM and ML-DSA.
-
-## Informative references
-
-- {{I-D.ietf-keytrans-protocol}} and {{I-D.ietf-keytrans-architecture}}:
-  key transparency.
-- {{RFC9420}}: MLS, for the comparison of room membership hiding.
-- {{RFC6973}}: privacy considerations.
-- {{RFC3552}}: security considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

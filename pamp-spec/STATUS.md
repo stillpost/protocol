@@ -32,14 +32,14 @@ files are the source.
 
 ## CDDL modules
 
-All ten modules exist under `cddl/`: common, crypto, identity, locator,
-envelope, session, content, rooms, sync, relay. The audit changed
+All eleven modules exist under `cddl/`: common, crypto, identity, locator,
+envelope, session, content, rooms, sync, relay, search. The audit changed
 `content`, `envelope`, `crypto`, `identity`, `locator`, `relay`, `session`
 and `sync` to match the drafts:
 
 - `content.cddl`: withdraw (6), poll (7), vote (8), sticker (9),
   view-once (10), receipt (12), typing (13), read-state (14), call (15),
-  channel (16), kt-head (17); thread is a field.
+  channel (16), kt-head (17), sender-epoch-key (18); thread is a field.
 - `envelope.cddl`: `fetch-request` carries a capability and a cursor,
   `ack-request` is `{token, capability, seq}`, `deposit-ack` is
   `{seq, sig}`, `envelope-body` is the content document's `sealed-body`.
@@ -47,10 +47,12 @@ and `sync` to match the drafts:
   named as PAMP's, not X-Wing.
 - `identity.cddl`: the roster names its signer (field 5, field 6).
 - `locator.cddl`: roster (10) and signer (11) fields, TURN URL in the home
-  entry, a 32-byte VRF label in the log entry.
+  entry, a 32-byte VRF label in the log entry, and an optional staged
+  update effective time (12).
 - `relay.cddl`: push-subscribe (11) and the error code enum.
 - `session.cddl`: the ratchet key is a hybrid KEM public key, not 32 bytes.
 - `sync.cddl`: the backup container matches the devices document.
+- `search.cddl`: the device-local encrypted search index (new, 2026-12-11).
 
 ## Test vectors
 
@@ -71,6 +73,9 @@ and `sync` to match the drafts:
   after the audit.
 - Every document has at least one RFC 2119 keyword, so the BCP 14
   boilerplate is used.
+- `make validate` is clean as of 2026-12-11: the CDDL compiles as one
+  document and idnits reports no errors and no warnings across all
+  fourteen rendered drafts.
 
 ## Open
 
@@ -83,7 +88,9 @@ and `sync` to match the drafts:
   and the fill, and the client checks the MAC. The client keeps a
   skipped-key window, rejects replays and has a healing call. `pamp`
   0.4.2 is published on crates.io.
-- The relay binds a mailbox to one capability. It does not sign acks,
-  persist, run key transparency or send push wake-ups.
+- The relay binds a mailbox to one capability. Edition 1 of the spec
+  defines signed deposit acks and divergence receipts; the relay does not
+  sign acks yet, and it does not persist, run key transparency or send
+  push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.

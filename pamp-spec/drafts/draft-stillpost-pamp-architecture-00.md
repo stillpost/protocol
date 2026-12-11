@@ -54,6 +54,7 @@ informative:
     date: 2025-09
     seriesinfo:
       NIST: "SP 800-227"
+  RFC8610:
 --- abstract
 
 This document describes the architecture of the Private Asynchronous
@@ -138,7 +139,7 @@ P5. **Bytes are the interface.** The protocol is a bearer interface plus a
 profile per bearer, so a radio link and a file on a USB stick are first
 class, not an afterthought.
 
-P6. **One encoding.** Deterministic CBOR with normative CDDL. No second
+P6. **One encoding.** Deterministic CBOR {{RFC8949}} with normative CDDL {{RFC8610}}. No second
 parser family, no ASN.1, no JSON.
 
 P7. **Claims are artefacts.** A property is "proved" only when a
@@ -239,7 +240,7 @@ Its private half exists only when a user enters the recovery phrase, at
 setup, at recovery, or for a rare administrative action such as issuing a
 roster for a new device when no current device is available.
 
-A device has its own hybrid signature key pair and its own KEM keys. It
+A device has its own hybrid signature key pair (Ed448 {{RFC8032}} plus ML-DSA-87, composed as a composite signature {{RFC10073}}) and its own KEM keys (X448 {{RFC7748}} plus ML-KEM-1024). It
 acts for the account only while its roster entry is valid and its lease
 has not expired. A device never holds the root key.
 
@@ -293,7 +294,7 @@ commitment to the key bundle, a delivery capability and a single-use
 256-bit pre-shared secret (PSK). The key bundle itself travels over any
 bearer, because it is too large for a code. The PSK makes the first
 session post-quantum secure immediately, even over a link that cannot
-carry an ML-KEM ciphertext, and the hybrid rekey upgrades it in the
+carry an ML-KEM {{FIPS203}} ciphertext, and the hybrid rekey upgrades it in the
 background.
 
 The code is a secret. A camera at shoulder height reads it. The client
@@ -362,7 +363,7 @@ same bearer; this edition reserves a signature field but defines no
 signing key, so a signature is not required.
 
 A sender that holds no session fetches the locator, verifies it against
-the transparency log, checks the account identifier against the contact
+the transparency log {{I-D.ietf-keytrans-protocol}}, checks the account identifier against the contact
 token, and starts a session with the intro key. This is one round trip on
 a rich bearer and a slow exchange on a poor one; the document for each
 bearer states which is which.
@@ -377,11 +378,11 @@ delivery reports are optional and at-least-once.
 
 ## Rooms
 
-A room is an MLS group (see {{RFC9420}}) with the PAMP profile. The profile
+A room is an MLS group (see {{RFC9420}}, {{RFC9750}}) with the PAMP profile. The profile
 fixes a hybrid ciphersuite and a MAC-only application profile, and it
 hides membership from the DS. Because no registered MLS ciphersuite has
-both a hybrid KEM and a post-quantum signature at the 1024/87 level, PAMP
-registers a private-use ciphersuite and is deliberately not interoperable
+both a hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} and a post-quantum signature at the 1024/87 level, PAMP
+registers a private-use ciphersuite {{I-D.ietf-mls-pq-ciphersuites}} and is deliberately not interoperable
 with other MLS deployments.
 
 ## The MAC-only profile and its cost
@@ -498,7 +499,7 @@ document says so rather than implying otherwise.
 | CONF-1 | Message and attachment confidentiality | A1-A3, A5, A12 | Tamarin, CryptoVerif | `tamarin/core-confidentiality` |
 | CONF-2 | PQ confidentiality if either half holds | A10 | CryptoVerif, Tamarin with break oracle | `cryptoverif/hybrid-combiner` |
 | FS-1 | Forward secrecy | A6-A8 | Tamarin | `tamarin/ratchet-fs` |
-| PCS-1 | Healing after k rekey rounds | A8 | Tamarin, game | `tamarin/ratchet-pcs` |
+| PCS-1 | Healing after k rekey rounds, no live peer required | A8 | Tamarin, game | `tamarin/ratchet-pcs` |
 | AUTH-1 | In-session authenticity | A2-A4 | Tamarin, CryptoVerif | `tamarin/auth` |
 | AUTH-2 | Key-compromise impersonation resistance | A8 | Tamarin | `tamarin/auth` |
 | DENY-1 | 1:1 deniability | A4 | EasyCrypt game | `easycrypt/deniability` |
@@ -509,20 +510,25 @@ document says so rather than implying otherwise.
 | META-4 | Contact graph not disclosed | A3, A9 | Tamarin, model | `tamarin/metadata` |
 | ID-1 | Locator binds to root and roster | A3 | Tamarin | `tamarin/identity` |
 | ID-2 | Key transparency detects equivocation | A3 | Tamarin, log model | `tamarin/keytransparency` |
+| ID-3 | Locator takeover needs the phrase or survives the veto window | A3, A6 | Tamarin | `tamarin/identity` |
 | DEV-1 | Revoked device is cut off | A6, A7 | Tamarin | `tamarin/devices` |
-| DEV-2 | Root key absent from devices | A6, A8 | implementation invariant | `invariants/root_absent` |
+| DEV-2 | Root key absent from devices | A6, A8 | code invariant | `invariants/root_absent` |
 | DEV-3 | Expired lease removes authority | A6 | Tamarin | `tamarin/lease` |
 | SYNC-1 | Sync blob secrecy and rollback detection | A12, A3 | Tamarin | `tamarin/sync` |
+| SEARCH-1 | Search never leaves the device | A3, A8 | code invariant | `invariants/search_local` |
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
 | ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
-| CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame analysis, key-separation game | `calls/sframe-keys` |
+| CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame {{RFC9605}} analysis, key-separation game | `calls/sframe-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
+| ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
 | REPL-1 | Replay rejected without a clock | A2 | Tamarin | `tamarin/replay` |
 | AVAIL-1 | Delivery with two homes | A3 | state machine | `state/delivery` |
+| AVAIL-2 | Silent loss and ack equivocation are attributable to a home | A3 | state machine | `state/delivery` |
 | CENS-1 | Blocking resistance | A2, A11 | empirical | report |
 | IMPL-1 | Memory safety, constant time, fuzzing | A8 | CI evidence | CI |
 | IMPL-2 | Independent implementations agree | all | differential test | CI |
+| IMPL-3 | Reproducible builds with published attestations | A11, A8 | CI evidence | CI |
 
 The precise statements are in the companion catalogue file of the project
 and are reproduced in the core document for the properties it owns.
@@ -539,10 +545,12 @@ the protocol.
 
 **Hybrid means "secure if either half holds", not "twice as secure".** The
 combiner is a dual-PRF; the proof for CONF-2 depends on the combiner being
-an approved construction. A custom combiner voids the claim.
+an approved construction {{SP800-227}}. A custom combiner voids the claim.
 
 **The MAC-only room profile allows in-room forgery.** Section 8.2 states
-it, the room client shows it, and ROOM-1 is scoped accordingly.
+it, the room client shows it, and ROOM-1 is scoped accordingly. In
+bounded mode forgery is bounded by readership (ROOM-3): a member can
+forge only the epochs it can read.
 
 **A stolen unlocked device is lost.** No protocol fixes that. The
 compromised-revocation flow limits the damage forward and does not
@@ -561,7 +569,7 @@ disable verification for one user. Mitigations are reproducible builds, a
 pinned log configuration and published release transparency. This is an
 implementation property (IMPL-1), not a protocol one.
 
-**PQ signature sizes are large.** ML-DSA-87 signatures are 4627 bytes.
+**PQ signature sizes are large.** ML-DSA {{FIPS204}}-87 signatures are 4627 bytes.
 They appear only on records, never on chat messages, and the bearer
 profiles account for them.
 
@@ -613,6 +621,8 @@ It also requests:
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 Three artifacts exist. `pamp` 0.4.0 implements the wire types, hybrid root
 and device keys, the hybrid KEM, the key schedule, the recovery phrase, the
 backup container and the per-message MAC. `stillpost-client` 0.5.0 is a
@@ -620,75 +630,16 @@ PAMP-only client library with setup, join, recover, a local store, 1:1
 sealing and an HTTPS transport. `pamp-relay` is a Rust relay that serves five of the eleven
 relay operations from memory and proxies the legacy SPT/1 relay.
 
-The skipped-key ratchet window and healing, key transparency log, push
+The skipped-key ratchet window and healing, key.transparency {{I-D.ietf-keytrans-architecture}} log, push
 delivery, rooms, calls and the BLE, LoRa and envelope-file bindings are
 not implemented. No property row is proved; the catalogue below says
 "target" and the documents say so in the present tense only where they
 describe the design, not a result.
 
-# References
-
-## Normative references
-
-- {{RFC2119}} and {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{FIPS203}} and {{FIPS204}}: ML-KEM and ML-DSA.
-
-## Informative references
-
-- {{RFC3552}}, {{RFC6973}}, {{RFC7942}}: document structure.
-- {{RFC9420}} and {{RFC9750}}: MLS and its architecture.
-- {{RFC10073}}: composite ML-DSA signatures.
-- {{I-D.ietf-mls-pq-ciphersuites}}: ML-KEM and hybrid MLS suites.
-- {{I-D.ietf-keytrans-protocol}} and {{I-D.ietf-keytrans-architecture}}:
-  key transparency.
-- {{I-D.irtf-cfrg-hybrid-kems}} and {{SP800-227}}: hybrid combiners.
-- {{RFC9605}}: SFrame, used for calls.
-- {{RFC7748}} and {{RFC8032}}: X448 and Ed448.
-
-# Comparison with existing protocols
-
-A sourced comparison is maintained in the project's comparison matrix.
-This section states only what the comparison settles, with the primary
-sources named.
-
-Signal ships a post-quantum ratchet (SPQR, October 2025; required in
-libsignal from August 2026) and a key transparency system (Automatic Key
-Verification, August 2026), with published analyses (ProVerif,
-CryptoVerif, Tamarin, and a machine-code-level Lean proof). Apple's PQ3 is
-analysed in Tamarin (USENIX Security 2025). MLS has a published analysis
-lineage (RFC 9750, Section 8.7).
-
-PAMP therefore does not claim to be first with a post-quantum ratchet, a
-formal analysis or key transparency. It claims the rows where the others
-have a gap, each with an artifact: hidden room membership including size,
-sealed sender with hidden recipient sets, deniable rooms, four normative
-bearers of which two need no network, shaping on by default with a stated
-budget, and post-quantum authentication (Signal's PQ authentication is
-classical today; the MLS PQ suites that move authentication to ML-DSA are
-not deployed).
-
-# Open issues and research risks
-
-1. **The MAC-only room profile.** The proof must separate deniability from
-   in-room forgery. If it cannot, the signed profile becomes the default.
-2. **The private-use MLS ciphersuite.** It needs a stable code point and a
-   contribution to the MLS PQ suite work, or the profile pins an
-   unassigned value and accepts churn.
-3. **The COSE composite signature format.** No profile exists; PAMP
-   defines one and should propose it to LAMPS.
-4. **LoRa profiles.** The duty-cycle budget and the rekey cadence are
-   engineering estimates until measured on hardware.
-5. **Witness operation.** Who runs the witnesses, and how they are paid,
-   is an operations problem that the key transparency document must
-   answer before the log is public.
-
-# Change control
-
-PAMP/1.0 is published as a dated edition. There are no minor versions on
-the wire: a change is an erratum (no wire effect) or a new edition. The
-CDDL, the registries and the test vectors ship together, and a client
-states its edition in every handshake.
+The build is reproducible (IMPL-3): every crate and client pins its
+toolchain, and CI publishes an attestation tying a release artifact to
+a recorded build environment. A user or auditor can rebuild a released
+artifact and compare its hash against the published one.
 
 --- back
 

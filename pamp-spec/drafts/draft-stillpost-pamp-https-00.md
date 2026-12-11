@@ -39,7 +39,10 @@ one of four normative bearer bindings.
 
 # Introduction
 
-HTTPS is the rich bearer. It carries envelopes up to 1 MiB (size class
+The binding works over HTTP/1.1 {{RFC9112}} and HTTP/2 alike and uses no
+transport-specific feature beyond request and response bodies.
+
+HTTP {{RFC9110}}S is the rich bearer. It carries envelopes up to 1 MiB (size class
 6), supports resume, supports push wake-up through the web push API,
 rekeys every 32 messages and shapes traffic on by default. A client that has HTTPS and
 nothing else can do everything in the protocol except reach a peer that
@@ -80,8 +83,8 @@ the protocol.
 
 Every operation is a POST to `/pamp/v1/<op>`, where `<op>` is the
 operation name. The request body is a CBOR map whose keys are the field
-numbers from `cddl/relay.cddl`. The response body is a CBOR map. Both
-bodies are deterministic CBOR (RFC 8949 section 4.2).
+numbers from `cddl/relay.cddl` (CDDL {{RFC8610}}). The response body is a CBOR map. Both
+bodies are deterministic CBOR {{RFC8949}} (RFC 8949 section 4.2).
 
 | Operation | Path | Request fields | Response fields |
 |---|---|---|---|
@@ -153,17 +156,31 @@ proof check before using the record.
 
 # Push wake-up
 
-A home that supports push wake-up (capability bit 3) offers a
-subscription endpoint at `/pamp/v1/push-subscribe`. A client POSTs the
-device capability, the push endpoint and the subscription keys, and
-receives a wake-up token. The home sends a content-free wake-up when an
-envelope arrives; the client then fetches. The wake-up contains no
-sender, no size, no count and no timing beyond the fact that something
-arrived.
+A home that supports push (capability bit 3) offers a subscription
+endpoint at `/pamp/v1/push-subscribe`. A client POSTs the device
+capability, the push endpoint and the subscription keys, and receives a
+wake-up token. Two modes exist, chosen per device at subscription time:
 
-A home MUST NOT include any envelope data in a wake-up. A client that
-receives a wake-up with data MUST treat it as a protocol violation and
-log it.
+- **Wake-up (default).** The home sends a content-free wake-up when an
+  envelope arrives; the client then fetches. The wake-up contains no
+  sender, no size, no count and no timing beyond the fact that something
+  arrived. A home MUST NOT include any envelope data in a wake-up. A
+  client that receives a wake-up with data MUST treat it as a protocol
+  violation and log it.
+- **Sealed push (opt-in).** The home pushes the sealed envelope itself
+  as the push payload. The payload is opaque to the push provider: it
+  is the same sealed body the fetch would have returned, and no
+  provider key can open it. The client decrypts on arrival and MAY show
+  a notification only if the user opted in to visible notifications. A
+  home MUST NOT send a sealed push for an envelope whose size class
+  exceeds the provider's payload cap; it falls back to a wake-up for
+  those. Sealed push exists for latency and for homes that are briefly
+  unreachable; it never replaces the fetch, and a client MUST still
+  reconcile its state with a fetch.
+
+Both modes are content-free from the provider's point of view: the
+provider stores and forwards opaque bytes and learns nothing about
+sender, recipient or content.
 
 # Errors
 
@@ -233,6 +250,8 @@ that hits a limit receives 429 and backs off. A client MUST NOT retry a
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **The binding adds no security.** HTTPS provides confidentiality and
 integrity in transit, but the envelopes are already sealed. A home that
 breaks TLS still cannot read the content. The binding's job is to move
@@ -249,6 +268,8 @@ from being stored, but the replay still costs a round trip and a log
 entry. Disabling 0-RTT removes the temptation.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **The path reveals the operation.** A proxy or observer sees that a
 deposit happened, and to which home, but not the content or the recipient
@@ -271,6 +292,8 @@ This document asks for:
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The binding is implemented in `stillpost-client` 0.5.0 (`HttpTransport`)
 and exercised against `pamp-relay`. deposit, fetch, ack, prekey-count and
 mailbox-delete work. locator-get, locator-resolve, locator-publish and
@@ -278,23 +301,6 @@ push-subscribe are declared and return an error until the relay grows
 them. The transport does not send an ALPN value; the relay is reached over
 HTTP in development and behind a TLS proxy in deployment. ETag locators
 and 304 replies are not implemented.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC9110}}: HTTP semantics.
-- {{RFC9112}}: HTTP/1.1 (message framing).
-- {{RFC9457}}: problem details.
-- {{RFC8610}}: CDDL.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

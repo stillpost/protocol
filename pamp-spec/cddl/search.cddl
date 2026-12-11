@@ -1,0 +1,25 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: device-local encrypted search index.
+;
+; This index never leaves the device. It is defined here so that a
+; backup restore rebuilds it deterministically.
+
+search-index = {
+  1 => uint,                 ; format version (1)
+  2 => search-conversations,
+}
+
+search-conversations = [* search-conversation]
+
+search-conversation = {
+  1 => bytes .size 16,       ; conversation id, HMAC-masked
+  2 => [* search-posting],
+}
+
+search-posting = {
+  1 => bytes .size 16,       ; token, HMAC of the normalised text
+  2 => uint,                 ; message counter
+}
+
+; The whole index is stored AEAD-encrypted under the device index key;
+; the ciphertext envelope is the vault's, not this module's.

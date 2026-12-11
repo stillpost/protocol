@@ -41,7 +41,7 @@ device ever touching the internet.
 
 The binding is delay-tolerant: a device that is not in range stores the
 envelope and delivers it when the peer appears. It is also the bearer
-that makes the "no network" property of PAMP real rather than theoretical.
+that makes the "no network" property of PAMP real rather than theoretical. Envelopes cross this bearer exactly as the core document defines them: deterministic CBOR {{RFC8949}}, framed to the profile byte budget.
 
 ## Requirements language
 
@@ -144,6 +144,8 @@ and AUTH-1 from the core document.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **BLE is observable.** Anyone in radio range can see that two devices
 are talking and can count packets. The envelopes are sealed, so content
 is safe, but the existence and timing of the conversation are visible.
@@ -155,6 +157,8 @@ strongest pairing guarantee in the protocol and the user should be told
 so.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Minimisation.** The advertisement carries a hint derived from the
 mailbox token, not the token and not the account. A scanner learns that
@@ -169,25 +173,14 @@ documented in the PAMP registry.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate implements the 182-byte fragmentation and its
 reassembly. The GATT service, the advertisement and the rendezvous hint
 above are design, not a tested artifact. The binding is listed as
 normative for edition 0, but a client that does not implement it is still
 conformant for the bearers it does implement; the conformance suite has no
 BLE vector yet.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

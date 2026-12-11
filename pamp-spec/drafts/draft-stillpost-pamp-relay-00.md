@@ -26,6 +26,15 @@ informative:
   RFC6973:
   RFC7942:
   RFC9420:
+  FIPS204:
+    title: "Module-Lattice-Based Digital Signature Standard"
+    author:
+      - org: NIST
+    date: 2024-08
+    seriesinfo:
+      FIPS: "204"
+  I-D.ietf-keytrans-architecture:
+  RFC9110:
 --- abstract
 
 This document defines the relay protocol of the Private Asynchronous
@@ -44,7 +53,7 @@ A PAMP relay is a home. It holds a mailbox token, a sealed envelope and
 a size. It holds no account, no handle, no contact list, no group and no
 key. Its job is to store bytes that it cannot read and to serve them to
 the party that can. The protocol above the relay sees only a queue of
-frames of bounded size.
+frames of bounded size. The model is deliberately unlike group-delivery designs such as MLS {{RFC9420}}, where the delivery service sees membership; a PAMP home sees none.
 
 The relay protocol is deliberately small. It has eleven operations, one
 of which is a capability issue, one of which is a revocation and one of
@@ -111,12 +120,12 @@ sender to restart the deposit.
 
 A bearer error is one of: `too_large`, `unavailable`, `timeout`,
 `auth_failed`, `refused`, `interrupted`. The relay maps these to the
-appropriate HTTP status or problem detail at the binding layer.
+appropriate HTTP {{RFC9110}} status or problem detail at the binding layer.
 
 # Relay operations
 
 The relay has eleven operations. They are identified by small integers
-in the CDDL and by paths in the HTTPS binding.
+in the CDDL {{RFC8610}} and by paths in the HTTPS binding.
 
 ~~~
 relay-op = &(
@@ -144,10 +153,49 @@ stores the envelope under the token and returns an acknowledgement with
 the assigned sequence number. A deposit without a valid capability is
 refused. A deposit whose size class does not match the bytes is refused.
 
-An acknowledgement is a CBOR map `{1: seq, 2: sig}`. This edition defines
-`seq` and leaves `sig` as an empty byte string: no deposit-signing key is
-defined yet, and a client MUST accept an empty `sig` from an edition-0
-home. A future edition may fill it without changing the field number.
+An acknowledgement is a CBOR map `{1: seq, 2: sig}`. From edition 1 the
+home signs it: `sig` is the home's composite signature (the ML-DSA {{FIPS204}}-87
+plus Ed448 suite of the core document) over the deterministic CBOR {{RFC8949}}
+encoding of
+
+~~~
+{ 1: "pamp/ack/1",
+  2: seq,
+  3: envelope-hash,        ; SHA-512 of sealed envelope, cut to 32
+  4: home-id,              ; SHA-512 of the home public key, cut to 32
+  5: time-bucket }         ; the home's current time bucket
+~~~
+
+The home's signing key is stable, published in its descriptor, and
+anchored in the key.transparency {{I-D.ietf-keytrans-architecture}} log. A client MUST verify the signature
+against the key it pinned for that home and MUST treat a mismatch as a
+pin break (loud refusal). The ack reveals nothing but the sequence
+number, the envelope hash, the home and the time bucket; it carries no
+mailbox token, no sender and no recipient. A client MUST accept an empty
+`sig` from an edition-0 home.
+
+## Divergence receipts
+
+Two homes turn redundancy into accountability. A signed deposit
+acknowledgement is a receipt. A client that keeps the receipts it
+receives can attribute a silent loss:
+
+- **Loss attribution.** If a client holds a valid receipt from home H
+  for sequence `s` under mailbox epoch `e`, and a later fetch from H
+  returns a cursor that skips `s`, then H lost an envelope it had
+  acknowledged. The pair (receipt, absent sequence) is evidence against
+  H and against nothing else.
+- **Equivocation.** A home MUST NOT sign two receipts with the same
+  mailbox epoch and sequence number but different envelope hashes. A
+  client that holds two such receipts holds equivocation evidence; it
+  MUST treat the home's key as broken and MUST refuse that home (loud
+  refusal) until the key is replaced through the key.transparency log.
+
+Receipts are comparable out of band: two clients that compare receipts
+learn only the sequence numbers, hashes, homes and time buckets in them.
+A home that loses state (the reference relay is in-memory today) cannot
+forge a receipt it did not sign, and an attacker without the home key
+cannot produce one.
 
 A home treats an envelope as a duplicate when the whole envelope body is
 byte-identical to an envelope it already holds under the same token. It
@@ -351,11 +399,14 @@ makes the deviation visible.
 | META-1 | Sealed sender | target |
 | META-3 | Shaping bucket independence | target |
 | AVAIL-1 | Delivery with two homes | target |
+| AVAIL-2 | Silent loss and ack equivocation are attributable to a home | target |
 | REPL-1 | Replay rejected without a clock | target |
 
 "target" means the statement exists and the artifact does not.
 
 # Security considerations
+
+This section follows {{RFC3552}}.
 
 **A home can drop, delay or reorder.** The protocol is built for this.
 A dropped envelope is retried by the sender; a delayed one arrives late
@@ -384,6 +435,8 @@ message whose counter is not greater than the highest accepted, and the
 nonce cache rejects a seen nonce. No wall clock is involved (REPL-1).
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Minimisation.** A home holds a token, a ciphertext and a bucket. No
 profile, no contact, no group, no key. This is the minimisation
@@ -416,30 +469,16 @@ This document asks for:
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The reference relay is `pamp-relay` (Rust). It serves deposit, fetch,
 ack, prekey-count and mailbox-delete from an in-memory store, with the
 shape of this document. It binds a mailbox to the first
 capability it sees. It does not yet sign acknowledgements, implement the
-locator or key transparency operations, send push wake-ups, or persist. It proxies the
+locator or key.transparency operations, send push wake-ups, or persist. It proxies the
 legacy SPT/1 and SPT/1.1 relay at `/v1`, including the WebSocket stream,
 so old clients keep working while PAMP is built. The `pamp` crate holds
 the shared wire types.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC9457}}: problem details.
-- {{RFC8610}}: CDDL.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
-- {{RFC9420}}: MLS, for the comparison of delivery services.
 
 --- back
 

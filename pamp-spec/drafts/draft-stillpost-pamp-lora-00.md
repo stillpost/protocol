@@ -22,6 +22,14 @@ informative:
   RFC3552:
   RFC6973:
   RFC7942:
+  FIPS203:
+    title: "Module-Lattice-Based Key-Encapsulation Mechanism Standard"
+    author:
+      - org: NIST
+    date: 2024-08
+    seriesinfo:
+      FIPS: "203"
+  RFC7748:
 --- abstract
 
 This document defines the LoRa binding of the Private Asynchronous
@@ -39,13 +47,13 @@ LoRa reaches where nothing else does: a field, a valley, a ship at sea.
 It does so at 50 bytes per packet and a duty cycle measured in
 percent. PAMP does not pretend otherwise. It puts LoRa last in the
 bearer list, gives it the smallest envelopes and the sparsest rekey, and
-refuses to carry a first contact over it, because an ML-KEM-1024
+refuses to carry a first contact over it, because an ML-KEM-1024 {{FIPS203}}
 ciphertext is 1568 bytes and a single introduction would consume dozens
 of packets and most of a duty cycle.
 
 A LoRa link is useful for short messages between devices that already
 share a session. It is not useful for onboarding, for history and for
-attachments.
+attachments. The envelope itself is deterministic CBOR {{RFC8949}}, carried in the profile's packet frames.
 
 ## Requirements language
 
@@ -107,7 +115,7 @@ protocol.
 # No first contact
 
 LoRa carries no first contact. An ML-KEM-1024 ciphertext is 1568 bytes,
-an X448 ephemeral key is 56 bytes and the ratchet header is tens of bytes
+an X448 {{RFC7748}} ephemeral key is 56 bytes and the ratchet header is tens of bytes
 more. A single introduction would consume dozens of packets and most of a
 duty cycle, and it would still need a reply. The protocol refuses to
 attempt it.
@@ -148,6 +156,8 @@ and AUTH-1 from the core document.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **LoRa is broadcast.** Anyone with a receiver in range can hear the
 packets. The envelopes are sealed, so content is safe, but the existence
 of traffic, its timing and its size are visible to a local observer.
@@ -159,6 +169,8 @@ without re-pairing keeps the old address. This is a usability limit, not
 a security one.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Minimisation.** A LoRa packet carries a fragment of a sealed envelope.
 No sender, no recipient, no content. The fragment header carries a
@@ -172,24 +184,13 @@ PAMP registry. No new registry is requested.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate implements the fragment map, the frame-size check and
 reassembly. No radio binding is implemented and no hardware has been
 tested; the duty-cycle rules and size classes above are design. A client
 that does not implement LoRa is conformant for the bearers it does
 implement.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

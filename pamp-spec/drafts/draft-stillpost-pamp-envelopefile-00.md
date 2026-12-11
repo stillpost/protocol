@@ -61,8 +61,8 @@ any message larger than the largest size class (1 MiB).
 
 # File format
 
-An envelope file is deterministic CBOR. Its media type is
-`application/pamp-envelope`. The file extension is `.pamp`. The structure
+An envelope file is deterministic CBOR {{RFC8949}}. Its media type is
+`application/pamp-envelope`, a MIME type in the sense of {{RFC2046}}. The file extension is `.pamp`. The structure
 is:
 
 ~~~
@@ -144,6 +144,8 @@ carries are the same envelopes.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **The carrier sees the file.** A USB stick can be read by anyone who holds
 it. The envelopes are sealed, so content is safe, but the existence of
 the file, its size class and its timing are visible. A user who needs
@@ -155,6 +157,8 @@ device. A file with an empty field 3 is valid, and a reader must not treat
 it as authenticated beyond its entries.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Minimisation.** The file carries tokens, size classes, time classes and
 sealed bodies. No sender, no recipient, no content. The file-level MAC
@@ -168,24 +172,12 @@ the file extension `.pamp`.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate implements the envelope-file and entry types, including
 the per-entry nonce and the signature field. `stillpost-client` can write
 and read an envelope file. Signing the file and padding each entry to its
 size class are not implemented.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC2046}}: media types.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

@@ -41,6 +41,9 @@ informative:
   RFC3552:
   RFC6973:
   RFC7942:
+  I-D.irtf-cfrg-hybrid-kems:
+  RFC7748:
+  RFC8032:
 --- abstract
 
 This document defines rooms and channels in the Private Asynchronous
@@ -58,7 +61,7 @@ A 1:1 conversation in PAMP is a ratchet. A room is a group, and groups
 need a different tool. PAMP uses MLS ({{RFC9420}}) for rooms, with a
 profile that fixes the ciphersuite, the application protection level and
 the delivery-service contract. The profile is not interoperable with
-other MLS deployments, and this document says so rather than implying
+other MLS {{RFC9420}} deployments, and this document says so rather than implying
 otherwise.
 
 The largest design decision in this document is the MAC-only application
@@ -66,6 +69,9 @@ profile. It replaces the per-message signature that standard MLS uses
 with a MAC under a group key, which gives deniability at the cost of
 in-room forgery. The trade-off is stated in Section 4 and the property
 catalogue scopes ROOM-1 accordingly.
+
+Messages inside a room are ordinary PAMP content items: deterministic
+CBOR {{RFC8949}}, sealed under the room's epoch protection.
 
 ## Requirements language
 
@@ -90,24 +96,24 @@ catalogue scopes ROOM-1 accordingly.
 
 PAMP registers a private-use MLS ciphersuite. It combines:
 
-- a hybrid KEM for key agreement: X448 plus ML-KEM-1024, with the dual-PRF
+- a hybrid KEM for key agreement: X448 {{RFC7748}} plus ML-KEM-1024 {{FIPS203}}, with the dual-PRF
   combiner of the core document but the label `pamp/room/1` in place of
   `pamp/intro/1`, so a room secret and an intro secret cannot collide;
-- a hybrid signature for authentication: Ed448 plus ML-DSA-87, combined
+- a hybrid signature for authentication: Ed448 {{RFC8032}} plus ML-DSA-87 {{FIPS204}}, combined
   as a composite signature under the PAMP COSE profile;
 - AES-256-GCM or ChaCha20-Poly1305 for the AEAD, chosen at room
   creation and fixed for the room's life.
 
-No registered MLS ciphersuite has both a hybrid KEM and a post-quantum
+No registered MLS ciphersuite has both a hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} and a post-quantum
 signature at the 1024/87 level. PAMP is therefore deliberately not
 interoperable with other MLS deployments. The code point is in the
 private-use range and is stable within an edition.
 
 ## Key schedule
 
-The MLS key schedule is used as specified in {{RFC9420}}, with the PAMP
+The MLS key schedule is used as specified in, with the PAMP
 ciphersuite's hash (SHA-512) and the exporter label `pamp/room/1` for
-any key exported from a room (for example, an SFrame key for calls).
+any key exported from a room (for example, an SFrame {{RFC9605}} key for calls).
 
 ## Application protection
 
@@ -222,13 +228,17 @@ signed them) and ordering (the sequence numbers), not confidentiality.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **The DS can withhold commits.** A member that does not receive a commit
 within the room's timeout asks a peer for it. A DS that withholds
 selectively is detected. A DS that withholds from everyone is a
 denial of service, which is out of scope.
 
 **The MAC-only profile allows in-room forgery.** Section 4 states it. The
-client shows it. ROOM-1 is scoped accordingly.
+client shows it. ROOM-1 is scoped accordingly. In bounded mode the
+forgery is bounded by readership (ROOM-3): a member can forge only what
+it can read.
 
 **A member can be removed.** Removal is an MLS commit. The removed member
 loses the group key and cannot read new messages. It keeps what it
@@ -236,11 +246,15 @@ already has. The DS learns that a removal happened (an epoch advanced)
 but not who was removed.
 
 **A compromised member is a compromised room.** A member holds the group
-key and can forge messages under the MAC-only profile. The only remedy
+key and can forge messages under the MAC-only profile in collective
+mode; in bounded mode it can forge the epochs it can read. The only
+remedy
 is removal and rekey. The protocol does not promise to detect a
 compromised member on its own.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Hidden membership.** The DS sees a room identifier, an epoch and opaque
 commits. It does not see members, count, or content. The property is
@@ -253,36 +267,20 @@ to the same room.
 
 # IANA considerations
 
-This document asks for a private-use MLS ciphersuite code point in the
+This document asks for a private-use MLS ciphersuite code point {{I-D.ietf-mls-pq-ciphersuites}}, following MLS {{RFC9420}} and its extensions {{RFC9750}}, in the
 MLS registry, as described in Section 3.1, and for the channel post
 content type (value 16) to be registered in the PAMP Content Types
 registry.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate defines the room create, commit and channel post types
 and their CBOR. No MLS stack, private-use ciphersuite, DS, candidate list
 or channel feed is implemented. `stillpost-client` stores room objects but
 cannot create or run a room. ROOM-1, ROOM-2, META-2 and DENY-2 remain
 "target", and META-2 is scoped to membership as Section 6 says.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC9420}}: MLS.
-- {{RFC9750}}: MLS architecture.
-- {{FIPS203}}, {{FIPS204}}: ML-KEM and ML-DSA.
-
-## Informative references
-
-- {{I-D.ietf-mls-pq-ciphersuites}}: MLS PQ suites.
-- {{RFC9605}}: SFrame, used for calls.
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

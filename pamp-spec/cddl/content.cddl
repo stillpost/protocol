@@ -26,6 +26,7 @@ content-type = &(
   call-control: 15,
   channel-post: 16,
   kt-head: 17,
+  sender-epoch-key: 18,
 )
 
 text-payload = {
@@ -98,4 +99,13 @@ call-control = {
 kt-head = {
   1 => uint,                 ; tree size
   2 => bytes .size 32,       ; root hash
+}
+
+; Published by a sender inside a room once per epoch (rooms document).
+; Carries the MAC key that authenticates only this sender's messages in
+; this epoch. Sealed under the collective epoch protection like any
+; other content item.
+sender-epoch-key = {
+  1 => bytes .size 32,       ; the sender's MAC key for this epoch
+  2 => uint,                 ; epoch id it applies to
 }

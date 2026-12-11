@@ -13,6 +13,8 @@ locator-record = {
   9 => kt-proof,             ; key transparency proof
   10 => roster,              ; the roster this record answers to
   11 => locator-signer,      ; who signed field 8
+  ? 12 => unix-seconds,      ; staged update: effective at this time
+                             ; (absent = effective immediately)
 }
 
 locator-signer = {

@@ -41,7 +41,7 @@ A call is a real-time conversation. PAMP does not define a new media
 protection scheme; it uses SFrame ({{RFC9605}}), which is designed for
 exactly this and is already deployed. What PAMP defines is how the SFrame
 key is derived from the messaging state, how signalling works, and how a
-call relates to the room or 1:1 conversation it happens in.
+call relates to the room or 1:1 conversation it happens in. Signalling payloads are deterministic CBOR {{RFC8949}}, like every PAMP message.
 
 A call is optional. A client that does not support calls can still
 message. A call that fails falls back to messages, not to silence.
@@ -79,7 +79,7 @@ chain key at the moment the offer is sent.
 
 ## Room calls
 
-A room call derives its SFrame key from the MLS epoch. The exporter is
+A room call derives its SFrame key from the MLS {{RFC9420}} epoch. The exporter is
 the MLS exporter ({{RFC9420}}) with the label `pamp/call/1` and a
 context of the room identifier. The key is fixed for the epoch in which
 the call starts. A commit that advances the epoch requires a new call
@@ -160,6 +160,8 @@ exporter from the message ratchet.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **SFrame is the protection.** The protocol does not add its own media
 protection. If SFrame is broken, media is broken. PAMP relies on
 {{RFC9605}} and its analyses.
@@ -174,6 +176,8 @@ content. A user who wants to hide endpoints uses onion routing at the
 transport layer.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Call metadata is minimal.** The home sees message flow, not call flow.
 The size and timing of signalling messages are shaped like any other
@@ -190,25 +194,12 @@ exporter labels above to be documented.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `stillpost-client` crate implements SFrame media protection, a WebRTC
 call leg and the SFrame test vectors from RFC 9605. The signalling type,
 the 1:1 exporter labels, key rotation and TURN discovery are not
 implemented, and no room call exists. CALL-1 remains "target".
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC9605}}: SFrame.
-- {{RFC9420}}: MLS.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

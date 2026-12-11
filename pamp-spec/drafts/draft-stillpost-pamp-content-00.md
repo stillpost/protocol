@@ -83,11 +83,11 @@ content = {
 ~~~
 
 `content-type` is a small integer registered in the PAMP Content Types
-registry. The payload is deterministic CBOR matching the schema for that
+registry. The payload is deterministic CBOR {{RFC8949}} matching the schema for that
 type. A reference to an earlier message is its ratchet counter, carried in
 field 5; the protocol defines no separate message hash.
 
-`sealed-body` and `envelope-body` in `cddl/envelope.cddl` are the same
+`sealed-body` and `envelope-body` in `cddl/envelope.cddl` (CDDL {{RFC8610}}) are the same
 map. Field 5 carries random padding bytes so that the plaintext length
 matches the size class.
 
@@ -297,6 +297,8 @@ metadata visible inside the sealed body.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **Content types are inside the seal.** A home cannot tell what a message
 is. The content type is in the sealed body, not in the envelope header.
 
@@ -313,6 +315,8 @@ copy or forward before the TTL expires. The TTL bounds exposure; it does
 not prevent capture.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Typing and read state are sealed.** They travel inside the encrypted
 session and never reach the relay. A home learns nothing about who is
@@ -346,25 +350,13 @@ with the types above, with the following initial contents:
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate carries the generic content map and the attachment,
 poll and view-once payload types. `stillpost-client` sends text, reaction,
 reply, edit and withdraw. Typing, read state, receipts, stickers, polls
 and votes are defined here but not implemented, and the proof models do
 not consume them yet.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC8610}}: CDDL.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

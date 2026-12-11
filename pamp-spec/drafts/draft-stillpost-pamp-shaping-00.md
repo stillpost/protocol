@@ -38,7 +38,7 @@ Metadata is designed, not leaked. PAMP does not try to remove traffic
 analysis; it bounds it. Every envelope is filled to a size bucket and
 scheduled in a time bucket, so that a single message's content, length
 and urgency do not leak through the wire. The shaping profile decides the
-buckets, and the profile is chosen per account and per bearer.
+buckets, and the profile is chosen per account and per bearer. The unit being shaped is the core document's envelope: deterministic CBOR {{RFC8949}}, filled to the bucket boundary.
 
 Censorship resistance is a separate concern. Shaping makes traffic look
 uniform; transports make it hard to block. PAMP builds in onion routing,
@@ -191,6 +191,8 @@ The report provides the numbers. Neither is a guarantee.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **Shaping is bounded, not removed.** A global observer still counts
 packets and correlates links. The bucket tables make individual messages
 indistinguishable within a bucket; they do not make the traffic invisible.
@@ -204,6 +206,8 @@ ends of a circuit can correlate traffic. PAMP does not claim anonymity
 against such an adversary.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 **Minimisation at the transport.** A transport carries bytes. It does
 not need to know what they are. A transport that inspects content is
@@ -220,24 +224,13 @@ in the PAMP registry. No new registry is requested.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 Size and time classes exist as envelope fields in `pamp` and in the
 `pamp-relay` store. No client pads to a bucket or delays to a time class
 yet, the relay does not honour `time_class`, and the bucket-independence
 test does not exist. META-3 remains "target". Transports and onion routing
 are not implemented.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

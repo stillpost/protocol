@@ -24,6 +24,7 @@ informative:
   RFC3552:
   RFC6973:
   RFC7942:
+  RFC8610:
 --- abstract
 
 This document defines device management, backup and migration in the
@@ -178,7 +179,7 @@ backup-container = {
 The key is the 32-byte output of Argon2id over the 24-word phrase (UTF-8,
 NFKD) and the salt, with m = 64 MiB, t = 3, p = 1. These parameters are
 part of edition 0 and MUST NOT change within it. The payload is
-deterministic CBOR. A backup is portable: it can be stored on paper, on
+deterministic CBOR {{RFC8949}}. A backup is portable: it can be stored on paper, on
 a stick, or in a cloud the user trusts. A backup is useless without the
 phrase, and the phrase alone does not need a backup.
 
@@ -234,6 +235,33 @@ The importer brings across the contact list, the conversation list and
 the message history that the user selects. It does not bring across keys,
 sessions or device state. Every session is re-established under PAMP.
 
+# Encrypted search
+
+Search is local. A client builds a search index over the messages it
+holds, encrypts it at rest, and never sends any part of it anywhere:
+not to a home, not into the sync blob, not to another device. A search
+query is a local computation. This is deliberate: a searchable index on
+a server would be a metadata channel that no shaping profile can close,
+so the protocol does not create one.
+
+The index format is normative CDDL {{RFC8610}} (`cddl/search.cddl` in the
+`pamp-spec` repository) so that a backup restore can rebuild or carry
+an index deterministically:
+
+- The index key is `HKDF {{RFC5869}}(device-key, "pamp/search-index/1")`. Each
+  conversation gets a subkey derived from the index key and the
+  conversation identifier.
+- A token is the UTF-8 text normalised with NFKC and lowercased, then
+  HMAC-SHA-512 with the conversation subkey, cut to 16 bytes. Postings
+  store the message counter only, never the text.
+- Postings are AEAD-encrypted under the index key. The index lives in
+  the device vault with the rest of the vault state.
+
+The property is SEARCH-1: no query, token or index byte leaves the
+device. It is checked as an implementation invariant, in the spirit of
+DEV-2, because it is a property of where the code sends bytes, not of
+the cryptography.
+
 # Properties carried by this document
 
 | ID | Property | Status in this draft |
@@ -242,10 +270,13 @@ sessions or device state. Every session is re-established under PAMP.
 | DEV-2 | Root key absent from devices | target |
 | DEV-3 | Expired lease removes authority | target |
 | SYNC-1 | Sync blob secrecy and rollback detection | target |
+| SEARCH-1 | Search never leaves the device | target |
 
 "target" means the statement exists and the artifact does not.
 
 # Security considerations
+
+This section follows {{RFC3552}}.
 
 **The recovery phrase is a single point of failure.** It is also the only
 way back from a lost device. Clients must explain this and must not store
@@ -266,6 +297,8 @@ client must warn before it starts.
 
 # Privacy considerations
 
+This section follows {{RFC6973}}.
+
 **The sync blob is opaque to the home.** It is stored as an envelope and
 the home cannot read it. The home sees the token, the size and the time,
 as with any envelope.
@@ -281,6 +314,8 @@ statement to be documented in the PAMP registry.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 The `pamp` crate implements phrase encoding and derivation, the backup
 container, and the roster, revocation and succession types. The
 `stillpost-client` crate implements setup, join and recover, and asserts
@@ -288,20 +323,6 @@ that the root seed is not written to the device store. Leases, renewal,
 sync blobs, the sync-key rotation record and remote wipe are not
 implemented. The root-is-absent invariant is tested; the other properties
 in this document remain "target".
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-- {{RFC8949}}: deterministic CBOR.
-- {{RFC5869}}: HKDF.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 

@@ -107,6 +107,8 @@ does not correct perspective tilt; the code must be scanned flat.
 
 # Security considerations
 
+This section follows {{RFC3552}}.
+
 **The code is a secret.** It carries a PSK and a capability. A
 photograph of it is a compromise of the pairing. The client warns before
 showing one.
@@ -117,6 +119,8 @@ intercepted does not reveal the bundle; it does reveal the PSK and the
 deposit capability, which is why the code is a secret and rotates on use.
 
 # Privacy considerations
+
+This section follows {{RFC6973}}.
 
 The code carries no account identifier, only a commitment. A scanner
 learns nothing about the account until it fetches the bundle and verifies
@@ -129,20 +133,10 @@ choice, not a protocol value.
 
 # Implementation status
 
+This section follows {{RFC7942}}.
+
 A reference implementation exists in the `stillcode` crate. It is not
 part of PAMP and is not required for conformance.
-
-# References
-
-## Normative references
-
-- {{RFC2119}}, {{RFC8174}}: requirement language.
-
-## Informative references
-
-- {{RFC3552}}: security considerations.
-- {{RFC6973}}: privacy considerations.
-- {{RFC7942}}: implementation status.
 
 --- back
 
