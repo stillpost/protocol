@@ -153,8 +153,8 @@ stores the envelope under the token and returns an acknowledgement with
 the assigned sequence number. A deposit without a valid capability is
 refused. A deposit whose size class does not match the bytes is refused.
 
-An acknowledgement is a CBOR map `{1: seq, 2: sig}`. From edition 1 the
-home signs it: `sig` is the home's composite signature (the ML-DSA {{FIPS204}}-87
+An acknowledgement is a CBOR map `{1: seq, 2: sig}`. A home with a
+published signing key signs it: `sig` is the home's composite signature (the ML-DSA {{FIPS204}}-87
 plus Ed448 suite of the core document) over the deterministic CBOR {{RFC8949}}
 encoding of
 
@@ -166,13 +166,22 @@ encoding of
   5: time-bucket }         ; the home's current time bucket
 ~~~
 
-The home's signing key is stable, published in its descriptor, and
-anchored in the key.transparency {{I-D.ietf-keytrans-architecture}} log. A client MUST verify the signature
+The envelope hash is SHA-512 over the sealed envelope bytes of the
+deposit, cut to 32. `home-id` is SHA-512 over the home's canonical
+public key encoding, cut to 32. The time bucket is Unix time divided by
+60, so a receipt pins the minute of deposit and nothing finer.
+
+The home's signing key is stable, published at `GET /pamp/v1/home-key`
+(the body is the canonical public key encoding), and anchored in the
+key.transparency {{I-D.ietf-keytrans-architecture}} log. A client pins the key the first time it verifies
+an ack and treats a later change as a pin break. A client MUST verify
+the signature
 against the key it pinned for that home and MUST treat a mismatch as a
 pin break (loud refusal). The ack reveals nothing but the sequence
 number, the envelope hash, the home and the time bucket; it carries no
-mailbox token, no sender and no recipient. A client MUST accept an empty
-`sig` from an edition-0 home.
+mailbox token, no sender and no recipient. A home without a published
+signing key leaves `sig` empty, and a client MUST accept an empty
+`sig`.
 
 ## Divergence receipts
 

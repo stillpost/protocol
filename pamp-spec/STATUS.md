@@ -88,9 +88,9 @@ and `sync` to match the drafts:
   and the fill, and the client checks the MAC. The client keeps a
   skipped-key window, rejects replays and has a healing call. `pamp`
   0.4.2 is published on crates.io.
-- The relay binds a mailbox to one capability. Edition 1 of the spec
-  defines signed deposit acks and divergence receipts; the relay does not
-  sign acks yet, and it does not persist, run key transparency or send
-  push wake-ups.
+- The relay binds a mailbox to one capability and signs deposit acks
+  (home key from `PAMP_HOME_KEY`, else ephemeral; public key served at
+  `GET /pamp/v1/home-key`). It does not persist, run key transparency or
+  send push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.
