@@ -39,7 +39,8 @@ and `sync` to match the drafts:
 
 - `content.cddl`: withdraw (6), poll (7), vote (8), sticker (9),
   view-once (10), receipt (12), typing (13), read-state (14), call (15),
-  channel (16), kt-head (17), sender-epoch-key (18); thread is a field.
+  channel (16), kt-head (17), sender-epoch-key (18), abuse-report (19);
+  thread is a field.
 - `envelope.cddl`: `fetch-request` carries a capability and a cursor,
   `ack-request` is `{token, capability, seq}`, `deposit-ack` is
   `{seq, sig}`, `envelope-body` is the content document's `sealed-body`.

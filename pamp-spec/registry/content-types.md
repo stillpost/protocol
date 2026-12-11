@@ -25,3 +25,4 @@ they are envelope fields, not content types. Value 11 is unassigned.
 | 16 | Channel post | channel-post-payload | rooms |
 | 17 | Key transparency head | kt-head-payload | locator |
 | 18 | Sender epoch key | sender-epoch-key-payload | rooms |
+| 19 | Abuse report | abuse-report-payload | content |

@@ -398,6 +398,21 @@ effect.
 
 # DNS discovery
 
+DNS is one path, not the path. A censor or a hostile registrar can
+kill a TXT record; the protocol therefore treats discovery as
+redundant:
+
+- A client MUST cache the last locator and both homes it saw for every
+  contact, and MUST keep messaging with cached homes when discovery
+  fails. Discovery is for first contact and for rotation, not for
+  everyday delivery.
+- First contact needs no DNS at all: the contact token travels by QR,
+  envelope file or in person.
+- The two homes give two independent discovery targets: a client that
+  cannot resolve one home's records resolves against the other.
+
+Loss of discovery costs new contacts, not existing conversations.
+
 ## Forward record
 
 A domain that hosts a home publishes a TXT record at `_pamp.<domain>`:

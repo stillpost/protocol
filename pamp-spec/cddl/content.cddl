@@ -27,6 +27,7 @@ content-type = &(
   channel-post: 16,
   kt-head: 17,
   sender-epoch-key: 18,
+  abuse-report: 19,
 )
 
 text-payload = {
@@ -108,4 +109,12 @@ kt-head = {
 sender-epoch-key = {
   1 => bytes .size 32,       ; the sender's MAC key for this epoch
   2 => uint,                 ; epoch id it applies to
+}
+
+; A deniable abuse report: the reporter embeds the reported envelope
+; verbatim and a franking tag both endpoints can recompute (content
+; document). The tag proves nothing to a third party.
+abuse-report = {
+  1 => bytes,                ; the reported sealed envelope
+  2 => bytes .size 32,       ; HMAC-SHA-512 franking tag, cut to 32
 }

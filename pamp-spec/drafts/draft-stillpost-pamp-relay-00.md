@@ -331,6 +331,15 @@ An account registers with two homes. Setup may start with one; the client
 nags until the second exists. A sender deposits to both, and a recipient
 pulls from both. A home failure costs latency, not messages.
 
+A home is disposable. Seizing one yields only mailbox tokens, sealed
+envelopes and capability checks; it holds no account, no contact list
+and no key. A home SHOULD support address migration: the move is a
+staged locator update (the locator document, field 12), so the new
+address goes through the same veto window as any other identity
+change, and clients repoint without losing messages. An operator who
+loses a home or a domain redeploys; the protocol treats the old
+address as a dead cache entry, not as an identity.
+
 ## Redundancy
 
 A sender that holds a session deposits the envelope at both homes of the

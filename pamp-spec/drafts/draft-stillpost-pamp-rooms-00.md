@@ -129,6 +129,42 @@ The profile is chosen at room creation and recorded in the room's
 metadata. It cannot be changed after creation; a room that needs the
 other profile is a new room.
 
+# The PAMP TreeKEM profile
+
+Stock MLS TreeKEM leaves three things to deployment policy that PAMP
+makes normative. Together they are the improvements PAMP claims over
+the stock tree:
+
+## Automatic blinded self-update
+
+A member whose device triggers the 1:1 heal-on-send cadence (the core
+document, on send) also publishes a blinded self-update for the room
+tree. Group state heals on the same automatic schedule as pairwise
+state: no user action, no admin, no waiting for an epoch boundary. A
+compromised member's exposure is bounded by the cadence in both the
+1:1 and the group direction, and the update is blinded, so the tree
+reveals no new key material to members outside the update path.
+
+## Deniable commits
+
+In the MAC-only profile, tree commits are authenticated with the epoch
+MAC key, not with a long-term signature: a commit is as deniable as a
+message. The cost carries over: any member could have produced a
+commit, so group-management actions are collectively authored, and a
+hostile member can forge a membership change it could also have
+requested honestly. Rooms that need attributable group management use
+the signed profile. The proof MUST show that deniable commits do not
+weaken the tree's confidentiality or the takeover safety of ROOM-2.
+
+## Delivery-service-blind, shaped tree storage
+
+The delivery service stores tree nodes as opaque encrypted blobs and
+learns neither the tree structure nor the membership beyond what the
+commit traffic shows. The tree size is padded to the room's size
+bucket, so membership cardinality leaks only through the same shaping
+buckets as message traffic. Group state has a shape, and the shape is
+the message shape.
+
 # The MAC-only profile and its cost
 
 Standard MLS makes every message non-repudiable: each one is signed by a
@@ -137,12 +173,34 @@ signature with a MAC under a group key. The benefit is deniability: every
 member could have produced the message, so no member can prove to a
 third party that another member said it (DENY-2).
 
-The cost is stated plainly: every member holds the group MAC key, so a
-member can forge a message attributed to another member, and the
-protocol cannot stop it. A room that needs in-room authenticity MUST use
-the signed profile. The client shows which profile a room uses, and a
-user who joins a MAC-only room is told about the forgery risk before
-they send their first message.
+A MAC-only room chooses one of two authenticity modes at creation, and
+the choice is recorded in the room state:
+
+- **Collective (default).** One group MAC key. Any member can produce
+  any member's message. The room states this as collective authorship:
+  within an epoch, the room is the author of everything it carries.
+- **Bounded.** Each sender publishes a fresh per-epoch sending MAC key
+  once per epoch, as a sender-epoch-key content item (type 18) sealed
+  under the collective epoch protection, in its first message of the
+  epoch. From then on its messages in that epoch authenticate under that
+  key alone. A member who joins in a later epoch never receives the
+  sending keys of earlier epochs, so it cannot forge history that
+  predates its join. A member that is removed keeps the keys of the
+  epochs it could read, so its forgery power never exceeds its read
+  power.
+
+This yields the **authorship-equals-readership** property for bounded
+rooms: for every message, the set of principals who could have produced
+its authenticator is exactly the set of members who can read it.
+Deniability is unchanged (no signatures exist), in-epoch forgery by
+co-members remains and is stated, and the proof MUST show the
+post-join-non-forgeability lemma. If the proof fails, the signed profile
+becomes the default and the deniability claim is withdrawn.
+
+The client shows which profile and mode a room uses, and a user who
+joins a MAC-only room is told about the forgery risk before they send
+their first message. The cost of bounded mode is one extra sealed
+message per sender per epoch, which lands in the smallest size bucket.
 
 This is the largest research risk in the document set. The proof MUST
 show which properties survive (confidentiality, forward secrecy, healing,
@@ -221,6 +279,7 @@ signed them) and ordering (the sequence numbers), not confidentiality.
 |---|---|---|
 | ROOM-1 | MLS room security under the PAMP profile | target |
 | ROOM-2 | No split brain under DS takeover | target |
+| ROOM-3 | Bounded authenticity: authorship equals readership | target |
 | META-2 | Hidden room membership and size | target |
 | DENY-2 | Room deniability under the MAC-only profile | target |
 
@@ -269,8 +328,8 @@ to the same room.
 
 This document asks for a private-use MLS ciphersuite code point {{I-D.ietf-mls-pq-ciphersuites}}, following MLS {{RFC9420}} and its extensions {{RFC9750}}, in the
 MLS registry, as described in Section 3.1, and for the channel post
-content type (value 16) to be registered in the PAMP Content Types
-registry.
+content type (value 16) and the sender epoch key content type (value 18)
+to be registered in the PAMP Content Types registry.
 
 # Implementation status
 

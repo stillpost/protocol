@@ -182,6 +182,12 @@ Both modes are content-free from the provider's point of view: the
 provider stores and forwards opaque bytes and learns nothing about
 sender, recipient or content.
 
+On a censored or monitored path, a client SHOULD fetch on a shaped
+schedule instead of on wake-ups: the fetch rhythm is metadata, and a
+push-triggered fetch correlates an arrival with a network observation.
+A shaped schedule keeps the rhythm content-independent, which is the
+same discipline the size and time buckets apply to envelopes.
+
 # Errors
 
 Errors are RFC 9457 problem details in CBOR, with the following fields:

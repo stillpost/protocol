@@ -516,12 +516,14 @@ document says so rather than implying otherwise.
 | DEV-3 | Expired lease removes authority | A6 | Tamarin | `tamarin/lease` |
 | SYNC-1 | Sync blob secrecy and rollback detection | A12, A3 | Tamarin | `tamarin/sync` |
 | SEARCH-1 | Search never leaves the device | A3, A8 | code invariant | `invariants/search_local` |
+| ABUSE-1 | Abuse reports are deniable | A4 | game-based | `games/abuse_report` |
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
 | ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
 | CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame {{RFC9605}} analysis, key-separation game | `calls/sframe-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
+| ROOM-4 | Automatic post-compromise recovery for group state | A8 | Tamarin, state machine | `tamarin/rooms-pcs` |
 | REPL-1 | Replay rejected without a clock | A2 | Tamarin | `tamarin/replay` |
 | AVAIL-1 | Delivery with two homes | A3 | state machine | `state/delivery` |
 | AVAIL-2 | Silent loss and ack equivocation are attributable to a home | A3 | state machine | `state/delivery` |

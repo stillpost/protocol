@@ -276,6 +276,42 @@ read-state-payload = {
 Read state travels inside the encrypted session. It is not sent to the
 relay and is not stored by the home.
 
+# Abuse reporting (type 19)
+
+A recipient can report a message to the account that sent it, and the
+report is deniable. The mechanism is franking in the sense of WhatsApp's
+abuse reporting, turned around: the proof travels to the reported
+account's own devices, not to a moderation server.
+
+Each sealed body is implicitly franked. The franking key is
+`HKDF-Expand(K_mac_i, "pamp/franking/1", 32)`, derived from the message
+MAC key of the reported message, and the tag is
+`HMAC-SHA-512(franking-key, SHA-512(envelope))`, cut to 32 bytes. Both
+endpoints can derive the key and recompute the tag; nothing goes on the
+wire with the ordinary message.
+
+An abuse report is a content item of type 19:
+
+~~~
+abuse-report = {
+  1 => bytes,                ; the reported sealed envelope, verbatim
+  2 => bytes .size 32,       ; the franking tag over that envelope
+}
+~~~
+
+A reported device recomputes the tag over the embedded envelope with
+the franking key of the session in question. A match confirms that the
+envelope is one the device sent. A client MUST treat the match as "the
+recipient reports this message" and surface it to the user; it MUST
+NOT treat it as proof of authorship beyond what the session already
+proves.
+
+The property is ABUSE-1: a report is deniable, because the tag is
+computable by anyone who could read the message. The recipient cannot
+prove the report's contents to a third party, the sender's devices
+cannot distinguish a true report from a manufactured one, and no
+moderation server exists to see either.
+
 # Disappearing messages and TTL
 
 A message with a TTL is deleted by the recipient's client after the TTL
@@ -291,9 +327,14 @@ that.
 
 # Properties carried by this document
 
-The content types carry no property of their own; they inherit CONF-1 and
-AUTH-1 from the core document. The content type identifier is the only
-metadata visible inside the sealed body.
+The content types inherit CONF-1 and AUTH-1 from the core document.
+One property is native to this document:
+
+| ID | Property | Status in this draft |
+|---|---|---|
+| ABUSE-1 | Abuse reports are deniable | target |
+
+"target" means the statement exists and the artifact does not.
 
 # Security considerations
 
