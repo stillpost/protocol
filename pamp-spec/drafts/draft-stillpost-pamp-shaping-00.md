@@ -180,6 +180,37 @@ proved. The report covers:
 The protocol provides the tools (transports, shaping, multiple homes).
 The report provides the numbers. Neither is a guarantee.
 
+## Decisions messengers usually do not take
+
+These are normative positions, not aspirations. Each one exists because
+a mainstream messenger took the convenient option and paid for it with
+blockability:
+
+1. **No gatekeeper, ever.** Clients install from signed direct downloads
+   and reproducible builds only. No app store is required, recommended,
+   or planned for. A store removal is an inconvenience, not a shutdown.
+2. **No magic protocol token on the wire.** A client on a censored or
+   proxied path MUST offer only standard ALPN (`h2`, `http/1.1`) so a
+   censor cannot block a protocol name. The `pamp/1` ALPN is an
+   optimization for direct, trusted paths only.
+3. **Every home is frontable.** A home SHOULD be deployable behind
+   shared CDN fronts, in the sense Tor's meek transport uses them, so
+   blocking the home's own address does not block the protocol. To a
+   middlebox the traffic is ordinary HTTPS to an ordinary CDN.
+4. **The network is optional, permanently.** BLE and LoRa are normative
+   bearers, not add-ons. A regime that switches off internet access does
+   not switch off PAMP.
+5. **Any byte channel is a bearer.** The envelope file is normative: an
+   email attachment, a git push, a QR code on paper and a USB stick all
+   carry envelopes. There is no channel a message cannot leave through.
+6. **Nothing to ban.** No phone number, no email, no account, no
+   identifier any platform can demand. Blocking degenerates to blocking
+   IP addresses, which fronts, multiple homes and offline bearers
+   absorb.
+7. **Push is an optimization, never a dependency.** The client fetches
+   by default and works with push disabled; a provider that drops
+   notifications degrades latency, not delivery.
+
 # Properties carried by this document
 
 | ID | Property | Status in this draft |
