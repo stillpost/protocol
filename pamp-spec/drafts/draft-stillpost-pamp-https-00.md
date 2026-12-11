@@ -219,7 +219,11 @@ client verifies the server certificate against the system trust store and
 against the pinned home key from DNS discovery. A mismatch is a hard
 failure, not a warning.
 
-ALPN `pamp/1` is offered by a client that connects to a home directly. A
+ALPN `pamp/1` is an optimization, not an identifier: a client MAY offer
+it on a direct, trusted connection to a home, and a client on a censored
+or proxied path MUST offer only standard ALPN (`h2`, `http/1.1`) so no
+protocol name exists for a censor to block. Homes MUST accept
+connections without the `pamp/1` ALPN. A
 deployment MAY terminate TLS in front of the home (the reference
 architecture does this behind a proxy). In that case the proxy MUST pass
 the PAMP origin through unchanged and MUST NOT terminate HTTP/2 without
