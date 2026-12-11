@@ -234,6 +234,16 @@ boundary, as Section 11 already says.
 A home SHOULD support TLS session resumption and 0-RTT is forbidden,
 because 0-RTT replays an envelope deposit.
 
+A home behind a front SHOULD support Encrypted Client Hello, so the
+outer SNI names the front and the inner SNI names the home. A censor
+then sees a TLS connection to an ordinary CDN host and learns no
+protocol or destination from the handshake. Clients that support ECH
+MUST offer it on fronted paths and MUST fall back to a plain outer SNI
+when a front does not support it; a client MUST treat an ECH retry
+signal from the network as ordinary congestion, never as an error
+worthy of user attention, so that probing for the protocol's presence
+learns nothing.
+
 # Rate limits
 
 A home enforces per-IP and per-capability rate limits. The defaults are

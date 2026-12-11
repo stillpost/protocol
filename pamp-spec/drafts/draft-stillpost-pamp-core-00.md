@@ -38,6 +38,7 @@ normative:
       FIPS: "204"
 informative:
   RFC3552:
+  RFC8446:
   RFC6973:
   RFC7942:
   RFC9420:
@@ -250,7 +251,11 @@ Every HKDF call carries a distinct label. The labels are:
 
 The room and call labels derive from the MLS {{RFC9420}} exporter and
 its extensions {{RFC9750}}; the call label additionally follows the
-SFrame {{RFC9605}} exporter interface.
+SFrame {{RFC9605}} exporter interface. Every exported key in this
+table follows the TLS 1.3 exporter discipline {{RFC8446}}: one
+HKDF-Expand from a labelled key, with the label and the purpose in the
+derivation, so no two consumers can derive the same key material for
+different purposes.
 
 A parser or implementation that reuses a label across two roles is a bug
 and breaks the proof.

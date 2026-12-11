@@ -177,6 +177,18 @@ transport layer.
 
 # Privacy considerations
 
+**The real-time path is the most blockable surface in PAMP.** WebRTC
+negotiates media over ICE with STUN and TURN servers, on UDP ports that
+a censor fingerprints trivially, with DTLS handshakes that identify the
+stack. Signalling is sealed inside the PAMP session, but the media path
+is not. A deployment that expects censorship MUST run media through
+relays it controls, on ports and shapes that mimic the bearer's ordinary
+traffic, and MUST treat TURN as a fallback, never a dependency. A call
+that cannot find an unblocked media path degrades to a message, not to a
+silently broken call.
+
+This section follows {{RFC6973}}.
+
 This section follows {{RFC6973}}.
 
 **Call metadata is minimal.** The home sees message flow, not call flow.
