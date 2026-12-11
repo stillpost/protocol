@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `pamp` 0.4.0 is published on crates.io.
+
 - PAMP: the `pamp` crate follows the revised schemas. The roster carries its
   signer, the locator carries the roster and signer, the session ratchet key
   is a hybrid KEM public key, the backup container is
