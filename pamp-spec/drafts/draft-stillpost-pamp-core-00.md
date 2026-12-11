@@ -384,7 +384,9 @@ discarded cannot decrypt its message; the message is lost.
 
 A message is authenticated by a MAC under `K_mac`, not by a signature.
 The MAC is HMAC-SHA-512 truncated to 16 bytes and placed in the ratchet
-header. The recipient recomputes it and rejects on mismatch.
+header. Its input is the ratchet counter in network byte order, the AEAD
+nonce, the deterministic CBOR of the content item and the fill bytes, in
+that order. The recipient recomputes it and rejects on mismatch.
 
 This is what makes 1:1 messages deniable (DENY-1). A signature on a
 message would destroy deniability and is forbidden in this profile.
@@ -523,14 +525,15 @@ they are fixed by this document.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate 0.3.2. It implements the
+The reference implementation is the `pamp` crate 0.4.0. It implements the
 wire types in this document, the hybrid root and device keys, the X448 plus
 ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
-phrase encoding and derivation, and the backup container. It does not yet
-implement a ratchet state machine with counters, skipped keys or healing,
-and it does not compute the per-message MAC. Those are the next milestone
-and every property that depends on them remains "target" until they exist.
-The stillpost-client 0.4.1 crate is the first consumer.
+phrase encoding and derivation, the backup container, and the sealed body
+with its random nonce and per-message MAC. The client advances its chain
+and counters, but it does not yet implement skipped keys, the replay
+window or healing. Those are the next milestone, and every property that
+depends on them remains "target" until they exist. The `stillpost-client`
+0.5.0 crate is the first consumer.
 
 # References
 

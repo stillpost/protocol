@@ -271,7 +271,7 @@ This document asks for:
 
 # Implementation status
 
-The binding is implemented in `stillpost-client` 0.4.1 (`HttpTransport`)
+The binding is implemented in `stillpost-client` 0.5.0 (`HttpTransport`)
 and exercised against `pamp-relay`. deposit, fetch, ack, prekey-count and
 mailbox-delete work. locator-get, locator-resolve, locator-publish and
 push-subscribe are declared and return an error until the relay grows

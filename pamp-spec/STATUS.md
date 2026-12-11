@@ -76,10 +76,13 @@ and `sync` to match the drafts:
 
 - The drafts are at version 00 and are not submitted anywhere.
 - The `pamp`, `stillpost-client` and `pamp-relay` code follows the schema
-  changes: hybrid ratchet key, roster signer, locator roster and signer,
-  fetch and ack shapes, backup container fields, size class table and the
-  `push-subscribe` operation. `pamp` 0.4.0 is not yet published.
-- Message sealing still uses the earlier counter-and-ciphertext body, not
-  the full `sealed-body` map with its nonce and MAC.
+  changes: hybrid ratchet key (session and rekey), roster signer, locator
+  roster and signer, fetch and ack shapes, backup container fields, size
+  class table and the `push-subscribe` operation. Sealed bodies now carry
+  the ratchet counter, a random nonce, a per-message MAC, the content item
+  and the fill, and the client checks the MAC. `pamp` 0.4.0 is not yet
+  published.
+- The client does not yet implement skipped keys, the replay window or
+  healing.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.

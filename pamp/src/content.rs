@@ -40,6 +40,56 @@ impl Content {
     }
 }
 
+/// The plaintext inside an envelope (cddl `sealed-body`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SealedBody {
+    pub counter: u64,
+    pub nonce: [u8; 12],
+    pub mac: [u8; 16],
+    pub content: Content,
+    pub fill: Vec<u8>,
+}
+
+impl SealedBody {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Uint(self.counter)),
+            (Value::Uint(2), Value::Bytes(self.nonce.to_vec())),
+            (Value::Uint(3), Value::Bytes(self.mac.to_vec())),
+            (Value::Uint(4), self.content.to_value()),
+            (Value::Uint(5), Value::Bytes(self.fill.clone())),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        let nonce = as_bytes(get(m, 2)?)?;
+        if nonce.len() != 12 {
+            return Err(Error::new("nonce size"));
+        }
+        let mut n = [0u8; 12];
+        n.copy_from_slice(nonce);
+        let mac = as_bytes(get(m, 3)?)?;
+        if mac.len() != 16 {
+            return Err(Error::new("mac size"));
+        }
+        let mut a = [0u8; 16];
+        a.copy_from_slice(mac);
+        Ok(SealedBody {
+            counter: as_uint(get(m, 1)?)?,
+            nonce: n,
+            mac: a,
+            content: Content::from_value(get(m, 4)?)?,
+            fill: as_bytes(get(m, 5)?)?.to_vec(),
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChunkRef {
     pub hash: [u8; 32],
@@ -257,6 +307,26 @@ mod tests {
         let d = Attachment::from_value(&crate::cbor::decode(&b).unwrap()).unwrap();
         assert_eq!(a, d);
         std::fs::write("/tmp/attachment_hex.txt", hex_full(&b)).unwrap();
+    }
+
+    #[test]
+    fn sealed_body_roundtrip() {
+        let sb = SealedBody {
+            counter: 9,
+            nonce: [0x11; 12],
+            mac: [0x22; 16],
+            content: Content {
+                content_type: 1,
+                payload: b"hello".to_vec(),
+                ttl_seconds: 0,
+                thread_id: 0,
+                parent_id: 0,
+            },
+            fill: vec![0x33; 4],
+        };
+        let b = sb.encode().unwrap();
+        assert_eq!(sb, SealedBody::decode(&b).unwrap());
+        std::fs::write("/tmp/sealed_body_hex.txt", hex_full(&b)).unwrap();
     }
 
     #[test]

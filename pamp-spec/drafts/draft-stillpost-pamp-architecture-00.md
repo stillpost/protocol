@@ -613,14 +613,14 @@ It also requests:
 
 # Implementation status
 
-Three artifacts exist. `pamp` 0.3.2 implements the wire types, hybrid root
-and device keys, the hybrid KEM, the key schedule, the recovery phrase and
-the backup container. `stillpost-client` 0.4.1 is a PAMP-only client
-library with setup, join, recover, a local store, 1:1 sealing and an HTTPS
-transport. `pamp-relay` is a Rust relay that serves five of the eleven
+Three artifacts exist. `pamp` 0.4.0 implements the wire types, hybrid root
+and device keys, the hybrid KEM, the key schedule, the recovery phrase, the
+backup container and the per-message MAC. `stillpost-client` 0.5.0 is a
+PAMP-only client library with setup, join, recover, a local store, 1:1
+sealing and an HTTPS transport. `pamp-relay` is a Rust relay that serves five of the eleven
 relay operations from memory and proxies the legacy SPT/1 relay.
 
-The ratchet state machine, message MAC, key transparency log, push
+The skipped-key ratchet window and healing, key transparency log, push
 delivery, rooms, calls and the BLE, LoRa and envelope-file bindings are
 not implemented. No property row is proved; the catalogue below says
 "target" and the documents say so in the present tense only where they

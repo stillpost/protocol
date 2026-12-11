@@ -17,7 +17,7 @@ pub mod session;
 pub mod sync;
 
 pub use cbor::{Value, decode, encode};
-pub use content::{Attachment, ChunkRef, Content, Poll, ViewOnce};
+pub use content::{Attachment, ChunkRef, Content, Poll, SealedBody, ViewOnce};
 pub use envelope::{Envelope, EnvelopeEntry, EnvelopeFile};
 pub use error::{Error, Result};
 pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, SuccessionStatement};
@@ -134,6 +134,27 @@ pub fn message_keys(k_chain: &[u8; 64]) -> ([u8; 32], [u8; 32]) {
     hkdf_expand(k_chain, b"pamp/msg/1", &mut kmk);
     hkdf_expand(k_chain, b"pamp/mac/1", &mut kmac);
     (kmk, kmac)
+}
+
+/// Per-message MAC over the counter, the nonce, the content item and the
+/// fill, truncated to 16 bytes (HMAC-SHA-512).
+pub fn message_mac(
+    k_mac: &[u8; 32],
+    counter: u64,
+    nonce: &[u8; 12],
+    content: &[u8],
+    fill: &[u8],
+) -> [u8; 16] {
+    use hmac::{Hmac, Mac};
+    let mut m = Hmac::<sha2::Sha512>::new_from_slice(k_mac).expect("hmac accepts any key");
+    m.update(&counter.to_be_bytes());
+    m.update(nonce);
+    m.update(content);
+    m.update(fill);
+    let out = m.finalize().into_bytes();
+    let mut mac = [0u8; 16];
+    mac.copy_from_slice(&out[..16]);
+    mac
 }
 
 // --- helpers for tests ---

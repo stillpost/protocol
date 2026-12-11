@@ -126,7 +126,7 @@ impl SessionInit {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rekey {
-    pub new_ratchet_pk: [u8; 32],
+    pub new_ratchet_pk: HybridKemPk,
     pub hybrid_kem_ct: HybridKemCt,
     pub round: u64,
 }
@@ -134,19 +134,14 @@ pub struct Rekey {
 impl Rekey {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
-            (Value::Uint(1), Value::Bytes(self.new_ratchet_pk.to_vec())),
+            (Value::Uint(1), self.new_ratchet_pk.to_value()),
             (Value::Uint(2), self.hybrid_kem_ct.to_value()),
             (Value::Uint(3), Value::Uint(self.round)),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
-        let nr = as_bytes(get(m, 1)?)?;
-        if nr.len() != 32 {
-            return Err(Error::new("new ratchet pk size"));
-        }
-        let mut new_ratchet_pk = [0u8; 32];
-        new_ratchet_pk.copy_from_slice(nr);
+        let new_ratchet_pk = HybridKemPk::from_value(get(m, 1)?)?;
         Ok(Rekey {
             new_ratchet_pk,
             hybrid_kem_ct: HybridKemCt::from_value(get(m, 2)?)?,
@@ -215,7 +210,10 @@ mod tests {
     #[test]
     fn rekey_roundtrip() {
         let r = Rekey {
-            new_ratchet_pk: [0x77; 32],
+            new_ratchet_pk: HybridKemPk {
+                pk_x: [0x77; 56],
+                pk_ml: vec![0x78; 1568],
+            },
             hybrid_kem_ct: HybridKemCt {
                 ct_x: [0x88; 56],
                 ct_ml: vec![0x99; 1568],

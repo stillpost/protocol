@@ -91,6 +91,13 @@ field 5; the protocol defines no separate message hash.
 map. Field 5 carries random padding bytes so that the plaintext length
 matches the size class.
 
+Field 4 of the envelope is the 12-byte AEAD nonce followed by the AEAD
+ciphertext of this map. The receiver opens the ciphertext with the nonce
+in front. The map repeats the nonce, and a receiver MUST reject a
+mismatch. The per-message MAC input is the counter in network byte order,
+the nonce, the deterministic CBOR of the content item and the fill bytes,
+in that order.
+
 # Content types
 
 ## 1. Text (type 1)
