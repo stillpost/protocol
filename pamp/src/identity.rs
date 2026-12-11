@@ -53,11 +53,15 @@ pub struct Roster {
     pub version: u64,
     pub devices: Vec<DeviceEntry>,
     pub root_sig: Vec<u8>, // hybrid-sig
+    /// 0 = the root key signed, 1 = a roster device signed.
+    pub signer: u64,
+    /// The signing device, when `signer` is 1.
+    pub signer_device: Option<[u8; 16]>,
 }
 
 impl Roster {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
+        let mut fields = vec![
             (Value::Uint(1), Value::Bytes(self.account_id.to_vec())),
             (Value::Uint(2), Value::Uint(self.version)),
             (
@@ -65,7 +69,12 @@ impl Roster {
                 Value::Array(self.devices.iter().map(|d| d.to_value()).collect()),
             ),
             (Value::Uint(4), Value::Bytes(self.root_sig.clone())),
-        ])
+            (Value::Uint(5), Value::Uint(self.signer)),
+        ];
+        if let Some(d) = self.signer_device {
+            fields.push((Value::Uint(6), Value::Bytes(d.to_vec())));
+        }
+        Value::Map(fields)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
@@ -80,11 +89,25 @@ impl Roster {
         for d in arr {
             devices.push(DeviceEntry::from_value(d)?);
         }
+        let signer_device = match m.iter().find(|(k, _)| *k == Value::Uint(6)) {
+            Some((_, v)) => {
+                let b = as_bytes(v)?;
+                if b.len() != 16 {
+                    return Err(Error::new("signer device id size"));
+                }
+                let mut d = [0u8; 16];
+                d.copy_from_slice(b);
+                Some(d)
+            }
+            None => None,
+        };
         Ok(Roster {
             account_id,
             version: as_uint(get(m, 2)?)?,
             devices,
             root_sig: as_bytes(get(m, 4)?)?.to_vec(),
+            signer: as_uint(get(m, 5)?)?,
+            signer_device,
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -299,6 +322,8 @@ mod tests {
                 status: 1,
             }],
             root_sig: vec![0x55; 64],
+            signer: 0,
+            signer_device: None,
         };
         let b = r.encode().unwrap();
         assert_eq!(r, Roster::decode(&b).unwrap());

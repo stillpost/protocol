@@ -99,9 +99,10 @@ trust the domain for anything but a pointer.
 A contact token is 32 bytes. It is derived from the account identifier
 and a per-token salt:
 
-```
-contact-token = SHA-512("pamp/contact-token/1" || account_id || salt)[0:32]
-```
+~~~
+contact-token = SHA-512(
+  "pamp/contact-token/1" || account_id || salt)[0:32]
+~~~
 
 where `account_id` is the 48-byte canonical form and `salt` is 16 random
 bytes chosen by the account. The salt is stored in the sync blob and is
@@ -126,11 +127,13 @@ reveals nothing about the account to that correspondent.
 
 ## Resolution
 
-A client that holds a contact token resolves it to an account by asking a
-home for the locator whose VRF label matches the token. The home learns
-only the label, not the token, and the label is pseudorandom under the
-VRF (Section 4). The client then verifies the locator against the key
-transparency log before it trusts the account identifier inside it.
+A client that holds a contact token resolves it to a label by asking the
+log operator, which stores the token-to-label index built when the record
+was published. The operator learns the token (a public value) and returns
+the label; it does not learn the account from the request, and the label
+is pseudorandom under the VRF (Section 5). The client then fetches the
+record by label and verifies it against the key transparency log before
+it trusts the account identifier inside it.
 
 # Locator record
 
@@ -140,42 +143,61 @@ A locator record is a CBOR map with the following fields. The CDDL is in
 `cddl/locator.cddl` in the `pamp-spec` repository and wins on any
 disagreement.
 
-```
+~~~
 locator-record = {
   1 => account-id,           ; 48-byte canonical account identifier
   2 => locator-version,      ; monotone counter
   3 => [1* device-id],       ; current devices
   4 => [1* home-entry],      ; homes, exactly two in normal operation
-  5 => intro-key,            ; hybrid KEM public key
+  5 => intro-key,            ; hybrid KEM public key and one-time spool
   6 => contact-token,        ; a current contact token (rotatable)
   7 => unix-seconds,         ; issued at, bucketed by the profile
-  8 => hybrid-sig,           ; root signature
+  8 => hybrid-sig,           ; root or device signature
   9 => kt-proof,             ; key transparency proof
+  10 => roster,              ; the roster this record answers to
+  11 => locator-signer,      ; who signed field 8
 }
-```
+
+locator-signer = {
+  1 => uint,                 ; 0 = root, 1 = device
+  2 => device-id,            ; present only when field 1 is 1
+}
+~~~
 
 `home-entry` is:
 
-```
+~~~
 home-entry = {
   1 => tstr,                 ; home URL or hint
-  2 => bytes,                ; home public key
+  2 => bytes .size 32,       ; home public key (Ed448 fingerprint form)
   3 => bearer-profile-id,    ; preferred bearer profile (0..15)
+  4 => tstr,                 ; optional TURN URL, empty when absent
 }
-```
+~~~
 
-`intro-key` is the hybrid KEM public key: an X448 public key (56 bytes)
-concatenated with an ML-KEM-1024 public key (1568 bytes), 1624 bytes in
-total. The KEM combiner is the one in the core document.
+`intro-key` is a map `{1: pk-x (56 bytes), 2: pk-ml (1568 bytes)}`, the
+same encoding the identity document uses for a device KEM key. The KEM
+combiner is the one in the core document. Field 2 of the map form carried
+one-time prekeys: `{1: intro-kem-pk, 2: [1* one-time-kem]}`. The spool is
+optional and may be empty.
 
 ## Signing
 
-The locator is signed by the root key with the hybrid signature scheme:
-Ed448 plus ML-DSA-87, combined as a composite signature under the
-PAMP COSE profile (see the core document and RFC 10073). The signature
-covers the canonical CBOR encoding of fields 1 through 7, with field 9
-(the KT proof) excluded, because the proof is added by the log operator
-and is not part of the signed content.
+The signature covers the deterministic CBOR encoding of a map that holds
+fields 1 through 7, 10 and `{11: signer}`. It does not cover field 8 (the
+signature itself) or field 9 (the KT proof): the proof is added by the log
+operator and is not part of the signed content. The signature algorithm
+is the hybrid ML-DSA-87 plus Ed448 of the core document.
+
+A new locator and a locator that changes the root-signed roster are signed
+by the root key. A locator that only changes homes, intro key, contact
+tokens or the one-time spool and carries an unchanged, valid roster may be
+signed by a current device from that roster. Field 11 names the signer:
+`{1: 0}` for the root, `{1: 1, 2: device-id}` for a device. A verifier
+checks the root signature against the root key it holds; for a device
+signature it checks the roster's own root signature first, then the device
+signature, then the device's lease. This is what lets a device renew a
+locator without the phrase.
 
 A device that receives a locator verifies the root signature before it
 uses any field. A device that cannot obtain the root public key out of
@@ -202,8 +224,10 @@ replaced.
 
 Field 3 lists the current device identifiers. A device that is not on
 the list has no authority: homes refuse its envelopes and rooms remove
-it. The list is signed as part of the locator, so a home cannot add or
-remove a device without the root key.
+it. The list is signed as part of the locator, and field 10 carries the
+signed roster that the list must match. A home cannot add or remove a
+device without either the root key or a current device, and a client that
+sees a list that does not match the roster rejects the record.
 
 ## One-time prekey spool
 
@@ -220,7 +244,7 @@ tells the user.
 Field 9 carries the proof that this locator record is in the log and that
 the log has not equivocated. Its structure is:
 
-```
+~~~
 kt-proof = {
   1 => uint,                 ; log tree size
   2 => bytes,                ; inclusion proof
@@ -228,7 +252,7 @@ kt-proof = {
   4 => bytes,                ; VRF output (label mask)
   5 => [1* bytes],           ; witness signatures (2f+1)
 }
-```
+~~~
 
 The proof is checked by the client against a pinned log configuration
 before the locator is trusted. A locator without a valid proof is
@@ -241,8 +265,15 @@ rejected, even if its root signature is valid.
 PAMP uses the combined-tree design of draft-ietf-keytrans-protocol-06.
 A single tree holds commitments to locator records. Each account's record
 is stored under a VRF-derived label, so a log operator cannot tell which
-account a lookup is for, and a client can prove that its record is in
-the tree without revealing the account.
+account a lookup is for, and a client can prove that its record is in the
+tree without revealing the account.
+
+The log operator also holds a contact index: at publish it sees the
+record's account id (it must, to compute the label) and stores the pair
+`contact-token -> label` for the tokens in the record. A resolve request
+names a contact token and gets a label back. The index links tokens that
+were published together, which is why an account publishes at most one
+contact token per locator version and rotates it in a new version.
 
 The tree is append-only. A new locator version produces a new leaf; old
 leaves remain for the published merge delay. A client that fetches a
@@ -299,14 +330,14 @@ clients detecting the inconsistency through gossip.
 
 The leaf stored in the tree is:
 
-```
+~~~
 kt-log-entry = {
-  1 => account-id,
+  1 => bytes,                ; VRF label, 32 bytes
   2 => locator-version,
   3 => bytes,                ; commitment to the locator record
   4 => unix-seconds,         ; timestamp, bucketed
 }
-```
+~~~
 
 The commitment is SHA-512 over the domain label `"pamp/locator-commit/1"`
 and the canonical encoding of the locator record excluding the KT proof.
@@ -329,11 +360,11 @@ clients is detected within one gossip round.
 
 ## Forward record
 
-A domain that hosts a home publishes a TXT record at `_spt1.<domain>`:
+A domain that hosts a home publishes a TXT record at `_pamp.<domain>`:
 
-```
-v=spt1 root=<server-id> endpoint=https://<host>
-```
+~~~
+v=pamp1 root=<home-public-key> endpoint=https://<host>
+~~~
 
 where `server-id` is the home's pinned public key identifier and `endpoint`
 is the home's URL. A client that adds a home by domain fetches this
@@ -343,11 +374,11 @@ beyond the pinned key.
 
 ## Reverse record
 
-A home publishes a TXT record at `_spt1.<home-host>`:
+A home publishes a TXT record at `_pamp.<home-host>`:
 
-```
-v=spt1 root=<server-id> serves=<domain>
-```
+~~~
+v=pamp1 root=<home-public-key> serves=<domain>
+~~~
 
 which states that the home serves the domain. A client that resolves a
 home by endpoint checks the reverse record and refuses the home if the
@@ -384,8 +415,9 @@ the damage to a 24-hour window, and gossip detects the change, but the
 account MUST be recovered from the phrase. The protocol does not promise
 to prevent a compromise of the root key; it promises to make it visible.
 
-**A home can serve a stale locator.** Version monotonicity stops an
-older version from being accepted, but a home can withhold a newer one.
+**A home or log operator can serve a stale locator.** Version
+monotonicity stops an older version from being accepted, but an operator
+can withhold a newer one.
 The client detects withholding through gossip and through the two-home
 redundancy.
 
@@ -431,9 +463,13 @@ This document asks for:
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The locator and the key transparency log are
-the second components to build, after the core, because every other
-document depends on them.
+The `pamp` crate implements the locator, home-entry and proof types and
+their CBOR, and the `stillpost-client` crate builds and signs a locator
+record. The key transparency log, VRF labels, witnesses, gossip, the
+contact index, DNS discovery and the locator relay operations are not
+implemented; `pamp-relay` answers `not_found` for locator-get and
+locator-resolve and 501 for locator-publish. Those properties remain
+"target".
 
 # References
 

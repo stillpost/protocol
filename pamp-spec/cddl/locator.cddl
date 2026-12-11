@@ -6,17 +6,25 @@ locator-record = {
   2 => locator-version,      ; version
   3 => [1* device-id],       ; current devices
   4 => [1* home-entry],      ; homes
-  5 => intro-key,            ; intro KEM
+  5 => intro-key,            ; intro KEM and one-time spool
   6 => contact-token,        ; rotatable contact token
   7 => unix-seconds,         ; issued at
-  8 => hybrid-sig,           ; root signature
+  8 => hybrid-sig,           ; root or device signature
   9 => kt-proof,             ; key transparency proof
+  10 => roster,              ; the roster this record answers to
+  11 => locator-signer,      ; who signed field 8
+}
+
+locator-signer = {
+  1 => uint,                 ; 0 = root, 1 = device
+  2 => device-id,            ; present only when field 1 is 1
 }
 
 home-entry = {
   1 => tstr,                 ; home URL or hint
-  2 => bytes,                ; home public key
+  2 => bytes .size 32,       ; home public key (Ed448 fingerprint form)
   3 => bearer-profile-id,    ; preferred bearer profile
+  4 => tstr,                 ; optional TURN URL (empty when absent)
 }
 
 bearer-profile-id = uint .le 15
@@ -30,8 +38,8 @@ kt-proof = {
 }
 
 kt-log-entry = {
-  1 => account-id,
+  1 => bytes .size 32,       ; VRF label
   2 => locator-version,
-  3 => bytes,                ; commitment to the locator record
+  3 => bytes .size 32,       ; commitment to the locator record
   4 => unix-seconds,         ; timestamp (bucketed)
 }

@@ -40,6 +40,7 @@ informative:
   RFC9420:
   RFC9750:
   RFC9605:
+  RFC10073:
   I-D.irtf-cfrg-hybrid-kems:
   SP800-227:
     title: "Recommendations for Key-Encapsulation Mechanisms"
@@ -77,22 +78,32 @@ the core and does not change it.
 
 ## Root keys
 
-An account has one root key. The signature component is hybrid: ML-DSA-87
-({{FIPS204}}) plus Ed448 ({{RFC8032}}), combined in that order as a
-composite signature under the PAMP COSE profile, so a quantum adversary
-cannot forge a roster, a locator or a revocation. The KEM component is
-ML-KEM-1024 ({{FIPS203}}). The root private key exists only when the
-recovery phrase is entered: at setup, at recovery, or for a rare
-administrative action. A device does not hold it between these events
-(DEV-2).
+An account has one root key pair. The signature component is hybrid:
+ML-DSA-87 ({{FIPS204}}) and Ed448 ({{RFC8032}}), both required. The KEM
+component is ML-KEM-1024 ({{FIPS203}}). No part of the root is classical
+only: a quantum adversary that breaks Ed448 still cannot forge a roster
+or a locator. The root private key exists only when the recovery phrase
+is entered: at setup, at recovery, or for a rare administrative action.
+A device does not hold it between these events (DEV-2).
 
-The root public key identifies the account. The account identifier is the
-32-byte output of SHA-512 over the domain label
-`"pamp/account-id/1"` concatenated with the canonical encoding of the
-root public key, truncated to 32 bytes. The full 48-byte form used in
-long-lived records is the same hash truncated to 48 bytes; the 32-byte
-form is only a commitment and is never used as an identifier outside a
-pairing code.
+The root public key is the concatenation
+
+~~~
+root-pk = ed448-pk (57) || ml-dsa-87-pk (2592) || ml-kem-1024-pk (1568)
+~~~
+
+which is 4217 bytes. A root signature is the concatenation
+`ml-dsa-87-sig (4627) || ed448-sig (114)`, 4741 bytes, following the
+composite order of {{RFC10073}}: the post-quantum half first. A verifier
+MUST reject a root signature of any other length and MUST verify both
+halves.
+
+The account identifier is the 48-byte output of SHA-512 over the domain
+label `"pamp/account-id/1"` followed by the deterministic CBOR encoding
+of the byte string that holds `root-pk`, truncated to 48 bytes. It is the
+only form used in records. A 32-byte commitment to the same value is used
+inside pairing codes (see the Stillcode document); it is never used as an identifier
+in a record or on the wire.
 
 ## Device keys
 
@@ -107,9 +118,12 @@ address; it labels a roster entry.
 The roster is a signed list of device entries. Each entry contains the
 device identifier, the device public keys, the lease start and end, the
 role and the status. The root key signs the first roster; a current
-device signs a renewal or a removal. A roster is versioned by a monotone
-counter; a device accepts a roster only if its version is greater than
-any it has seen for that account.
+device signs a renewal or a removal. The roster names its signer in a
+signer field (0 for the root, 1 for a device plus that device's id), so a
+verifier knows which key to check; both use the same hybrid signature
+algorithm. A roster is versioned by a monotone counter; a device accepts
+a roster only if its version is greater than any it has seen for that
+account.
 
 ## Lease
 
@@ -141,18 +155,19 @@ rotating it is a roster-level action.
 
 ## Hybrid KEM
 
-The KEM is the X-Wing construction: X448 and ML-KEM-1024, combined with
-a dual-PRF. The combiner is
+The KEM is an X-Wing-style construction: X448 and ML-KEM-1024, combined
+with a dual-PRF. It is not the X-Wing KEM itself; the hash, the label and
+the ordering are fixed below. The combiner is
 
-```
+~~~
 ss = SHA-512(ss_ml || ss_x || ct_x || pk_x || "pamp/intro/1")
-```
+~~~
 
 where `ss_ml` is the ML-KEM shared secret, `ss_x` is the X448 shared
 secret, `ct_x` is the X448 ephemeral public key and `pk_x` is the
-recipient's X448 public key. The result is 64 bytes. This matches the
-X-Wing label discipline ({{I-D.irtf-cfrg-hybrid-kems}}) and NIST
-SP 800-227 section 4.6.2.
+recipient's X448 public key. The result is 64 bytes. The construction follows the dual-PRF discipline
+of {{I-D.irtf-cfrg-hybrid-kems}} and NIST SP 800-227 section 4.6.2, with
+its own hash, label and input order.
 
 The combiner is a dual-PRF: if either `ss_ml` or `ss_x` is unknown to the
 adversary, the output is pseudorandom. CONF-2 depends on this. A
@@ -179,20 +194,29 @@ The key schedule follows the HKDF pattern of {{RFC5869}} with SHA-512 as
 the hash and a domain label for every derivation. No value is ever used in
 two roles.
 
-```
+~~~
 salt0  = SHA-512("pamp/salt0/1" || account_id_A || account_id_B)
 PRK    = HKDF-Extract(salt0, ss_intro || ss_psk)
 K_root = HKDF-Expand(PRK, "pamp/root/1", 64)
 K_ck   = HKDF-Expand(K_root, "pamp/chain/1", 64)
 K_mk   = HKDF-Expand(K_ck,   "pamp/msg/1",   32)   // per message
 K_mac  = HKDF-Expand(K_ck,   "pamp/mac/1",   32)   // per message
-```
+~~~
 
 `ss_psk` is the 256-bit pre-shared secret from pairing. If no pairing
 PSK exists, `ss_psk` is 32 zero bytes and the schedule is classical-plus-
 PQ only. A session started from a PSK is post-quantum secure from its
 first message even over a bearer that cannot carry an ML-KEM ciphertext,
 because the PSK is already 256 bits of post-quantum secret.
+
+## Canonical hash inputs
+
+Every hash in this document takes a domain label followed by deterministic
+CBOR ({{RFC8949}}). Where a key is hashed, the input is the CBOR byte string
+that holds the key bytes, not the raw bytes: `account_id` hashes
+`encode(bstr(root-pk))`, and `device_id` hashes
+`encode(bstr(device-sig-pk || device-kem-pk))`. This removes the ambiguity
+of a bare concatenation, where two adjacent byte strings can be re-split.
 
 ## Domain separation
 
@@ -211,6 +235,14 @@ Every HKDF call carries a distinct label. The labels are:
 | `pamp/sync/1` | sync blob key |
 | `pamp/backup/1` | backup container key |
 | `pamp/room/1` | MLS exporter label |
+| `pamp/call/1` | SFrame key exporter for 1:1 calls |
+| `pamp/contact-token/1` | contact token |
+| `pamp/mailbox/1` | mailbox token |
+| `pamp/pair/commit/1` | pairing commitment |
+| `pamp/locator-commit/1` | locator commitment in the log |
+| `pamp/root-derive/1` | recovery phrase to root seed |
+| `pamp/device-id/1` | device identifier |
+| `pamp/account-id/1` | account identifier |
 
 A parser or implementation that reuses a label across two roles is a bug
 and breaks the proof.
@@ -279,7 +311,7 @@ pins healing: a rekey secret mixed into `k_chain` and the resulting
 
 # Ratchet
 
-PAMP uses a receiver-driven ratchet. The sending side derives a new
+PAMP uses a symmetric hash ratchet. The sending side derives a new
 message key for each message and advances the chain key. The receiving
 side derives the matching key on receipt. Healing happens when the
 receiver's ML-KEM rekey reaches the sender: the sender encapsulates a
@@ -291,11 +323,11 @@ both sides mix it into the chain key.
 For a session whose current chain key is `K_ck` (64 bytes), the message
 keys and the next chain key are:
 
-```
+~~~
 K_mk_i  = HKDF-Expand(K_ck_i, "pamp/msg/1", 32)
 K_mac_i = HKDF-Expand(K_ck_i, "pamp/mac/1", 32)
 K_ck_{i+1} = HKDF-Expand(K_ck_i, "pamp/ck/next/1", 64)
-```
+~~~
 
 `K_mk_i` keys the AEAD for message `i`, `K_mac_i` keys the 16-byte
 truncated HMAC placed in the ratchet header, and `K_ck_{i+1}` is the
@@ -307,10 +339,10 @@ days) stores `K_mk_i` for messages that arrive out of order.
 When a rekey secret `r` (64 bytes, from an ML-KEM decapsulation) reaches
 a side, it mixes into the chain key:
 
-```
+~~~
 PRK_r  = HKDF-Extract(salt_r, K_ck_i || r)
 K_ck'  = HKDF-Expand(PRK_r, "pamp/rekey/1", 64)
-```
+~~~
 
 where `salt_r = SHA-512("pamp/rekey/salt/1")`. Both sides use the same
 `K_ck_i` (the chain key in force when the rekey started) and the same
@@ -367,16 +399,26 @@ fixed at pairing and never negotiated inside a session:
 | HTTPS, envelope-file, BLE on phones | AES-256-GCM | hardware AES available |
 | TUI, LoRa gateways, constrained hardware | ChaCha20-Poly1305 | no AES acceleration |
 
-The nonce is 12 bytes: 4 bytes of counter and 8 bytes of random. The
-counter is per-sender and monotone. A nonce reuse is a fatal error and
+The AEAD nonce is 12 bytes: the low 4 bytes of the ratchet counter in
+network byte order, followed by 8 fresh random bytes. The nonce travels
+in the envelope body, so the receiver does not have to reconstruct it.
+The counter alone is never used as a nonce: two devices that restore the
+same backup share a chain key and counters, and the random half keeps
+their nonces apart. A repeated nonce under one key is a fatal error and
 the client MUST stop sending.
 
 ## Replay
 
-Replay protection uses the ratchet counter and a random envelope nonce
-of 16 bytes. No wall clock is involved. An envelope is rejected if its
-counter is not greater than the highest accepted counter for that session,
-or if its nonce has been seen. REPL-1.
+Replay protection uses the ratchet counter and the envelope nonce. No
+wall clock is involved. The receiver keeps, per session, the highest
+counter it has advanced to, a window of accepted skipped counters, and a
+cache of recent envelope nonces. An envelope is accepted if its counter
+is above the window, or inside the window and not consumed, and its
+nonce is not in the cache. An envelope is rejected if its counter is
+below the window, its key was already consumed, or its nonce was seen.
+A counter below the window is not rejected merely for being out of
+order: the skipped-key window exists to accept messages that arrive out
+of order (Section 7.4). REPL-1.
 
 # Pairing
 
@@ -390,10 +432,11 @@ relay hint. The large code is the one that pairs devices.
 ## Pairing flow
 
 1. The existing device generates a key bundle (its hybrid KEM public key,
-   its hybrid signature public key, an intro key and a delivery
-   capability) and a 256-bit PSK.
-2. It computes the commitment as SHA-512 over the domain label
-   `"pamp/pair/commit/1"` and the canonical encoding of the bundle.
+   its hybrid signature public key, an intro key, a delivery capability
+   and the account's 32-byte sync secret) and a 256-bit PSK.
+2. It computes the commitment as the first 32 bytes of SHA-512 over the
+   domain label `"pamp/pair/commit/1"` and the deterministic CBOR
+   encoding of the bundle (a 32-byte commitment, so it fits the code).
 3. It shows the large code. The code is a secret.
 4. The new device scans it, extracts the commitment, the PSK and the
    hint, and fetches the bundle over any bearer.
@@ -442,8 +485,10 @@ companion properties document holds the precise statements.
 # Security considerations
 
 **The combiner is the load-bearing assumption.** CONF-2 holds only if the
-X-Wing combiner is a dual-PRF. Implementations MUST use the combiner
-above and MUST NOT substitute a simpler hash.
+combiner above is a dual-PRF. Implementations MUST use it and MUST NOT
+substitute a simpler hash. Its input order is normative: `ss_ml`,
+`ss_x`, `ct_x`, `pk_x`, then the label. Changing the order changes the
+secret.
 
 **Nonce reuse is fatal.** AES-256-GCM and ChaCha20-Poly1305 both lose
 confidentiality on nonce reuse. The counter plus random construction is
@@ -472,14 +517,20 @@ besides the locator; it is rotated on a roster change.
 
 This document asks for the algorithm identifiers it uses to be registered
 in the PAMP Algorithm Identifiers registry: the hybrid KEM (X448 plus
-ML-KEM-1024), the hybrid signature (Ed448 plus ML-DSA-87), the two AEAD
-profiles, and the hash functions. The HKDF labels are not registry values;
+ML-KEM-1024), the hybrid signature (Ed448 plus ML-DSA-87) in both its
+root and device forms, the two AEAD profiles, and the hash functions. The HKDF labels are not registry values;
 they are fixed by this document.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The key schedule and the ratchet are the first
-components to build, because every other document depends on them.
+The reference implementation is the `pamp` crate 0.3.2. It implements the
+wire types in this document, the hybrid root and device keys, the X448 plus
+ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
+phrase encoding and derivation, and the backup container. It does not yet
+implement a ratchet state machine with counters, skipped keys or healing,
+and it does not compute the per-message MAC. Those are the next milestone
+and every property that depends on them remains "target" until they exist.
+The stillpost-client 0.4.1 crate is the first consumer.
 
 # References
 
@@ -495,6 +546,7 @@ components to build, because every other document depends on them.
 ## Informative references
 
 - {{RFC9420}}, {{RFC9750}}: MLS, for the comparison of room profiles.
+- {{RFC10073}}: composite ML-DSA signatures.
 - {{RFC9605}}: SFrame.
 - {{I-D.irtf-cfrg-hybrid-kems}} and {{SP800-227}}: hybrid combiners.
 

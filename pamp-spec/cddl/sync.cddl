@@ -27,9 +27,11 @@ read-watermark = {
   3 => unix-seconds,         ; at
 }
 
+; The key is Argon2id(phrase, salt) with the parameters in the devices
+; document. Field 4 holds the AES-256-GCM ciphertext followed by its tag.
 backup-container = {
-  1 => uint,                 ; format version
-  2 => bytes,                ; encrypted payload (hybrid KEM to phrase-derived key)
-  3 => bytes,                ; salt
-  4 => bytes,                ; nonce
+  1 => uint,                 ; format version (1)
+  2 => bytes .size 16,       ; salt
+  3 => bytes .size 12,       ; AEAD nonce
+  4 => bytes,                ; ciphertext || tag
 }

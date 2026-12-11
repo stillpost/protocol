@@ -61,193 +61,223 @@ audit. New content types are added by edition, not by extension.
 
 # Envelope body
 
-The sealed body of an envelope is:
+The plaintext of an envelope is a ratchet header followed by one content
+item:
 
-```
-message-body = {
-  1 => content-type,          ; uint
-  2 => bytes,                 ; payload (CBOR, type depends on content-type)
-  3 => uint,                  ; ratchet counter
-  4 => envelope-nonce,        ; 16 bytes
-  5 => [ttl-seconds],         ; optional TTL
-  6 => [thread-id],           ; optional thread
-  7 => [reply-to],            ; optional reply reference
+~~~
+sealed-body = {
+  1 => uint,                  ; ratchet counter
+  2 => bytes,                 ; AEAD nonce (12 bytes)
+  3 => bytes,                 ; per-message MAC (16 bytes)
+  4 => content,               ; one item, below
+  5 => bytes,                 ; shaping fill
 }
-```
+
+content = {
+  1 => content-type,          ; uint
+  2 => bytes,                 ; payload (CBOR; depends on type)
+  3 => uint,                  ; ttl seconds (0 = none)
+  4 => uint,                  ; thread id (0 = none)
+  5 => uint,                  ; parent message counter (0 = none)
+}
+~~~
 
 `content-type` is a small integer registered in the PAMP Content Types
 registry. The payload is deterministic CBOR matching the schema for that
-type.
+type. A reference to an earlier message is its ratchet counter, carried in
+field 5; the protocol defines no separate message hash.
+
+`sealed-body` and `envelope-body` in `cddl/envelope.cddl` are the same
+map. Field 5 carries random padding bytes so that the plaintext length
+matches the size class.
 
 # Content types
 
 ## 1. Text (type 1)
 
-```
+~~~
 text-payload = {
   1 => tstr,                 ; text (UTF-8)
 }
-```
+~~~
 
 Plain text. No markup is defined by the protocol; a client may render
 Markdown or plain text, but the protocol carries bytes.
 
 ## 2. Attachment (type 2)
 
-```
+~~~
 attachment-payload = {
   1 => tstr,                 ; mime type
   2 => uint,                 ; size in bytes
-  3 => bytes,                 ; content hash (SHA-256)
-  4 => bytes,                 ; encrypted attachment key
-  5 => tstr,                 ; transfer hint (URL or file id)
+  3 => bytes,                ; attachment key (32 bytes)
+  4 => [1* chunk-ref],       ; where the bytes are, in order
 }
-```
+
+chunk-ref = {
+  1 => bytes,                ; chunk hash (SHA-256, 32 bytes)
+  2 => uint,                 ; chunk size
+  3 => uint,                 ; bearer profile that carries the chunk
+}
+~~~
 
 The attachment itself travels out of band: over the relay as a separate
 upload, over an envelope file, or over BLE. The message carries the key
-and the hash. A client that receives an attachment message fetches the
-bytes using the hint and verifies the hash before decrypting.
+and the list of chunks. A client fetches each chunk by its hash, verifies
+the hash before decrypting, and rejects the attachment if any chunk is
+missing.
 
 ## 3. Reaction (type 3)
 
-```
+~~~
 reaction-payload = {
-  1 => uint,                 ; target message hash
-  2 => tstr,                 ; emoji or short token
+  1 => tstr,                 ; emoji or short token
 }
-```
+~~~
 
+The target is the `parent` field of `content`, not a field of the payload.
 A reaction is a short token attached to a previous message. A client
-aggregates reactions by target and token. A reaction to a message the
+aggregates reactions by parent and token. A reaction to a message the
 recipient does not have is dropped.
 
 ## 4. Reply (type 4)
 
-A reply is a text or attachment message with field 7 (`reply-to`) set to
-the hash of the target message. The protocol does not define a separate
-payload; the reply reference is in the envelope body.
+A reply is a text message whose `parent` field names the message it
+answers. The payload is the text-payload of Section 3.1. The protocol does
+not define a separate payload.
 
 ## 5. Edit (type 5)
 
-```
+~~~
 edit-payload = {
-  1 => uint,                 ; target message hash
-  2 => tstr,                 ; new text
+  1 => tstr,                 ; new text
 }
-```
+~~~
 
-An edit replaces the text of a previous message. The original is
-retained locally by the recipient; the protocol does not delete it. A
-client shows both or only the latest, at the user's choice.
+The target is the `parent` field. An edit replaces the text of a previous
+message. The original is retained locally by the recipient; the protocol
+does not delete it. A client shows both or only the latest, at the user's
+choice.
 
-## 6. Poll (type 6)
+## 6. Withdraw (type 6)
 
-```
+A withdraw has an empty payload and sets `parent` to the message it
+withdraws. A client marks the target as withdrawn and keeps the earlier
+ciphertext on disk if it already has it. The protocol cannot delete a
+copy the recipient already holds.
+
+## 7. Poll (type 7)
+
+~~~
 poll-payload = {
   1 => tstr,                 ; question
   2 => [2* tstr],            ; options
   3 => bool,                 ; anonymous
-  4 => [uint],               ; close at (unix-seconds, optional)
+  4 => uint,                 ; close at (unix seconds, 0 = never)
 }
-```
+~~~
 
-A poll collects votes. A vote is a separate message of type 7.
+A poll collects votes. A vote is a separate message of type 8.
 
-## 7. Vote (type 7)
+## 8. Vote (type 8)
 
-```
+~~~
 vote-payload = {
-  1 => uint,                 ; poll message hash
-  2 => uint,                 ; option index
+  1 => uint,                 ; option index
 }
-```
+~~~
 
-## 8. View-once (type 8)
+The target poll is the `parent` field.
 
-A view-once message is any other content type with a flag. The flag is a
-boolean in the envelope body, field 8:
+## 9. Sticker (type 9)
 
-```
-view-once = true
-```
+~~~
+sticker-payload = {
+  1 => uint,                 ; sticker pack id
+  2 => uint,                 ; sticker index
+}
+~~~
 
-A client deletes the message from local storage after it has been
-displayed once. The protocol cannot enforce deletion on the recipient's
-device; it asks, and the client complies or does not.
+Stickers are small images from a numbered pack. The pack itself is
+transferred out of band.
 
-## 9. Thread (type 9)
+## 10. View-once (type 10)
 
-A thread is started by setting field 6 (`thread-id`) to a new random 16
-bytes on a message. Subsequent messages in the thread carry the same
-`thread-id`. A thread has no separate state; it is a grouping key.
+A view-once message wraps another content item:
 
-## 10. Disappearing TTL (type 10)
+~~~
+view-once-payload = {
+  1 => content-type,         ; the wrapped type
+  2 => bytes,                ; the wrapped payload
+  3 => uint,                 ; view count (normally 1)
+}
+~~~
 
-A disappearing message carries field 5 (`ttl-seconds`). The recipient's
-client deletes the message after the TTL expires, measured from the
-time of receipt, not from the time of sending. The sender's TTL is a
-hint; the recipient enforces its own maximum.
+A client deletes the inner message from local storage after it has been
+displayed the stated number of times. The protocol cannot enforce
+deletion on the recipient's device; it asks, and the client complies or
+does not.
 
-## 11. Receipt (type 11)
+## 11. Thread
 
-```
+A thread is a field, not a content type. It starts when a message sets
+field 4 (`thread-id`) to a new random 32-bit value; subsequent messages in
+the thread carry the same value. A thread has no separate state; it is a
+grouping key.
+
+## 12. Disappearing TTL
+
+A disappearing message sets field 3 (`ttl-seconds`). The recipient's
+client deletes the message after the TTL expires, measured from the time
+of receipt, not from the time of sending. The sender's TTL is a hint; the
+recipient enforces its own maximum.
+
+## 13. Receipt (type 12)
+
+~~~
 receipt-payload = {
-  1 => uint,                 ; target message hash
-  2 => uint,                 ; status (0 = delivered, 1 = read)
+  1 => uint,                 ; status (0 = delivered, 1 = read)
 }
-```
+~~~
 
-A receipt tells the sender that a message was delivered or read. Receipts
-are optional: a user who disables read state sends none. A receipt is
-not an acknowledgement at the relay level; it is an application-level
-signal.
+The target message is the `parent` field. A receipt tells the sender that
+a message was delivered or read. Receipts are optional: a user who
+disables read state sends none. A receipt is not an acknowledgement at
+the relay level; it is an application-level signal.
 
-## 12. Typing (type 12)
+## 14. Typing (type 13)
 
-```
+~~~
 typing-payload = {
   1 => bool,                 ; typing (true) or stopped (false)
 }
-```
+~~~
 
 Typing travels inside the encrypted session, never in clear. A client
 rate-limits typing to once per 5 seconds and stops sending after 10
 seconds of inactivity.
 
-## 13. Read state (type 13)
+## 15. Read state (type 14)
 
-```
+~~~
 read-state-payload = {
   1 => uint,                 ; highest read counter
 }
-```
+~~~
 
 Read state travels inside the encrypted session. It is not sent to the
 relay and is not stored by the home.
-
-## 14. Sticker (type 14)
-
-```
-sticker-payload = {
-  1 => uint,                 ; sticker pack id
-  2 => uint,                 ; sticker index
-}
-```
-
-Stickers are small images from a numbered pack. The pack itself is
-transferred out of band.
 
 # Disappearing messages and TTL
 
 A message with a TTL is deleted by the recipient's client after the TTL
 expires. The sender's TTL is a hint; the recipient enforces a maximum
 (default 30 days) and a minimum (default 0, meaning no expiry). A home
-enforces the TTL only for undelivered ciphertext: if an envelope's TTL
-expires before delivery, the home deletes it.
+cannot enforce a message TTL: the TTL is inside the sealed body, and the
+home holds a size class, a time class and ciphertext. A home deletes an
+undelivered envelope only at its own retention limit.
 
-A TTL is signed inside the encrypted body, so a home cannot shorten or
-extend it. A recipient that wants a longer life for a message copies it
+A TTL is sealed with the message, so a home cannot shorten or extend it. A recipient that wants a longer life for a message copies it
 out of the client before the TTL expires; the protocol does not stop
 that.
 
@@ -296,21 +326,23 @@ with the types above, with the following initial contents:
 | 3 | reaction |
 | 4 | reply |
 | 5 | edit |
-| 6 | poll |
-| 7 | vote |
-| 8 | view-once (flag) |
-| 9 | thread |
-| 10 | disappearing |
-| 11 | receipt |
-| 12 | typing |
-| 13 | read state |
-| 14 | sticker |
+| 6 | withdraw |
+| 7 | poll |
+| 8 | vote |
+| 9 | sticker |
+| 10 | view-once |
+| 11 | thread (reserved; a field, not a type) |
+| 12 | receipt |
+| 13 | typing |
+| 14 | read state |
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. Content types are defined early because every
-client and the proof models depend on them, but they are implemented
-after the core.
+The `pamp` crate carries the generic content map and the attachment,
+poll and view-once payload types. `stillpost-client` sends text, reaction,
+reply, edit and withdraw. Typing, read state, receipts, stickers, polls
+and votes are defined here but not implemented, and the proof models do
+not consume them yet.
 
 # References
 
@@ -337,18 +369,19 @@ after the core.
 | 3 | Reaction |
 | 4 | Reply |
 | 5 | Edit |
-| 6 | Poll |
-| 7 | Vote |
-| 8 | View-once |
-| 9 | Thread |
-| 10 | Disappearing TTL |
-| 11 | Receipt |
-| 12 | Typing |
-| 13 | Read state |
-| 14 | Sticker |
+| 6 | Withdraw |
+| 7 | Poll |
+| 8 | Vote |
+| 9 | Sticker |
+| 10 | View-once |
+| 11 | Thread (reserved) |
+| 12 | Receipt |
+| 13 | Typing |
+| 14 | Read state |
 | 15 | Call control (defined by the calls document) |
 | 16 | Channel post (defined by the rooms document) |
 | 17 | Key transparency head (defined by the locator document) |
 
 Values 18 to 255 are reserved for future editions. Values 256 and above
-are private use. The full registry is in `registry/content-types.md`.
+are private use. Typing and read state are never sent to a home, but they
+still use content types because they travel as ordinary sealed messages. The full registry is in `registry/content-types.md`.

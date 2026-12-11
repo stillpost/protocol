@@ -73,21 +73,26 @@ default table is:
 | Class | Bytes |
 |---|---|
 | 0 | 256 |
-| 1 | 512 |
-| 2 | 1024 |
-| 3 | 2048 |
-| 4 | 4096 |
-| 5 | 8192 |
-| 6 | 16384 |
-| 7 | 32768 |
-| 8 | 65536 |
-| 9+ | reserved, profile-defined |
+| 1 | 1024 |
+| 2 | 4096 |
+| 3 | 16384 |
+| 4 | 65536 |
+| 5 | 262144 |
+| 6 | 1048576 |
+| 7-63 | reserved, profile-defined |
 
-A client MUST pad every envelope to the smallest bucket that fits. An
-envelope that does not fit in the largest bucket is sent as a separate
-attachment transfer, not as a message.
+A client MUST pad every envelope to the smallest bucket that fits,
+including the ratchet header, the content and the fill. An envelope that
+does not fit in class 6 is sent as an attachment transfer, not as a
+message. A bearer with a smaller frame (BLE, LoRa) fragments the padded
+envelope; the size class describes the envelope before fragmentation.
 
 ## Time buckets
+
+A bearer that carries a time class MUST round the deposit to the end of
+the class window, and a home MUST store the class it received. A client
+compares the class it sees at fetch with the class it deposited; a
+mismatch is a deviation the client logs.
 
 A time class is an index 0 to 63 into a table of seconds. The default
 table is:
@@ -215,8 +220,11 @@ in the PAMP registry. No new registry is requested.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. Shaping is implemented with the core; transports
-are implemented with each bearer.
+Size and time classes exist as envelope fields in `pamp` and in the
+`pamp-relay` store. No client pads to a bucket or delays to a time class
+yet, the relay does not honour `time_class`, and the bucket-independence
+test does not exist. META-3 remains "target". Transports and onion routing
+are not implemented.
 
 # References
 

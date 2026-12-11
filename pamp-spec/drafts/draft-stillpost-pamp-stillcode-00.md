@@ -76,9 +76,11 @@ The large code carries a full pairing payload:
 - a delivery capability (32 bytes);
 - a relay hint (up to 64 bytes).
 
-Total: up to 160 bytes. The code uses 416 cells in 10 tracks, with
-Reed-Solomon (52, 38) correcting up to 7 bytes. It tolerates rotation,
-mirror, inversion and noise.
+Total: up to 160 bytes, plus a 2-byte length prefix. The code uses 10
+tracks of 41 cells. Each track is one Reed-Solomon block over GF(256),
+RS(41, 32): 32 data bytes and 9 parity bytes, correcting up to 4 wrong
+bytes per track. Ten tracks carry 320 data bytes, so 160 bytes fit with
+room to spare. The code tolerates rotation, mirror, inversion and noise.
 
 # Pairing flow
 
@@ -111,7 +113,8 @@ showing one.
 
 **The code is not the bundle.** The bundle travels over a bearer, not
 over the code. The code carries only the commitment, so a code that is
-intercepted does not reveal the bundle.
+intercepted does not reveal the bundle; it does reveal the PSK and the
+deposit capability, which is why the code is a secret and rotates on use.
 
 # Privacy considerations
 
@@ -150,6 +153,7 @@ part of PAMP and is not required for conformance.
 | Tracks | 10 |
 | Cells per track | 41 |
 | Total cells | 410 (plus centre) |
-| Error correction | RS(52, 38), 7 bytes |
-| Small code payload | 8 bytes handle + up to 64 bytes host |
-| Large code payload | up to 160 bytes |
+| Error correction | RS(41, 32) per track, up to 4 byte errors |
+| Data capacity | 320 bytes (10 x 32) |
+| Small code payload | 8 bytes handle + up to 64 bytes host (72) |
+| Large code payload | up to 160 bytes plus a 2-byte length prefix |

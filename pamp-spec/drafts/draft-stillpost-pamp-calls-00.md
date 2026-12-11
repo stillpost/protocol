@@ -66,14 +66,16 @@ message. A call that fails falls back to messages, not to silence.
 A 1:1 call derives its SFrame key from the ratchet session. The
 exporter is:
 
-```
-call-key = HKDF-Expand(chain-key, "pamp/call/1", 32)
-```
+~~~
+call-base = HKDF-Expand(chain-key, "pamp/call/1", 32)
+call-key(n) = HKDF-Expand(call-base, "pamp/call/1" || n, 32)
+~~~
 
-where `chain-key` is the current chain key of the session. The key is
-derived at call setup and is fixed for the call's life. A rekey of the
-ratchet during a call does not change the call key; the next call uses
-the new chain key.
+where `chain-key` is the chain key in force at call setup, and `n` is the
+rotation counter. The client copies the chain key at setup; later ratchet
+steps do not change the call key. The next call uses the then-current
+chain key. Both peers derive the same base because both hold the same
+chain key at the moment the offer is sent.
 
 ## Room calls
 
@@ -85,10 +87,12 @@ key, which requires a new call.
 
 ## Key rotation
 
-A call that lasts longer than 1 hour rotates its key by deriving a new
-one from the same source with a counter appended. The counter starts at
+A call that lasts longer than 1 hour rotates its key by incrementing the
+counter `n` and deriving a new key from `call-base`. The counter starts at
 0 and increments every hour. A receiver that misses a rotation derives
-the keys it missed in order.
+the keys it missed in order. Both peers start at 0 and advance on the same
+hour boundary, measured from the offer's timestamp, so a clock skew of a
+few seconds is tolerated by accepting `n` and `n-1`.
 
 # Signalling
 
@@ -96,13 +100,13 @@ Signalling travels inside the encrypted session, as ordinary messages
 with the content type `call-control` (type 15, registered by this
 document). The body is:
 
-```
+~~~
 call-control = {
-  1 => uint,                 ; action (0=offer, 1=answer, 2=ice, 3=hangup)
+  1 => uint,                 ; 0=offer, 1=answer, 2=ice, 3=hangup
   2 => tstr,                 ; session description (SDP subset)
   3 => [bytes],              ; ICE candidates
 }
-```
+~~~
 
 The SDP is a subset: only the fields needed for audio and video are
 carried, and the protocol does not require a full SDP parser. A client that receives an offer MUST reply with an answer or a hangup. A client that
@@ -111,9 +115,10 @@ receives ICE candidates adds them to its candidate set.
 ## No relay in the media path
 
 Media travels peer to peer where possible, and over a TURN relay where it
-is not. The TURN relay is the home's TURN server, advertised in the
-descriptor. The home provides relay but does not see the media: SFrame
-protects it end to end.
+is not. The TURN relay is the home's TURN server, advertised as field 4 of
+the home entry in the locator (`turn: <url>`). The home provides relay but
+does not see the media: SFrame protects it end to end. PAMP calls do not
+use the SPT/1 descriptor; that descriptor belongs to the legacy protocol.
 
 A home that runs a TURN server sees the endpoints and the byte counts,
 but not the content. The home's TURN server is optional; a client may
@@ -144,9 +149,14 @@ decision, not a protocol one.
 
 # Properties carried by this document
 
-The call layer carries confidentiality for media: a party that does not
-hold the call key cannot read the media. The property inherits from
-CONF-1 and is not separately listed.
+| ID | Property | Status in this draft |
+|---|---|---|
+| CALL-1 | Media confidentiality and key separation | target |
+
+CALL-1 says that a party without the call key cannot read the media, and
+that the call key is independent of the message keys. It is listed
+separately because the media path uses SFrame and a different key
+exporter from the message ratchet.
 
 # Security considerations
 
@@ -180,8 +190,10 @@ exporter labels above to be documented.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. Calls are built after messaging is stable,
-because they depend on the session and room layers.
+The `stillpost-client` crate implements SFrame media protection, a WebRTC
+call leg and the SFrame test vectors from RFC 9605. The signalling type,
+the 1:1 exporter labels, key rotation and TURN discovery are not
+implemented, and no room call exists. CALL-1 remains "target".
 
 # References
 

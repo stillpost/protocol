@@ -70,7 +70,7 @@ pub struct SessionInit {
     pub account_id: [u8; 48],
     pub device_id: [u8; 16],
     pub hybrid_kem_ct: HybridKemCt,
-    pub ratchet_pk: [u8; 32],
+    pub ratchet_pk: HybridKemPk,
     pub psk_commit: [u8; 32],
     pub profile_id: u64,
 }
@@ -81,7 +81,7 @@ impl SessionInit {
             (Value::Uint(1), Value::Bytes(self.account_id.to_vec())),
             (Value::Uint(2), Value::Bytes(self.device_id.to_vec())),
             (Value::Uint(3), self.hybrid_kem_ct.to_value()),
-            (Value::Uint(4), Value::Bytes(self.ratchet_pk.to_vec())),
+            (Value::Uint(4), self.ratchet_pk.to_value()),
             (Value::Uint(5), Value::Bytes(self.psk_commit.to_vec())),
             (Value::Uint(6), Value::Uint(self.profile_id)),
         ])
@@ -100,12 +100,7 @@ impl SessionInit {
         }
         let mut device_id = [0u8; 16];
         device_id.copy_from_slice(dev);
-        let rpk = as_bytes(get(m, 4)?)?;
-        if rpk.len() != 32 {
-            return Err(Error::new("ratchet pk size"));
-        }
-        let mut ratchet_pk = [0u8; 32];
-        ratchet_pk.copy_from_slice(rpk);
+        let ratchet_pk = HybridKemPk::from_value(get(m, 4)?)?;
         let psk = as_bytes(get(m, 5)?)?;
         if psk.len() != 32 {
             return Err(Error::new("psk commit size"));
@@ -205,7 +200,10 @@ mod tests {
                 ct_x: [0x33; 56],
                 ct_ml: vec![0x44; 1568],
             },
-            ratchet_pk: [0x55; 32],
+            ratchet_pk: HybridKemPk {
+                pk_x: [0x55; 56],
+                pk_ml: vec![0x56; 1568],
+            },
             psk_commit: [0x66; 32],
             profile_id: 1,
         };

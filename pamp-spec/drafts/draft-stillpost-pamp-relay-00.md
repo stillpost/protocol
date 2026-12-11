@@ -46,11 +46,12 @@ key. Its job is to store bytes that it cannot read and to serve them to
 the party that can. The protocol above the relay sees only a queue of
 frames of bounded size.
 
-The relay protocol is deliberately small. It has ten operations, one of
-which is a capability issue and one of which is a revocation. Everything
-else is deposit, fetch, acknowledge, locator work, prekey counting and
-mailbox deletion. There is no user registration, no login, no session
-with the relay and no account state.
+The relay protocol is deliberately small. It has eleven operations, one
+of which is a capability issue, one of which is a revocation and one of
+which subscribes to push wake-up. Everything else is deposit, fetch,
+acknowledge, locator work, prekey counting and mailbox deletion. There is
+no user registration, no login, no session with the relay and no account
+state.
 
 ## Requirements language
 
@@ -92,7 +93,7 @@ sees only a queue of frames of bounded size.
 
 A bearer reports its capabilities as:
 
-```
+~~~
 bearer-capabilities = {
   1 => uint,                 ; max frame size
   2 => bool,                 ; supports resume
@@ -100,7 +101,7 @@ bearer-capabilities = {
   4 => uint,                 ; rekey cadence (messages)
   5 => uint,                 ; shaping budget (bytes per minute)
 }
-```
+~~~
 
 A sender that exceeds the frame size fragments the envelope according to
 the bearer's profile. A bearer that does not support resume requires the
@@ -114,10 +115,10 @@ appropriate HTTP status or problem detail at the binding layer.
 
 # Relay operations
 
-The relay has ten operations. They are identified by small integers in
-the CDDL and by paths in the HTTPS binding.
+The relay has eleven operations. They are identified by small integers
+in the CDDL and by paths in the HTTPS binding.
 
-```
+~~~
 relay-op = &(
   deposit: 1,
   fetch: 2,
@@ -129,74 +130,88 @@ relay-op = &(
   locator-publish: 8,
   prekey-count: 9,
   mailbox-delete: 10,
+  push-subscribe: 11,
 )
-```
+~~~
 
 ## deposit
 
 A sender deposits an envelope at a home. The request carries the mailbox
-token, the delivery capability, the envelope and a size class. The home
-checks the capability, checks that the envelope's size class matches the
-actual size, stores the envelope under the token and returns a signed
-acknowledgement. A deposit without a valid capability is refused. A
-deposit whose size class does not match the bytes is refused.
+token, the delivery capability and the envelope; the size class is a field
+of the envelope. The home checks the capability against its stored hash,
+checks that the envelope's size class matches the actual body length,
+stores the envelope under the token and returns an acknowledgement with
+the assigned sequence number. A deposit without a valid capability is
+refused. A deposit whose size class does not match the bytes is refused.
 
-A home stores at most one envelope per mailbox token per sender per
-sequence number; a replay of the same sequence number returns the
-original acknowledgement without storing a second copy (REPL-1, see
-Section 8).
+An acknowledgement is a CBOR map `{1: seq, 2: sig}`. This edition defines
+`seq` and leaves `sig` as an empty byte string: no deposit-signing key is
+defined yet, and a client MUST accept an empty `sig` from an edition-0
+home. A future edition may fill it without changing the field number.
+
+A home treats an envelope as a duplicate when the whole envelope body is
+byte-identical to an envelope it already holds under the same token. It
+then returns the original sequence number without storing a second copy
+(REPL-1, see Section 8).
 
 ## fetch
 
 A device fetches envelopes for its mailbox token. The request carries
-the mailbox token and a device capability. The home returns the list of
-envelopes stored for that token, each with its server-assigned sequence
-number. A device that holds no valid capability cannot fetch. A home MAY
+the mailbox token, the device capability and a cursor. The home returns
+the envelopes stored for that token with a sequence number greater than
+the cursor, each with its server-assigned sequence number, plus the next
+cursor. A device that holds no valid capability cannot fetch. A home MAY
 return an empty list; it MUST NOT return another token's envelopes.
 
 ## ack
 
 A device acknowledges receipt of an envelope by its sequence number. The
-home deletes the envelope on a valid ack. An ack for an envelope that
-does not exist returns success, so that a retry after a network failure
-does not produce an error. An ack from a device that does not hold the
-capability is refused.
+request carries the mailbox token, the device capability and the
+sequence number. The home deletes the envelope on a valid ack. An ack for
+an envelope that does not exist returns success, so that a retry after a
+network failure does not produce an error. An ack whose capability is not
+bound to that mailbox token is refused.
 
 ## capability-issue
 
-A device issues a delivery capability to a correspondent. The capability
-is a rotatable secret derived from the device's key and a random salt.
-The home records the capability hash and returns the capability to the
-device, which passes it to the correspondent out of band. A capability
-may carry a scope (deposit only) and an expiry.
+A device issues a delivery capability to a correspondent. The request
+carries the device capability, the mailbox token, a scope and an optional
+expiry. The new capability is 32 random bytes generated by the device;
+the home stores only its SHA-256 hash, bound to the mailbox token, the
+scope (deposit only in this edition) and the expiry. The device passes
+the capability to the correspondent out of band.
 
 ## capability-revoke
 
-A device revokes a capability. The home deletes the capability hash; any
+A device revokes a capability. The request carries the device capability
+and the capability to revoke. The home deletes the stored hash; any
 subsequent deposit with that capability is refused. Revocation is silent:
 the correspondent is not notified by the home. The account tells it by
 stopping replies.
 
 ## locator-get
 
-A client fetches a locator record by its VRF label. The home, or the log
-operator, returns the record, the inclusion proof and the consistency
-proof if requested. The client verifies the proof before using the
+A client fetches a locator record by its VRF label. The log operator
+returns the record, the inclusion proof and the consistency proof if
+requested. The client verifies the proof before using the
 record. A record that does not verify is discarded.
 
 ## locator-resolve
 
-A client resolves a contact token to a VRF label. The home computes the
-label from the token under the log's VRF key and returns it. The home
-learns only the label, not the token. The client then performs a
-locator-get with the label.
+A client resolves a contact token to a VRF label. The log operator looks
+up the token in the index the account published with its locator (locator
+document, Section 5) and returns the stored label. The mapping exists because a home cannot
+compute a label from a token: the label is a VRF over the account id,
+which the home must never learn. The home therefore learns the contact
+token, which is a public value, and not the account. The client then
+performs a locator-get with the label.
 
 ## locator-publish
 
 A device publishes a new locator record. The request carries the record,
-the root signature and the KT proof placeholder. The home, or the log
-operator, commits the record to the log and returns the tree head after
-the merge delay. The client does not consider the record published until
+its signature and the KT proof placeholder. The log operator commits the
+record to the log, records the token-to-label index and returns the tree
+head after the merge delay. The client does not consider the record published until
 it sees it in a head it trusts.
 
 ## prekey-count
@@ -206,6 +221,14 @@ its spool. The home returns the count. The device refills the spool when
 the count falls below a threshold. A home that reports a wrong count is
 detected when a sender finds the spool empty, which is a degradation,
 not a security failure.
+
+## push-subscribe
+
+A device asks the home to send it a content-free wake-up when an envelope
+arrives for its mailbox. The request carries the device capability, the
+push endpoint and the subscription keys. The home returns a wake-up token
+and sends, at most, "fetch now": no sender, no size and no count. A home
+that does not support push answers with `not_found`.
 
 ## mailbox-delete
 
@@ -218,16 +241,20 @@ returns success.
 
 ## Mailbox token
 
-A mailbox token is 32 bytes, derived per account, per home and per epoch:
+A mailbox token is 32 bytes, derived per account, per home, per peer and
+per epoch:
 
-```
-mailbox-token = SHA-512("pamp/mailbox/1" || account_id || home_id || epoch)[0:32]
-```
+~~~
+mailbox-token = SHA-512(
+  "pamp/mailbox/1" || account_id || peer_account_id
+  || home_id || epoch)[0:32]
+~~~
 
-It is rotated when a device is removed or a capability is revoked. A
-home that sees a token cannot link it to an account or to another token
-for the same account, because the inputs include a per-home salt that
-the home does not hold.
+It is rotated when a device is removed or a capability is revoked. The
+home knows `home_id`, but not either account id, so it cannot test a
+token against an account. Including the peer keeps one sender's queue
+apart from another's: without it every sender of one account shares one
+token, and a home can count a recipient's correspondents.
 
 ## Delivery capability
 
@@ -270,13 +297,13 @@ it.
 Relay errors are reported as RFC 9457 problem details. The error object
 is:
 
-```
+~~~
 relay-error = {
   1 => uint,                 ; code
   2 => tstr,                 ; title
   3 => tstr,                 ; detail
 }
-```
+~~~
 
 The following codes are defined:
 
@@ -292,6 +319,8 @@ The following codes are defined:
 | 8 | `version_stale` | The locator version is not greater than the stored one. |
 | 9 | `not_found` | The requested object does not exist. |
 | 10 | `internal` | An internal error; retry later. |
+| 11 | `version_unsupported` | The operation or edition is not supported. |
+| 12 | `unsupported_media_type` | The body is not `application/cbor`. |
 
 A client that receives an error it does not recognise treats it as
 `internal` and retries with backoff.
@@ -387,8 +416,14 @@ This document asks for:
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The relay is the third component to build,
-after the core and the locator, because it depends on both.
+The reference relay is `pamp-relay` (Rust). It serves deposit, fetch,
+ack, prekey-count and mailbox-delete from an in-memory store, with the
+shape of this document. It does not yet enforce capability binding to a
+mailbox token, sign acknowledgements, implement the locator or key
+transparency operations, send push wake-ups, or persist. It proxies the
+legacy SPT/1 and SPT/1.1 relay at `/v1`, including the WebSocket stream,
+so old clients keep working while PAMP is built. The `pamp` crate holds
+the shared wire types.
 
 # References
 

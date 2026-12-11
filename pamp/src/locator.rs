@@ -2,6 +2,7 @@
 
 use crate::HybridKemPk;
 use crate::IntroKey;
+use crate::Roster;
 use crate::OneTimeKem;
 use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
@@ -86,6 +87,10 @@ pub struct LocatorRecord {
     pub issued_at: u64,
     pub root_sig: Vec<u8>,
     pub kt_proof: KtProof,
+    pub roster: Roster,
+    /// 0 = the root key signed, 1 = a roster device signed.
+    pub signer: u64,
+    pub signer_device: Option<[u8; 16]>,
 }
 
 impl LocatorRecord {
@@ -107,7 +112,17 @@ impl LocatorRecord {
             (Value::Uint(7), Value::Uint(self.issued_at)),
             (Value::Uint(8), Value::Bytes(self.root_sig.clone())),
             (Value::Uint(9), self.kt_proof.to_value()),
+            (Value::Uint(10), self.roster.to_value()),
+            (Value::Uint(11), self.signer_value()),
         ])
+    }
+
+    fn signer_value(&self) -> Value {
+        let mut fields = vec![(Value::Uint(1), Value::Uint(self.signer))];
+        if let Some(d) = self.signer_device {
+            fields.push((Value::Uint(2), Value::Bytes(d.to_vec())));
+        }
+        Value::Map(fields)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
@@ -139,6 +154,8 @@ impl LocatorRecord {
         }
         let mut contact_token = [0u8; 32];
         contact_token.copy_from_slice(ct);
+        let signer_map = as_map(get(m, 11)?)?;
+        let signer = as_uint(get(signer_map, 1)?)?;
         Ok(LocatorRecord {
             account_id,
             version: as_uint(get(m, 2)?)?,
@@ -149,6 +166,23 @@ impl LocatorRecord {
             issued_at: as_uint(get(m, 7)?)?,
             root_sig: as_bytes(get(m, 8)?)?.to_vec(),
             kt_proof: KtProof::from_value(get(m, 9)?)?,
+            roster: Roster::from_value(get(m, 10)?)?,
+            signer,
+            signer_device: {
+                let s = as_map(get(m, 11)?)?;
+                match s.iter().find(|(k, _)| *k == Value::Uint(2)) {
+                    Some((_, v)) => {
+                        let b = as_bytes(v)?;
+                        if b.len() != 16 {
+                            return Err(Error::new("signer device id size"));
+                        }
+                        let mut d = [0u8; 16];
+                        d.copy_from_slice(b);
+                        Some(d)
+                    }
+                    None => None,
+                }
+            },
         })
     }
 
@@ -242,6 +276,16 @@ mod tests {
                 vrf_output: vec![0x99; 32],
                 witness_sigs: vec![vec![0xaa; 64], vec![0xbb; 64], vec![0xcc; 64]],
             },
+            roster: Roster {
+                account_id: [0x11; 48],
+                version: 7,
+                devices: Vec::new(),
+                root_sig: vec![0xcc; 100],
+                signer: 0,
+                signer_device: None,
+            },
+            signer: 0,
+            signer_device: None,
         };
         let b = lr.encode().unwrap();
         let d = LocatorRecord::decode(&b).unwrap();
@@ -282,6 +326,16 @@ mod tests {
                 vrf_output: vec![0x99; 32],
                 witness_sigs: vec![vec![0xaa; 64], vec![0xbb; 64], vec![0xcc; 64]],
             },
+            roster: Roster {
+                account_id: [0x11; 48],
+                version: 7,
+                devices: Vec::new(),
+                root_sig: vec![0xcc; 100],
+                signer: 0,
+                signer_device: None,
+            },
+            signer: 0,
+            signer_device: None,
         };
         let b = lr.encode().unwrap();
         // print length and first 64 hex chars

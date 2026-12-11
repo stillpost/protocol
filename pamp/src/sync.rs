@@ -137,27 +137,27 @@ impl SyncBlob {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BackupContainer {
     pub version: u64,
-    pub payload_ct: Vec<u8>,
     pub salt: Vec<u8>,
     pub nonce: Vec<u8>,
+    pub payload_ct: Vec<u8>,
 }
 
 impl BackupContainer {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Uint(self.version)),
-            (Value::Uint(2), Value::Bytes(self.payload_ct.clone())),
-            (Value::Uint(3), Value::Bytes(self.salt.clone())),
-            (Value::Uint(4), Value::Bytes(self.nonce.clone())),
+            (Value::Uint(2), Value::Bytes(self.salt.clone())),
+            (Value::Uint(3), Value::Bytes(self.nonce.clone())),
+            (Value::Uint(4), Value::Bytes(self.payload_ct.clone())),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         Ok(BackupContainer {
             version: as_uint(get(m, 1)?)?,
-            payload_ct: as_bytes(get(m, 2)?)?.to_vec(),
-            salt: as_bytes(get(m, 3)?)?.to_vec(),
-            nonce: as_bytes(get(m, 4)?)?.to_vec(),
+            salt: as_bytes(get(m, 2)?)?.to_vec(),
+            nonce: as_bytes(get(m, 3)?)?.to_vec(),
+            payload_ct: as_bytes(get(m, 4)?)?.to_vec(),
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -230,9 +230,9 @@ mod tests {
     fn backup_container_roundtrip() {
         let bc = BackupContainer {
             version: 1,
-            payload_ct: vec![0xcc; 32],
             salt: vec![0xdd; 16],
             nonce: vec![0xee; 12],
+            payload_ct: vec![0xcc; 32],
         };
         let b = bc.encode().unwrap();
         assert_eq!(bc, BackupContainer::decode(&b).unwrap());

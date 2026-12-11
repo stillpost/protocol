@@ -64,13 +64,14 @@ deniable authentication and proofs for a named property catalogue. It
 defines the roles, the trust boundaries, the envelope, the identity and
 device model, the bearer abstraction and the threat model. It carries the
 security property catalogue that the other documents in the set must
-satisfy, with the proof artifact that each property cites.
+satisfy, with the proof artifact that each property must cite before it
+may be called proved.
 
 The word "asynchronous" in this document does not only mean "the other
 party is offline". It means four separate freedoms: of path (any bearer),
 of trust (no account at the service), of time (a message waits, and the
 session heals later) and of presence (no presence signal is required to
-be sent). Section 2 defines each one, and every design decision in this
+be sent). Each one is defined below, and every design decision in this
 document follows from them.
 
 --- middle
@@ -152,8 +153,9 @@ P9. **Failure is visible.** A relay that withholds, a log that equivocates
 and a device that expired all produce a signal the user can see. Silent
 failure is a design defect.
 
-P10. **No lock-in to one operator.** Two homes are required to finish
-setup; a user can run both, or choose two operators.
+P10. **No lock-in to one operator.** Setup may begin with one home, but an
+account is complete only when it has two; the client says so and keeps
+nagging. A user can run both homes, or choose two operators.
 
 ## Non-goals
 
@@ -247,9 +249,11 @@ The canonical account identifier is 48 bytes: the hash of the root public
 key under a fixed domain label. It is too long to print or scan
 comfortably, so two derived forms exist:
 
-- a 32-byte commitment, used inside pairing codes and stillcode payloads;
-- a short human-checkable form of six words, derived from the identifier,
-  for reading aloud.
+- a 32-byte commitment, used inside pairing codes and stillcode payloads.
+
+A six-word form for reading aloud is left to implementations. It is not a
+protocol value and MUST NOT be accepted where the 48-byte identifier is
+required.
 
 A client that receives a commitment MUST obtain the full identifier over
 the pairing channel and verify the commitment before it trusts anything
@@ -337,7 +341,7 @@ Four bindings are normative in PAMP 1.0:
 
 | Binding | Frame size | Rekey cadence | Shaping budget | First contact |
 |---|---|---|---|---|
-| HTTPS | up to 64 KiB | 32 rounds | on | yes |
+| HTTPS | up to 1 MiB (size class 6) | 32 rounds | on | yes |
 | Envelope file | unbounded | 32 rounds | on | yes, by file |
 | Bluetooth LE | 182 bytes usable | 8 rounds | reduced | yes, in person |
 | LoRa | 51 to 222 bytes | 4 rounds | minimal | no (pairing only) |
@@ -353,7 +357,9 @@ A sender that holds a session seals a message into an envelope, fills it
 to the profile's bucket, and deposits it at both homes of the recipient
 under the current mailbox token and capability. The recipient's device
 polls, or receives a wake-up, fetches, opens and acknowledges. The
-acknowledgement is signed and travels back over the same bearer.
+acknowledgement carries the sequence number and travels back over the
+same bearer; this edition reserves a signature field but defines no
+signing key, so a signature is not required.
 
 A sender that holds no session fetches the locator, verifies it against
 the transparency log, checks the account identifier against the contact
@@ -361,8 +367,11 @@ token, and starts a session with the intro key. This is one round trip on
 a rich bearer and a slow exchange on a poor one; the document for each
 bearer states which is which.
 
-A message that a home cannot deliver before its TTL expires is deleted
-and, if the sender asked for it, a signed failure returns.
+A message TTL is sealed inside the body; a home cannot read it. A home
+deletes an undelivered envelope when its own retention limit expires, not
+at the message TTL. The recipient enforces the message TTL. A home that
+deletes an envelope early cannot prove it did not deliver it; that is why
+delivery reports are optional and at-least-once.
 
 # Rooms and channels
 
@@ -495,7 +504,7 @@ document says so rather than implying otherwise.
 | DENY-1 | 1:1 deniability | A4 | EasyCrypt game | `easycrypt/deniability` |
 | DENY-2 | Room deniability under the MAC-only profile, with its stated cost | A4 | Tamarin, EasyCrypt | `tamarin/rooms-deny` |
 | META-1 | Sealed sender | A3, A5 | Tamarin equivalence | `tamarin/metadata` |
-| META-2 | Hidden room membership and size | A3, A5, A9 | Tamarin equivalence | `tamarin/rooms-metadata` |
+| META-2 | Hidden room membership (size is not hidden when a room is small) | A3, A5, A9 | Tamarin equivalence | `tamarin/rooms-metadata` |
 | META-3 | Shaping bucket independence | A1, A9 | exhaustive property test | `shaping/bucket_independence` |
 | META-4 | Contact graph not disclosed | A3, A9 | Tamarin, model | `tamarin/metadata` |
 | ID-1 | Locator binds to root and roster | A3 | Tamarin | `tamarin/identity` |
@@ -507,6 +516,7 @@ document says so rather than implying otherwise.
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
 | ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
+| CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame analysis, key-separation game | `calls/sframe-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | REPL-1 | Replay rejected without a clock | A2 | Tamarin | `tamarin/replay` |
 | AVAIL-1 | Delivery with two homes | A3 | state machine | `state/delivery` |
@@ -603,12 +613,18 @@ It also requests:
 
 # Implementation status
 
-At the time of this draft there are no implementations. The protocol
-repository states this rather than describing plans as status, as
-{{RFC7942}} requires. The first implementation milestone is a
-command-line client, an Android client and a macOS client that exchange
-messages over two homes plus the envelope-file binding, with the proofs
-green for the properties those paths use.
+Three artifacts exist. `pamp` 0.3.2 implements the wire types, hybrid root
+and device keys, the hybrid KEM, the key schedule, the recovery phrase and
+the backup container. `stillpost-client` 0.4.1 is a PAMP-only client
+library with setup, join, recover, a local store, 1:1 sealing and an HTTPS
+transport. `pamp-relay` is a Rust relay that serves five of the eleven
+relay operations from memory and proxies the legacy SPT/1 relay.
+
+The ratchet state machine, message MAC, key transparency log, push
+delivery, rooms, calls and the BLE, LoRa and envelope-file bindings are
+not implemented. No property row is proved; the catalogue below says
+"target" and the documents say so in the present tense only where they
+describe the design, not a result.
 
 # References
 

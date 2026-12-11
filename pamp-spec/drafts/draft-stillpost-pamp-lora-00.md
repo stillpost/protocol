@@ -64,9 +64,22 @@ attachments.
 The usable frame size is 51 to 222 bytes depending on the spreading
 factor and the region. A client MUST fragment every envelope into pieces
 no larger than the negotiated usable size for the link. Each fragment
-carries a sequence number, a total count and a CRC. The receiver
-reassembles by sequence number and rejects the envelope if any fragment
-is missing or fails the CRC.
+carries a small header:
+
+~~~
+fragment = {
+  1 => bytes .size 16,       ; fragment-set id
+  2 => uint,                 ; sequence number (0-based)
+  3 => uint,                 ; total fragments
+  4 => bytes,                ; envelope bytes
+}
+~~~
+
+The receiver reassembles by set id and sequence number and rejects the
+envelope if any fragment is missing or duplicated. A link-layer CRC, if
+the radio provides one, catches corruption; the protocol does not add a
+second CRC inside the sealed envelope, because the AEAD already
+authenticates the plaintext and a CRC over ciphertext adds nothing.
 
 A client that cannot complete a fragment set within the link's retry
 window drops the envelope and records a signed failure locally if the
@@ -115,7 +128,7 @@ travel only on richer bearers.
 
 # Capabilities
 
-```
+~~~
 bearer-capabilities = {
   1 => uint,                 ; max frame size: 51 to 222 bytes
   2 => bool,                 ; supports resume: false
@@ -123,7 +136,7 @@ bearer-capabilities = {
   4 => uint,                 ; rekey cadence: 4 messages or 30 days
   5 => uint,                 ; shaping budget: minimal
 }
-```
+~~~
 
 There is no resume: a fragment set is atomic. There is no push: the
 recipient polls the channel or is told by the carrier.
@@ -159,8 +172,10 @@ PAMP registry. No new registry is requested.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The LoRa binding is built last among the four
-bearers, because it requires hardware to test.
+No LoRa binding is implemented and no hardware has been tested. The
+fragment header, duty-cycle rules and size classes above are design. A
+client that does not implement LoRa is conformant for the bearers it does
+implement.
 
 # References
 

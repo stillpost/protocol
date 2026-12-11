@@ -110,7 +110,7 @@ impl EnvelopeEntry {
 pub struct EnvelopeFile {
     pub version: u64,
     pub entries: Vec<EnvelopeEntry>,
-    pub file_mac: Vec<u8>, // 16 bytes
+    pub signature: Vec<u8>, // 16 bytes
 }
 
 impl EnvelopeFile {
@@ -121,7 +121,7 @@ impl EnvelopeFile {
                 Value::Uint(2),
                 Value::Array(self.entries.iter().map(|e| e.to_value()).collect()),
             ),
-            (Value::Uint(3), Value::Bytes(self.file_mac.clone())),
+            (Value::Uint(3), Value::Bytes(self.signature.clone())),
         ])
     }
 
@@ -142,11 +142,11 @@ impl EnvelopeFile {
         for e in arr {
             entries.push(EnvelopeEntry::from_value(e)?);
         }
-        let file_mac = as_bytes(get(3)?)?.to_vec();
+        let signature = as_bytes(get(3)?)?.to_vec();
         Ok(EnvelopeFile {
             version,
             entries,
-            file_mac,
+            signature,
         })
     }
 
@@ -210,7 +210,7 @@ mod tests {
                 body: vec![0xde, 0xad],
                 nonce: [0x33; 16],
             }],
-            file_mac: vec![0x44; 16],
+            signature: vec![0x44; 16],
         };
         let b = f.encode().unwrap();
         let d = EnvelopeFile::decode(&b).unwrap();
@@ -236,7 +236,7 @@ mod tests {
                 body: vec![0xde, 0xad],
                 nonce: [0x33; 16],
             }],
-            file_mac: vec![0x44; 16],
+            signature: vec![0x44; 16],
         };
         let b2 = f.encode().unwrap();
         println!("ENVELOPE_FILE_HEX={}", hex(&b2));

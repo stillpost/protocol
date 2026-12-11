@@ -39,9 +39,9 @@ one of four normative bearer bindings.
 
 # Introduction
 
-HTTPS is the rich bearer. It carries frames up to 64 KiB, supports
-resume, supports push wake-up through the web push API, rekeys every 32
-messages and shapes traffic on by default. A client that has HTTPS and
+HTTPS is the rich bearer. It carries envelopes up to 1 MiB (size class
+6), supports resume, supports push wake-up through the web push API,
+rekeys every 32 messages and shapes traffic on by default. A client that has HTTPS and
 nothing else can do everything in the protocol except reach a peer that
 has only a radio.
 
@@ -85,20 +85,21 @@ bodies are deterministic CBOR (RFC 8949 section 4.2).
 
 | Operation | Path | Request fields | Response fields |
 |---|---|---|---|
-| deposit | `/pamp/v1/deposit` | mailbox-token, capability, envelope, size-class | ack (seq, sig) |
+| deposit | `/pamp/v1/deposit` | mailbox-token, capability, envelope (size-class inside) | ack (seq, sig) |
 | fetch | `/pamp/v1/fetch` | mailbox-token, capability, cursor | envelopes, next-cursor |
 | ack | `/pamp/v1/ack` | mailbox-token, capability, seq | empty |
-| capability-issue | `/pamp/v1/capability-issue` | device-cap, scope, expiry | capability |
+| capability-issue | `/pamp/v1/capability-issue` | device-cap, mailbox-token, scope, expiry | capability |
 | capability-revoke | `/pamp/v1/capability-revoke` | device-cap, capability | empty |
 | locator-get | `/pamp/v1/locator-get` | vrf-label, include-proof | record, proof |
 | locator-resolve | `/pamp/v1/locator-resolve` | contact-token | vrf-label |
 | locator-publish | `/pamp/v1/locator-publish` | record, signature, proof | tree-head |
 | prekey-count | `/pamp/v1/prekey-count` | device-cap | count |
+| push-subscribe | `/pamp/v1/push-subscribe` | device-cap, endpoint, keys | wake-token |
 | mailbox-delete | `/pamp/v1/mailbox-delete` | device-cap, mailbox-token | empty |
 
 A home that does not recognise a path returns 404 with a problem detail.
 A home that recognises the path but not the operation version returns 400
-with a problem detail whose code is `version_unsupported`.
+with problem code 11, `version_unsupported`.
 
 # Request headers
 
@@ -153,11 +154,12 @@ proof check before using the record.
 # Push wake-up
 
 A home that supports push wake-up (capability bit 3) offers a
-subscription endpoint at `/pamp/v1/push/subscribe`. A client POSTs its
-push subscription (endpoint, keys) and receives a wake-up token. The home
-sends a content-free wake-up when an envelope arrives; the client then
-fetches. The wake-up contains no sender, no size, no count and no
-timing beyond the fact that something arrived.
+subscription endpoint at `/pamp/v1/push-subscribe`. A client POSTs the
+device capability, the push endpoint and the subscription keys, and
+receives a wake-up token. The home sends a content-free wake-up when an
+envelope arrives; the client then fetches. The wake-up contains no
+sender, no size, no count and no timing beyond the fact that something
+arrived.
 
 A home MUST NOT include any envelope data in a wake-up. A client that
 receives a wake-up with data MUST treat it as a protocol violation and
@@ -167,13 +169,13 @@ log it.
 
 Errors are RFC 9457 problem details in CBOR, with the following fields:
 
-```
+~~~
 relay-error = {
   1 => uint,                 ; code
   2 => tstr,                 ; title
   3 => tstr,                 ; detail
 }
-```
+~~~
 
 The HTTP status code is derived from the relay error code:
 
@@ -183,10 +185,11 @@ The HTTP status code is derived from the relay error code:
 | 4 | 400 |
 | 5 | 404 |
 | 6 | 429 |
-| 7 | 400 |
+| 7, 11 | 400 |
 | 8 | 409 |
 | 9 | 404 |
 | 10 | 500 |
+| 12 | 415 |
 
 A 429 response carries a `Retry-After` header with the number of seconds
 the client should wait. A 500 response carries no retry hint; the client
@@ -198,6 +201,14 @@ TLS 1.3 is required. A home MUST NOT accept TLS 1.2 or below. The
 client verifies the server certificate against the system trust store and
 against the pinned home key from DNS discovery. A mismatch is a hard
 failure, not a warning.
+
+ALPN `pamp/1` is offered by a client that connects to a home directly. A
+deployment MAY terminate TLS in front of the home (the reference
+architecture does this behind a proxy). In that case the proxy MUST pass
+the PAMP origin through unchanged and MUST NOT terminate HTTP/2 without
+forwarding the request body and headers; the home then relies on the
+proxy's certificate check, and the proxy is part of the home's trust
+boundary, as Section 11 already says.
 
 A home SHOULD support TLS session resumption and 0-RTT is forbidden,
 because 0-RTT replays an envelope deposit.
@@ -260,8 +271,13 @@ This document asks for:
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The HTTPS binding is the fourth component to
-build, after the core, the locator and the relay.
+The binding is implemented in `stillpost-client` 0.4.1 (`HttpTransport`)
+and exercised against `pamp-relay`. deposit, fetch, ack, prekey-count and
+mailbox-delete work. locator-get, locator-resolve, locator-publish and
+push-subscribe are declared and return an error until the relay grows
+them. The transport does not send an ALPN value; the relay is reached over
+HTTP in development and behind a TLS proxy in deployment. ETag locators
+and 304 replies are not implemented.
 
 # References
 
@@ -292,7 +308,7 @@ between editions without a new path prefix.
 | Constant | Value |
 |---|---|
 | ALPN | `pamp/1` |
-| Max frame (HTTPS) | 64 KiB |
+| Max frame (HTTPS) | 1 MiB |
 | Rekey cadence (HTTPS) | 32 messages or 7 days |
 | Content-Type | `application/cbor` |
 | Auth scheme | `PAMP` |

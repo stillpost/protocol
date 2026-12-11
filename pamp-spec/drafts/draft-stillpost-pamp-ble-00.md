@@ -66,16 +66,19 @@ interoperability.
 An envelope larger than 182 bytes is fragmented into chunks of 182 bytes,
 each carried as a separate notification on the same connection. The
 chunks are reassembled by sequence number. A missing chunk makes the
-whole envelope undeliverable; the sender retries.
+whole envelope undeliverable; the sender retries. The size class of the
+envelope is its padded length before fragmentation, so a class-0 envelope
+is 256 bytes and always takes two fragments.
 
 # Discovery
 
 Devices discover each other by BLE advertisement. The advertisement
-carries a service UUID specific to PAMP and a short hint: the first 8
-bytes of the account's current mailbox token, so that a device can tell
-whether an in-range peer is someone it talks to. The hint is not an
-identifier and cannot be linked to an account by a passive scanner
-without the mailbox token.
+carries a service UUID specific to PAMP and an 8-byte rendezvous hint.
+The hint is a random value chosen at pairing, stored in the sync blob and
+shared with the peer; it is not derived from the account id, the root key
+or a mailbox token. A device rotates it when a contact is removed. A
+passive scanner learns that a PAMP device is present and that its hint
+matches someone it already knows; it cannot link the hint to an account.
 
 A device that does not want to be discovered turns off advertisements.
 There is no "online" signal: advertisement is presence, and presence is
@@ -113,15 +116,15 @@ per 30 seconds. Read state travels only with a message.
 
 # Capabilities
 
-```
+~~~
 bearer-capabilities = {
   1 => uint,                 ; max frame size: 182 bytes
-  2 => bool,                 ; supports resume: true (within a connection)
+  2 => bool,                 ; resume: true, per connection
   3 => bool,                 ; supports push wake-up: false
   4 => uint,                 ; rekey cadence: 8 messages or 7 days
   5 => uint,                 ; shaping budget: reduced
 }
-```
+~~~
 
 Resume works within a single connection: a dropped connection can be
 reopened and the chunk sequence continues. A connection that is
@@ -166,8 +169,11 @@ documented in the PAMP registry.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The BLE binding is built after the core and
-the envelope-file binding.
+No BLE binding is implemented. The frame size, fragmentation, GATT
+service and rendezvous hint above are design, not a tested artifact. The
+binding is listed as normative for edition 0, but a client that does not
+implement it is still conformant for the bearers it does implement; the
+conformance suite has no BLE vector yet.
 
 # References
 

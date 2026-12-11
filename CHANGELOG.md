@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- PAMP: the `pamp` crate follows the revised schemas. The roster carries its
+  signer, the locator carries the roster and signer, the session ratchet key
+  is a hybrid KEM public key, the backup container is
+  `{version, salt, nonce, ciphertext}`, fetch and ack use the new field
+  numbers, the envelope-file field is named `signature`, and the size class
+  table matches the shaping document. All fourteen drafts are rendered and
+  all wire vectors are regenerated.
+
 - SPT/1.1 errata 1 (prose only): `SPECIFICATION-1.1.md` no longer calls its successor "SPT/2" or
   "Candida"; it names the Private Asynchronous Messaging Protocol (PAMP) instead and says plainly
   that it is a separate protocol. No wire, registry or conformance change. `SPECIFICATION.md` (1.0)

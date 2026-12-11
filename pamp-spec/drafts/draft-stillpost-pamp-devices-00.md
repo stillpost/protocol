@@ -85,7 +85,13 @@ A device whose lease is ending is warned 7 days in advance.
 
 A current device renews another device's lease by signing a roster update.
 The root key is not needed for renewal. A device cannot renew its own
-lease; it must be renewed by a peer.
+lease; it must be renewed by a peer. A roster update therefore carries a
+signer field: 0 for the root and 1 for a device, and in the second case
+the signer's device id. A verifier checks the signature against the key
+that the signer field names, and accepts a device-signed update only if
+the signing device is itself current and unexpired. Without this field a
+verifier cannot tell a root signature from a device signature, because
+both use the same hybrid signature algorithm.
 
 ## Revocation
 
@@ -111,29 +117,45 @@ It does not hold keys, which are derived.
 
 ## Encryption
 
-The sync blob is encrypted under the sync key, derived from the root key
-with the label `pamp/sync/1`:
+The sync key is derived from a per-account sync secret, not from the root
+key: a device never holds the root key (DEV-2), so a root-derived key
+would make the sync blob unreadable by every device.
 
-```
-sync-key = HKDF-Expand(root-key, "pamp/sync/1", 32)
-```
+~~~
+sync-key = HKDF-Expand(sync-secret, "pamp/sync/1", 32)
+~~~
 
-The sync key rotates when a device is removed: a new root-derived key is
-used and the old blob is invalidated. A device that is removed cannot
-read the new blob even if it still holds an old copy.
+`sync-secret` is 32 random bytes generated at account setup and shared
+with every new device at pairing. It is stored in the account state, not
+in the root. It rotates when a device is removed: the rotating device
+picks a new secret, re-encrypts the blob and publishes a
+`sync-key-rotation` record signed by a current roster device, which names
+the new secret to every remaining device through its own sealed session.
+A removed device keeps the old secret and cannot read the new blob even
+if it still holds an old copy (SYNC-1).
 
 ## Storage
 
-The sync blob is stored as a normal envelope at both homes, under a
-mailbox token derived for sync. It is fetched on device startup and on
-manual sync. A device that cannot reach either home uses its last cached
-copy and marks the sync state stale.
+The sync blob is stored as a normal envelope at both homes, under its own
+mailbox token:
+
+~~~
+sync-token = SHA-512("pamp/sync-mailbox/1" || account_id || home_id
+                     || epoch)[0:32]
+~~~
+
+It is fetched on device startup and on manual sync. A device that cannot
+reach either home uses its last cached copy and marks the sync state
+stale.
 
 ## Rollback detection
 
-The sync blob carries a monotone version counter. A device accepts a
-blob only if its version is greater than any it has seen. A home that
-serves an old blob is detected (SYNC-1).
+The sync blob carries a monotone version counter and a hybrid signature
+from a current roster device over the version and the ciphertext. A
+device accepts a blob only if the signature verifies against a current
+roster entry and the version is greater than any it has seen. A home that
+serves an old blob, or a device that tries to replay one, is detected
+(SYNC-1).
 
 # Backup container
 
@@ -144,19 +166,21 @@ can issue itself a roster.
 
 ## Format
 
-```
+~~~
 backup-container = {
   1 => uint,                  ; format version (1)
   2 => bytes,                 ; salt (16 bytes)
-  3 => bytes,                 ; encrypted payload
-  4 => bytes,                 ; authentication tag (16 bytes)
+  3 => bytes,                 ; AEAD nonce (12 bytes)
+  4 => bytes,                 ; ciphertext and 16-byte tag
 }
-```
+~~~
 
-The encryption key is derived from the phrase with Argon2id (parameters
-fixed by the edition) and the label `pamp/backup/1`. The payload is
+The key is the 32-byte output of Argon2id over the 24-word phrase (UTF-8,
+NFKD) and the salt, with m = 64 MiB, t = 3, p = 1. These parameters are
+part of edition 0 and MUST NOT change within it. The payload is
 deterministic CBOR. A backup is portable: it can be stored on paper, on
-a stick, or in a cloud the user trusts.
+a stick, or in a cloud the user trusts. A backup is useless without the
+phrase, and the phrase alone does not need a backup.
 
 ## Restore
 
@@ -167,9 +191,11 @@ if the loss was a theft.
 
 # Recovery phrase
 
-The recovery phrase is 24 words from a fixed wordlist, encoding 256
-bits of entropy. It derives the root key through Argon2id and the label
-`pamp/root-derive/1`. The phrase is never stored on a device. A client
+The recovery phrase is 24 words from the fixed BIP-39 English list,
+encoding 256 bits of entropy with an 8-bit checksum. It derives the 153
+byte root seed through Argon2id and the label `pamp/root-derive/1`, with
+m = 64 MiB, t = 3, p = 1 and the label as the salt. Those parameters are
+part of edition 0. The phrase is never stored on a device. A client
 shows it once at setup, asks the user to write it down, and never shows
 it again unless the user explicitly requests it.
 
@@ -188,14 +214,14 @@ went.
 
 ## Succession statement
 
-```
+~~~
 succession-statement = {
-  1 => bytes,                 ; old account root (public key)
-  2 => bytes,                 ; new account root (public key)
-  3 => unix-seconds,          ; issued at
-  4 => hybrid-sig,            ; signed by the old root
+  1 => account-id,            ; old account identifier (48 bytes)
+  2 => account-id,            ; new account identifier (48 bytes)
+  3 => hybrid-sig,            ; signed by the old root
+  4 => unix-seconds,          ; issued at
 }
-```
+~~~
 
 The statement is signed by the old root key, so a 1.x client can verify
 it with the old account's public key. It is published on the 1.x relay
@@ -255,8 +281,13 @@ statement to be documented in the PAMP registry.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. Devices and backup are built after the core, the
-locator and the relay.
+The `pamp` crate implements phrase encoding and derivation, the backup
+container, and the roster, revocation and succession types. The
+`stillpost-client` crate implements setup, join and recover, and asserts
+that the root seed is not written to the device store. Leases, renewal,
+sync blobs, the sync-key rotation record and remote wipe are not
+implemented. The root-is-absent invariant is tested; the other properties
+in this document remain "target".
 
 # References
 

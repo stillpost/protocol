@@ -90,8 +90,9 @@ catalogue scopes ROOM-1 accordingly.
 
 PAMP registers a private-use MLS ciphersuite. It combines:
 
-- a hybrid KEM for key agreement: X448 plus ML-KEM-1024, using the
-  X-Wing combiner from the core document;
+- a hybrid KEM for key agreement: X448 plus ML-KEM-1024, with the dual-PRF
+  combiner of the core document but the label `pamp/room/1` in place of
+  `pamp/intro/1`, so a room secret and an intro secret cannot collide;
 - a hybrid signature for authentication: Ed448 plus ML-DSA-87, combined
   as a composite signature under the PAMP COSE profile;
 - AES-256-GCM or ChaCha20-Poly1305 for the AEAD, chosen at room
@@ -153,9 +154,11 @@ recipients.
 
 The trade-off is that a member MUST fetch its own envelope per epoch,
 which the shaping profile prices in. A room of N members produces N
-envelope fetches per epoch at the DS, and the DS learns only that N
-fetches happened, not who made them, because the fetches are under
-mailbox tokens.
+envelope fetches per epoch at the DS. The DS learns the number of fetches
+and the mailbox tokens they use; it does not learn which account a token
+belongs to. Size is therefore not hidden from the DS when a room is small
+enough to count, and META-2 covers membership, not size. A room that
+needs size hiding must batch fetches so that the count carries no signal.
 
 # Delivery-service takeover
 
@@ -257,8 +260,11 @@ registry.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. Rooms are built after the core, the locator and
-the relay, because they depend on all three.
+The `pamp` crate defines the room create, commit and channel post types
+and their CBOR. No MLS stack, private-use ciphersuite, DS, candidate list
+or channel feed is implemented. `stillpost-client` stores room objects but
+cannot create or run a room. ROOM-1, ROOM-2, META-2 and DENY-2 remain
+"target", and META-2 is scoped to membership as Section 6 says.
 
 # References
 

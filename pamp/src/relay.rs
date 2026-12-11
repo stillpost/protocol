@@ -50,6 +50,7 @@ impl DepositRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchRequest {
     pub mailbox_token: [u8; 32],
+    pub capability: [u8; 32],
     pub from_counter: u64,
 }
 
@@ -57,20 +58,25 @@ impl FetchRequest {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Uint(self.from_counter)),
+            (Value::Uint(2), Value::Bytes(self.capability.to_vec())),
+            (Value::Uint(3), Value::Uint(self.from_counter)),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        if mt.len() != 32 {
-            return Err(Error::new("mailbox token size"));
+        let cap = as_bytes(get(m, 2)?)?;
+        if mt.len() != 32 || cap.len() != 32 {
+            return Err(Error::new("size mismatch"));
         }
         let mut mailbox_token = [0u8; 32];
+        let mut capability = [0u8; 32];
         mailbox_token.copy_from_slice(mt);
+        capability.copy_from_slice(cap);
         Ok(FetchRequest {
             mailbox_token,
-            from_counter: as_uint(get(m, 2)?)?,
+            capability,
+            from_counter: as_uint(get(m, 3)?)?,
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -84,36 +90,33 @@ impl FetchRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
     pub mailbox_token: [u8; 32],
-    pub envelope_nonce: [u8; 16],
-    pub counter: u64,
-    pub sig: Vec<u8>,
+    pub capability: [u8; 32],
+    pub seq: u64,
 }
 
 impl Ack {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Bytes(self.envelope_nonce.to_vec())),
-            (Value::Uint(3), Value::Uint(self.counter)),
-            (Value::Uint(4), Value::Bytes(self.sig.clone())),
+            (Value::Uint(2), Value::Bytes(self.capability.to_vec())),
+            (Value::Uint(3), Value::Uint(self.seq)),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        let en = as_bytes(get(m, 2)?)?;
-        if mt.len() != 32 || en.len() != 16 {
+        let cap = as_bytes(get(m, 2)?)?;
+        if mt.len() != 32 || cap.len() != 32 {
             return Err(Error::new("size mismatch"));
         }
         let mut mailbox_token = [0u8; 32];
-        let mut envelope_nonce = [0u8; 16];
+        let mut capability = [0u8; 32];
         mailbox_token.copy_from_slice(mt);
-        envelope_nonce.copy_from_slice(en);
+        capability.copy_from_slice(cap);
         Ok(Ack {
             mailbox_token,
-            envelope_nonce,
-            counter: as_uint(get(m, 3)?)?,
-            sig: as_bytes(get(m, 4)?)?.to_vec(),
+            capability,
+            seq: as_uint(get(m, 3)?)?,
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -127,7 +130,7 @@ impl Ack {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailureReport {
     pub mailbox_token: [u8; 32],
-    pub envelope_nonce: [u8; 16],
+    pub counter: u64,
     pub reason: u64,
     pub sig: Vec<u8>,
 }
@@ -136,7 +139,7 @@ impl FailureReport {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Bytes(self.envelope_nonce.to_vec())),
+            (Value::Uint(2), Value::Uint(self.counter)),
             (Value::Uint(3), Value::Uint(self.reason)),
             (Value::Uint(4), Value::Bytes(self.sig.clone())),
         ])
@@ -144,17 +147,14 @@ impl FailureReport {
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        let en = as_bytes(get(m, 2)?)?;
-        if mt.len() != 32 || en.len() != 16 {
-            return Err(Error::new("size mismatch"));
+        if mt.len() != 32 {
+            return Err(Error::new("mailbox token size"));
         }
         let mut mailbox_token = [0u8; 32];
-        let mut envelope_nonce = [0u8; 16];
         mailbox_token.copy_from_slice(mt);
-        envelope_nonce.copy_from_slice(en);
         Ok(FailureReport {
             mailbox_token,
-            envelope_nonce,
+            counter: as_uint(get(m, 2)?)?,
             reason: as_uint(get(m, 3)?)?,
             sig: as_bytes(get(m, 4)?)?.to_vec(),
         })
@@ -280,6 +280,7 @@ mod tests {
     fn fetch_request_roundtrip() {
         let f = FetchRequest {
             mailbox_token: [0x44; 32],
+            capability: [0x45; 32],
             from_counter: 5,
         };
         let b = f.encode().unwrap();
@@ -291,9 +292,8 @@ mod tests {
     fn ack_roundtrip() {
         let a = Ack {
             mailbox_token: [0x55; 32],
-            envelope_nonce: [0x66; 16],
-            counter: 9,
-            sig: vec![0x77; 64],
+            capability: [0x66; 32],
+            seq: 9,
         };
         let b = a.encode().unwrap();
         assert_eq!(a, Ack::decode(&b).unwrap());
@@ -304,7 +304,7 @@ mod tests {
     fn failure_report_roundtrip() {
         let fr = FailureReport {
             mailbox_token: [0x88; 32],
-            envelope_nonce: [0x99; 16],
+            counter: 99,
             reason: 1,
             sig: vec![0xaa; 64],
         };

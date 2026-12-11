@@ -2,7 +2,7 @@
 ; Normative CDDL module: algorithm identifiers and hybrid crypto containers.
 
 ; --- algorithm identifiers (registry values) ---
-alg-kem-hybrid    = 1   ; X448 + ML-KEM-1024, X-Wing combiner
+alg-kem-hybrid    = 1   ; X448 + ML-KEM-1024, PAMP dual-PRF combiner
 alg-sig-hybrid    = 1   ; Ed448 + ML-DSA-87
 alg-aead-aes      = 1   ; AES-256-GCM
 alg-aead-chacha   = 2   ; ChaCha20-Poly1305
@@ -28,6 +28,11 @@ hybrid-kem-pk = {
 ; pk  = mldsa_pk  (2592 bytes) || trad_pk  (57 bytes,  Ed448)
 hybrid-sig = bytes .size 4741
 hybrid-sig-pk = bytes .size 2649
+
+; --- root key ---
+; root-pk = ed448-pk (57) || ml-dsa-87-pk (2592) || ml-kem-1024-pk (1568)
+root-pk = bytes .size 4217
+root-sig = hybrid-sig
 
 ; --- COSE composite signature profile (PAMP-defined; proposed to LAMPS) ---
 ; M' = Prefix || Label || len(ctx) || ctx || PH(M)

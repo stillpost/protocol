@@ -8,15 +8,14 @@ envelope = {
   4 => bytes,                ; sealed body (ratchet header + content + fill)
 }
 
-; Body, after decryption:
+; The plaintext of field 4, after decryption. This is `sealed-body` in the
+; content document; the two names are the same map.
 envelope-body = {
-  1 => session-id,           ; session
-  2 => uint,                 ; ratchet counter
-  3 => envelope-nonce,       ; random nonce
-  4 => ratchet-mac,          ; per-message MAC
-  5 => aead-nonce,           ; AEAD nonce
-  6 => bytes,                ; AEAD ciphertext
-  7 => bytes,                ; shaping fill
+  1 => uint,                 ; ratchet counter
+  2 => bytes .size 12,       ; AEAD nonce
+  3 => ratchet-mac,          ; per-message MAC (16 bytes)
+  4 => content,              ; one content item (content.cddl)
+  5 => bytes,                ; shaping fill
 }
 
 delivery-capability = bytes .size 32
@@ -29,19 +28,63 @@ deposit-request = {
 
 fetch-request = {
   1 => mailbox-token,
-  2 => uint,                 ; from counter (0 = all)
+  2 => delivery-capability,  ; device capability
+  3 => uint,                 ; cursor (0 = from the start)
 }
 
-ack = {
+ack-request = {
   1 => mailbox-token,
-  2 => envelope-nonce,
-  3 => uint,                 ; counter acknowledged
-  4 => hybrid-sig,           ; signed by the receiving device
+  2 => delivery-capability,  ; device capability
+  3 => uint,                 ; sequence number acknowledged
+}
+
+deposit-ack = {
+  1 => uint,                 ; assigned sequence number
+  2 => bytes,                ; signature; empty in edition 0
+}
+
+mailbox-delete-request = {
+  1 => delivery-capability,  ; device capability
+  2 => mailbox-token,
+}
+
+capability-issue-request = {
+  1 => delivery-capability,  ; device capability
+  2 => mailbox-token,
+  3 => uint,                 ; scope: 1 = deposit only
+  4 => uint,                 ; expiry (unix seconds, 0 = none)
+}
+
+capability-issue-response = {
+  1 => delivery-capability,  ; the new capability
+}
+
+capability-revoke-request = {
+  1 => delivery-capability,  ; device capability
+  2 => delivery-capability,  ; capability to revoke
+}
+
+prekey-count-request = {
+  1 => delivery-capability,  ; device capability
+}
+
+prekey-count-response = {
+  1 => uint,                 ; keys left in the spool
+}
+
+push-subscribe-request = {
+  1 => delivery-capability,  ; device capability
+  2 => tstr,                 ; push endpoint
+  3 => bytes,                ; subscription keys
+}
+
+push-subscribe-response = {
+  1 => bytes,                ; wake-up token
 }
 
 failure-report = {
   1 => mailbox-token,
-  2 => envelope-nonce,
+  2 => uint,                 ; counter
   3 => failure-reason,
   4 => hybrid-sig,
 }

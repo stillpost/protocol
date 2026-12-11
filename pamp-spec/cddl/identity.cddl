@@ -26,7 +26,9 @@ roster = {
   1 => account-id,           ; account
   2 => roster-version,       ; version
   3 => [1* device-entry],    ; devices
-  4 => hybrid-sig,           ; root signature (or device signature for renewal)
+  4 => hybrid-sig,           ; signature by the signer named in field 5
+  5 => uint,                 ; 0 = root, 1 = device
+  6 => device-id,            ; signer device id when field 5 is 1
 }
 
 intro-key = {

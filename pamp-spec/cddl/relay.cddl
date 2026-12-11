@@ -12,6 +12,7 @@ relay-op = &(
   locator-publish: 8,
   prekey-count: 9,
   mailbox-delete: 10,
+  push-subscribe: 11,
 )
 
 relay-error = {
@@ -19,6 +20,22 @@ relay-error = {
   2 => tstr,                 ; title
   3 => tstr,                 ; detail
 }
+
+; Error codes 1-12 are defined in the relay document.
+relay-error-code = &(
+  capability-missing: 1,
+  capability-invalid: 2,
+  capability-expired: 3,
+  size-mismatch: 4,
+  mailbox-unknown: 5,
+  rate-limited: 6,
+  proof-invalid: 7,
+  version-stale: 8,
+  not-found: 9,
+  internal: 10,
+  version-unsupported: 11,
+  unsupported-media-type: 12,
+)
 
 ; bearer interface (abstract; each binding profiles it)
 bearer-capabilities = {

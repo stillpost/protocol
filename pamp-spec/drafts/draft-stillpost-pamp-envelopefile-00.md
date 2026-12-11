@@ -45,7 +45,7 @@ The binding is the simplest of the four. It has no connection, no
 session, no push and no rate limit. It has a frame, a file format and a
 reading rule. Because there is no size limit, it is the bearer of choice
 for the first message in a pairing, for a full history export, and for
-any message larger than 64 KiB.
+any message larger than the largest size class (1 MiB).
 
 ## Requirements language
 
@@ -65,17 +65,17 @@ An envelope file is deterministic CBOR. Its media type is
 `application/pamp-envelope`. The file extension is `.pamp`. The structure
 is:
 
-```
+~~~
 envelope-file = {
   1 => uint,                  ; format version (1)
   2 => [1* envelope-entry],  ; entries
-  3 => bytes,                 ; file-level MAC (HMAC-SHA-512 truncated, 16 bytes)
+  3 => bytes,                 ; signature, or empty when unsigned
 }
-```
+~~~
 
 An `envelope-entry` is:
 
-```
+~~~
 envelope-entry = {
   1 => mailbox-token,         ; routing label
   2 => size-class,            ; bucket
@@ -83,12 +83,15 @@ envelope-entry = {
   4 => bytes,                 ; sealed body
   5 => bytes,                 ; envelope nonce (16 bytes)
 }
-```
+~~~
 
-The file-level MAC covers fields 1 and 2 and is keyed by a key derived
-from the recipient's device key, so that a tampered file is rejected
-before any envelope is opened. The MAC does not provide confidentiality;
-the envelopes are already sealed.
+Field 3 is a hybrid signature by the writing device over fields 1 and 2,
+and may be empty when the writer has no roster device key (for example a
+first-contact file). The signature proves who wrote the file, which the
+sealed envelopes cannot: a file can carry entries for several recipients,
+so a single MAC keyed by "the recipient's device key" does not exist. The
+signature provides no confidentiality; the envelopes are already sealed,
+and each entry's AEAD authenticates its own body.
 
 # Reading rule
 
@@ -99,8 +102,8 @@ a session the device does not hold. A client MUST NOT delete the file
 after reading; deletion is the user's decision.
 
 A client that writes an envelope file writes one entry per recipient
-session. It fills each entry to its size class before writing. It
-computes the file-level MAC last.
+session. It fills each entry to its size class before writing. It signs
+the file last, or leaves field 3 empty.
 
 # First contact
 
@@ -120,15 +123,15 @@ the clear, so a reader of the file learns the bucket, not the count.
 
 # Capabilities
 
-```
+~~~
 bearer-capabilities = {
-  1 => uint,                 ; max frame size: unbounded (0 means no limit)
+  1 => uint,                 ; max frame: 0 = no limit
   2 => bool,                 ; supports resume: false
   3 => bool,                 ; supports push wake-up: false
   4 => uint,                 ; rekey cadence: 32 messages or 7 days
   5 => uint,                 ; shaping budget: on
 }
-```
+~~~
 
 There is no resume: a file is read whole or not at all. There is no push:
 the recipient polls the file location or is told by the carrier.
@@ -146,8 +149,10 @@ it. The envelopes are sealed, so content is safe, but the existence of
 the file, its size class and its timing are visible. A user who needs
 stronger protection encrypts the stick or uses a different bearer.
 
-**The file-level MAC is not authentication of the sender.** It is a
-tamper check. Sender authentication is inside the sealed envelope.
+**The file signature is optional.** Sender authentication is inside each
+sealed envelope; the file signature only binds the set of entries to a
+device. A file with an empty field 3 is valid, and a reader must not treat
+it as authenticated beyond its entries.
 
 # Privacy considerations
 
@@ -163,9 +168,11 @@ the file extension `.pamp`.
 
 # Implementation status
 
-The reference implementation is the `pamp` crate. The envelope-file binding is the second
-component to build, after the core, because it is the simplest bearer and
-unblocks offline testing.
+The `pamp` crate implements the envelope-file, entry and file-MAC types,
+including enrolment of the nonce per entry. The file signature, the
+reader/writer rules and the padding above are not implemented; the type
+still carries the older 16-byte MAC field. That is a known deviation and
+the code must follow this document before the binding is called complete.
 
 # References
 
