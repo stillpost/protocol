@@ -168,11 +168,10 @@ the file extension `.pamp`.
 
 # Implementation status
 
-The `pamp` crate implements the envelope-file, entry and file-MAC types,
-including enrolment of the nonce per entry. The file signature, the
-reader/writer rules and the padding above are not implemented; the type
-still carries the older 16-byte MAC field. That is a known deviation and
-the code must follow this document before the binding is called complete.
+The `pamp` crate implements the envelope-file and entry types, including
+the per-entry nonce and the signature field. `stillpost-client` can write
+and read an envelope file. Signing the file and padding each entry to its
+size class are not implemented.
 
 # References
 

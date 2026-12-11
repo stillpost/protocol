@@ -8,6 +8,7 @@ pub mod content;
 pub mod crypto;
 pub mod envelope;
 pub mod error;
+pub mod fragment;
 pub mod identity;
 pub mod locator;
 pub mod phrase;
@@ -17,8 +18,11 @@ pub mod session;
 pub mod sync;
 
 pub use cbor::{Value, decode, encode};
-pub use content::{Attachment, ChunkRef, Content, Poll, SealedBody, ViewOnce};
+pub use content::{Attachment, CallControl, ChunkRef, Content, Poll, SealedBody, ViewOnce};
 pub use envelope::{Envelope, EnvelopeEntry, EnvelopeFile};
+pub use fragment::{
+    BLE_FRAME, Fragment, fragment_ble, fragment_lora, reassemble_ble, reassemble_lora,
+};
 pub use error::{Error, Result};
 pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, SuccessionStatement};
 pub use locator::{HomeEntry, KtProof, LocatorRecord};

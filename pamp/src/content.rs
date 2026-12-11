@@ -40,6 +40,51 @@ impl Content {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallControl {
+    /// 0 offer, 1 answer, 2 ice, 3 hangup.
+    pub action: u64,
+    pub sdp: String,
+    pub candidates: Vec<Vec<u8>>,
+}
+
+impl CallControl {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Uint(self.action)),
+            (Value::Uint(2), Value::Text(self.sdp.clone())),
+            (
+                Value::Uint(3),
+                Value::Array(
+                    self.candidates
+                        .iter()
+                        .map(|c| Value::Bytes(c.clone()))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        let arr = as_array(get(m, 3)?)?;
+        let mut candidates = Vec::new();
+        for c in arr {
+            candidates.push(as_bytes(c)?.to_vec());
+        }
+        Ok(CallControl {
+            action: as_uint(get(m, 1)?)?,
+            sdp: as_text(get(m, 2)?)?.to_string(),
+            candidates,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
 /// The plaintext inside an envelope (cddl `sealed-body`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SealedBody {
@@ -307,6 +352,18 @@ mod tests {
         let d = Attachment::from_value(&crate::cbor::decode(&b).unwrap()).unwrap();
         assert_eq!(a, d);
         std::fs::write("/tmp/attachment_hex.txt", hex_full(&b)).unwrap();
+    }
+
+    #[test]
+    fn call_control_roundtrip() {
+        let c = CallControl {
+            action: 0,
+            sdp: "v=0".into(),
+            candidates: vec![vec![1, 2, 3]],
+        };
+        let b = c.encode().unwrap();
+        assert_eq!(c, CallControl::decode(&b).unwrap());
+        std::fs::write("/tmp/call_control_hex.txt", hex_full(&b)).unwrap();
     }
 
     #[test]

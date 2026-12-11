@@ -169,11 +169,12 @@ documented in the PAMP registry.
 
 # Implementation status
 
-No BLE binding is implemented. The frame size, fragmentation, GATT
-service and rendezvous hint above are design, not a tested artifact. The
-binding is listed as normative for edition 0, but a client that does not
-implement it is still conformant for the bearers it does implement; the
-conformance suite has no BLE vector yet.
+The `pamp` crate implements the 182-byte fragmentation and its
+reassembly. The GATT service, the advertisement and the rendezvous hint
+above are design, not a tested artifact. The binding is listed as
+normative for edition 0, but a client that does not implement it is still
+conformant for the bearers it does implement; the conformance suite has no
+BLE vector yet.
 
 # References
 

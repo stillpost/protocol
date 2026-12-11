@@ -172,9 +172,10 @@ PAMP registry. No new registry is requested.
 
 # Implementation status
 
-No LoRa binding is implemented and no hardware has been tested. The
-fragment header, duty-cycle rules and size classes above are design. A
-client that does not implement LoRa is conformant for the bearers it does
+The `pamp` crate implements the fragment map, the frame-size check and
+reassembly. No radio binding is implemented and no hardware has been
+tested; the duty-cycle rules and size classes above are design. A client
+that does not implement LoRa is conformant for the bearers it does
 implement.
 
 # References
