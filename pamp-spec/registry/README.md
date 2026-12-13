@@ -1,7 +1,7 @@
 # PAMP IANA registries
 
 These files hold the initial contents of the registries requested by
-`draft-stillpost-pamp-architecture-00.md`. They are the source of truth
+`draft-malakar-pamp-architecture-00.md`. They are the source of truth
 for the values used in the CDDL modules and the drafts. A change to a
 registry here requires a matching change in the drafts and in the CDDL.
 

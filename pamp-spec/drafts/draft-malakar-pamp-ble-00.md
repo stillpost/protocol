@@ -1,7 +1,7 @@
 ---
 title: "PAMP over Bluetooth LE"
 abbrev: "PAMP BLE"
-docname: draft-stillpost-pamp-ble-00
+docname: draft-malakar-pamp-ble-00
 category: info
 submissiontype: independent
 ipr: trust200902

@@ -1,7 +1,7 @@
 ---
 title: "Stillcode: Circular Codes for PAMP Pairing"
 abbrev: "PAMP Stillcode"
-docname: draft-stillpost-pamp-stillcode-00
+docname: draft-malakar-pamp-stillcode-00
 category: info
 submissiontype: independent
 ipr: trust200902

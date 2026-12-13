@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): Onion Deposits"
 abbrev: "PAMP Onion"
-docname: draft-stillpost-pamp-onion-00
+docname: draft-malakar-pamp-onion-00
 category: info
 submissiontype: independent
 ipr: trust200902

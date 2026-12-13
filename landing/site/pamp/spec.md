@@ -24,6 +24,14 @@ not submitted anywhere.
 | [shaping](/pamp/drafts/shaping/) | Traffic Shaping and Transports |
 | [calls](/pamp/drafts/calls/) | Calls |
 | [stillcode](/pamp/drafts/stillcode/) | Stillcode (informative) |
+| [properties](/pamp/drafts/properties/) | Security Properties and Formal Verification |
+| [direct](/pamp/drafts/direct/) | The Direct Channel |
+| [onion](/pamp/drafts/onion/) | Onion Deposits |
+| [groups](/pamp/drafts/groups/) | The Epoch Tree |
+| [threshold](/pamp/drafts/threshold/) | Threshold Custody |
+| [performance](/pamp/drafts/performance/) | Performance |
+
+Each draft is named `draft-malakar-pamp-<document>-00`.
 
 The sources are in
 [`pamp-spec/drafts`](https://github.com/stillpost/protocol/tree/main/pamp-spec/drafts).

@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): the Direct Channel"
 abbrev: "PAMP Direct"
-docname: draft-stillpost-pamp-direct-00
+docname: draft-malakar-pamp-direct-00
 category: info
 submissiontype: independent
 ipr: trust200902

@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): Threshold Custody"
 abbrev: "PAMP Custody"
-docname: draft-stillpost-pamp-threshold-00
+docname: draft-malakar-pamp-threshold-00
 category: info
 submissiontype: independent
 ipr: trust200902

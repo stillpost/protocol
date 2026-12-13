@@ -1,7 +1,7 @@
 ---
 title: "PAMP Locator and Contact Token"
 abbrev: "PAMP Locator"
-docname: draft-stillpost-pamp-locator-00
+docname: draft-malakar-pamp-locator-00
 category: info
 submissiontype: independent
 ipr: trust200902

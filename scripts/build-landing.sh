@@ -42,7 +42,7 @@ rm -rf landing/site/pamp/drafts
 mkdir -p landing/site/pamp/drafts
 for f in pamp-spec/drafts/*.md; do
 	slug=$(basename "$f" .md)
-	slug=${slug#draft-stillpost-pamp-}
+	slug=${slug#draft-malakar-pamp-}
 	slug=${slug%-00}
 	title=$(sed -n 's/^title:[[:space:]]*//p' "$f" | head -1 | sed 's/^"//; s/"$//')
 	{

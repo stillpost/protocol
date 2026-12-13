@@ -1,7 +1,7 @@
 ---
 title: "PAMP Traffic Shaping and Transports"
 abbrev: "PAMP Shaping"
-docname: draft-stillpost-pamp-shaping-00
+docname: draft-malakar-pamp-shaping-00
 category: info
 submissiontype: independent
 ipr: trust200902

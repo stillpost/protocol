@@ -1,7 +1,7 @@
 ---
 title: "PAMP Devices, Backup and Migration"
 abbrev: "PAMP Devices"
-docname: draft-stillpost-pamp-devices-00
+docname: draft-malakar-pamp-devices-00
 category: info
 submissiontype: independent
 ipr: trust200902

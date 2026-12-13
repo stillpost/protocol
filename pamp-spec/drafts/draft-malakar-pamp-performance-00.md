@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): Performance"
 abbrev: "PAMP Performance"
-docname: draft-stillpost-pamp-performance-00
+docname: draft-malakar-pamp-performance-00
 category: info
 submissiontype: independent
 ipr: trust200902

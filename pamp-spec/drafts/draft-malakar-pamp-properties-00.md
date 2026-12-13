@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): Security Properties and Formal Verification"
 abbrev: "PAMP Properties"
-docname: draft-stillpost-pamp-properties-00
+docname: draft-malakar-pamp-properties-00
 category: info
 submissiontype: independent
 ipr: trust200902

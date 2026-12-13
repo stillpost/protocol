@@ -13,26 +13,26 @@ in the workspace).
 
 | # | Title | File | State |
 |---|---|---|---|
-| 1 | Architecture and Threat Model | drafts/draft-stillpost-pamp-architecture-00.md | complete |
-| 2 | Core: Identity, Sessions and Key Schedule | drafts/draft-stillpost-pamp-core-00.md | complete |
-| 3 | Locator and Contact Token | drafts/draft-stillpost-pamp-locator-00.md | complete |
-| 4 | Relay Protocol | drafts/draft-stillpost-pamp-relay-00.md | complete |
-| 5 | PAMP over HTTPS | drafts/draft-stillpost-pamp-https-00.md | complete |
-| 6 | PAMP over Envelope Files | drafts/draft-stillpost-pamp-envelopefile-00.md | complete |
-| 7 | PAMP over Bluetooth LE | drafts/draft-stillpost-pamp-ble-00.md | complete |
-| 8 | PAMP over LoRa | drafts/draft-stillpost-pamp-lora-00.md | complete |
-| 9 | Rooms and Channels | drafts/draft-stillpost-pamp-rooms-00.md | complete |
-| 10 | Devices, Backup and Migration | drafts/draft-stillpost-pamp-devices-00.md | complete |
-| 11 | Messages and Content Types | drafts/draft-stillpost-pamp-content-00.md | complete |
-| 12 | Traffic Shaping and Transports | drafts/draft-stillpost-pamp-shaping-00.md | complete |
-| 13 | Calls | drafts/draft-stillpost-pamp-calls-00.md | complete |
-| 14 | Stillcode (informative) | drafts/draft-stillpost-pamp-stillcode-00.md | complete |
-| 15 | Security Properties and Formal Verification | drafts/draft-stillpost-pamp-properties-00.md | complete |
-| 16 | The Direct Channel | drafts/draft-stillpost-pamp-direct-00.md | complete |
-| 17 | Onion Deposits | drafts/draft-stillpost-pamp-onion-00.md | complete |
-| 18 | The Epoch Tree | drafts/draft-stillpost-pamp-groups-00.md | complete |
-| 19 | Threshold Custody | drafts/draft-stillpost-pamp-threshold-00.md | complete |
-| 20 | Performance | drafts/draft-stillpost-pamp-performance-00.md | complete |
+| 1 | Architecture and Threat Model | drafts/draft-malakar-pamp-architecture-00.md | complete |
+| 2 | Core: Identity, Sessions and Key Schedule | drafts/draft-malakar-pamp-core-00.md | complete |
+| 3 | Locator and Contact Token | drafts/draft-malakar-pamp-locator-00.md | complete |
+| 4 | Relay Protocol | drafts/draft-malakar-pamp-relay-00.md | complete |
+| 5 | PAMP over HTTPS | drafts/draft-malakar-pamp-https-00.md | complete |
+| 6 | PAMP over Envelope Files | drafts/draft-malakar-pamp-envelopefile-00.md | complete |
+| 7 | PAMP over Bluetooth LE | drafts/draft-malakar-pamp-ble-00.md | complete |
+| 8 | PAMP over LoRa | drafts/draft-malakar-pamp-lora-00.md | complete |
+| 9 | Rooms and Channels | drafts/draft-malakar-pamp-rooms-00.md | complete |
+| 10 | Devices, Backup and Migration | drafts/draft-malakar-pamp-devices-00.md | complete |
+| 11 | Messages and Content Types | drafts/draft-malakar-pamp-content-00.md | complete |
+| 12 | Traffic Shaping and Transports | drafts/draft-malakar-pamp-shaping-00.md | complete |
+| 13 | Calls | drafts/draft-malakar-pamp-calls-00.md | complete |
+| 14 | Stillcode (informative) | drafts/draft-malakar-pamp-stillcode-00.md | complete |
+| 15 | Security Properties and Formal Verification | drafts/draft-malakar-pamp-properties-00.md | complete |
+| 16 | The Direct Channel | drafts/draft-malakar-pamp-direct-00.md | complete |
+| 17 | Onion Deposits | drafts/draft-malakar-pamp-onion-00.md | complete |
+| 18 | The Epoch Tree | drafts/draft-malakar-pamp-groups-00.md | complete |
+| 19 | Threshold Custody | drafts/draft-malakar-pamp-threshold-00.md | complete |
+| 20 | Performance | drafts/draft-malakar-pamp-performance-00.md | complete |
 
 "complete" means the text is internally consistent, every schema names
 its fields and lengths, every property row names an artifact that does

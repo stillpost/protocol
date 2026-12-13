@@ -1,7 +1,7 @@
 ---
 title: "PAMP over Envelope Files"
 abbrev: "PAMP Envelope File"
-docname: draft-stillpost-pamp-envelopefile-00
+docname: draft-malakar-pamp-envelopefile-00
 category: info
 submissiontype: independent
 ipr: trust200902

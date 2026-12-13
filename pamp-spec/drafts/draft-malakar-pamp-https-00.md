@@ -1,7 +1,7 @@
 ---
 title: "PAMP over HTTPS"
 abbrev: "PAMP HTTPS"
-docname: draft-stillpost-pamp-https-00
+docname: draft-malakar-pamp-https-00
 category: info
 submissiontype: independent
 ipr: trust200902

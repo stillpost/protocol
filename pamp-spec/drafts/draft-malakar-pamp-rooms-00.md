@@ -1,7 +1,7 @@
 ---
 title: "PAMP Rooms and Channels"
 abbrev: "PAMP Rooms"
-docname: draft-stillpost-pamp-rooms-00
+docname: draft-malakar-pamp-rooms-00
 category: info
 submissiontype: independent
 ipr: trust200902

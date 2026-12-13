@@ -1,7 +1,7 @@
 ---
 title: "PAMP over LoRa"
 abbrev: "PAMP LoRa"
-docname: draft-stillpost-pamp-lora-00
+docname: draft-malakar-pamp-lora-00
 category: info
 submissiontype: independent
 ipr: trust200902

@@ -1,7 +1,7 @@
 ---
 title: "PAMP Calls"
 abbrev: "PAMP Calls"
-docname: draft-stillpost-pamp-calls-00
+docname: draft-malakar-pamp-calls-00
 category: info
 submissiontype: independent
 ipr: trust200902

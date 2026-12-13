@@ -1,7 +1,7 @@
 ---
 title: "PAMP Messages and Content Types"
 abbrev: "PAMP Content"
-docname: draft-stillpost-pamp-content-00
+docname: draft-malakar-pamp-content-00
 category: info
 submissiontype: independent
 ipr: trust200902

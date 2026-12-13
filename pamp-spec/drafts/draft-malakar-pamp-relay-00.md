@@ -1,7 +1,7 @@
 ---
 title: "PAMP Relay Protocol"
 abbrev: "PAMP Relay"
-docname: draft-stillpost-pamp-relay-00
+docname: draft-malakar-pamp-relay-00
 category: info
 submissiontype: independent
 ipr: trust200902

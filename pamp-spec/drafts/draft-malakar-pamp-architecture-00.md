@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): Architecture and Threat Model"
 abbrev: "PAMP Architecture"
-docname: draft-stillpost-pamp-architecture-00
+docname: draft-malakar-pamp-architecture-00
 category: info
 submissiontype: independent
 ipr: trust200902
@@ -100,26 +100,26 @@ precise statement of every property this document lists.
 
 | Document | Defines |
 |---|---|
-| draft-stillpost-pamp-architecture | Roles, the hostile middle, the threat model, the property catalogue |
-| draft-stillpost-pamp-core | Identity, root and device keys, sessions, the ratchet and key schedule |
-| draft-stillpost-pamp-locator | Contact tokens, the locator record, the key transparency log, discovery |
-| draft-stillpost-pamp-relay | The bearer interface, relay operations, the exposed and deviating home |
-| draft-stillpost-pamp-https | The HTTPS binding (camouflage profile) |
-| draft-stillpost-pamp-direct | The native two-message transport channel |
-| draft-stillpost-pamp-onion | Stateless onion-wrapped deposits |
-| draft-stillpost-pamp-envelopefile | The envelope-file bearer |
-| draft-stillpost-pamp-ble | The Bluetooth LE bearer |
-| draft-stillpost-pamp-lora | The LoRa bearer |
-| draft-stillpost-pamp-rooms | Rooms, channels, takeover, and the MLS interop profile |
-| draft-stillpost-pamp-groups | The epoch tree: group key agreement and commit profiles |
-| draft-stillpost-pamp-devices | Devices, leases, revocation, sync, backup and migration |
-| draft-stillpost-pamp-threshold | Threshold custody of the root phrase and the home key |
-| draft-stillpost-pamp-content | Message content types and media hygiene |
-| draft-stillpost-pamp-calls | Call keying, native media frames, media paths, signalling |
-| draft-stillpost-pamp-shaping | Size and time buckets, fetch cadence, cover traffic, transports |
-| draft-stillpost-pamp-performance | The cost inventory and non-degrading performance mechanisms |
-| draft-stillpost-pamp-properties | The formal statement of every property and the verification program |
-| draft-stillpost-pamp-stillcode | Stillcode pairing codes (informative) |
+| draft-malakar-pamp-architecture | Roles, the hostile middle, the threat model, the property catalogue |
+| draft-malakar-pamp-core | Identity, root and device keys, sessions, the ratchet and key schedule |
+| draft-malakar-pamp-locator | Contact tokens, the locator record, the key transparency log, discovery |
+| draft-malakar-pamp-relay | The bearer interface, relay operations, the exposed and deviating home |
+| draft-malakar-pamp-https | The HTTPS binding (camouflage profile) |
+| draft-malakar-pamp-direct | The native two-message transport channel |
+| draft-malakar-pamp-onion | Stateless onion-wrapped deposits |
+| draft-malakar-pamp-envelopefile | The envelope-file bearer |
+| draft-malakar-pamp-ble | The Bluetooth LE bearer |
+| draft-malakar-pamp-lora | The LoRa bearer |
+| draft-malakar-pamp-rooms | Rooms, channels, takeover, and the MLS interop profile |
+| draft-malakar-pamp-groups | The epoch tree: group key agreement and commit profiles |
+| draft-malakar-pamp-devices | Devices, leases, revocation, sync, backup and migration |
+| draft-malakar-pamp-threshold | Threshold custody of the root phrase and the home key |
+| draft-malakar-pamp-content | Message content types and media hygiene |
+| draft-malakar-pamp-calls | Call keying, native media frames, media paths, signalling |
+| draft-malakar-pamp-shaping | Size and time buckets, fetch cadence, cover traffic, transports |
+| draft-malakar-pamp-performance | The cost inventory and non-degrading performance mechanisms |
+| draft-malakar-pamp-properties | The formal statement of every property and the verification program |
+| draft-malakar-pamp-stillcode | Stillcode pairing codes (informative) |
 
 ## Requirements language
 

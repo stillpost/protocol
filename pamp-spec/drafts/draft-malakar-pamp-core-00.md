@@ -1,7 +1,7 @@
 ---
 title: "PAMP Core: Identity, Sessions and Key Schedule"
 abbrev: "PAMP Core"
-docname: draft-stillpost-pamp-core-00
+docname: draft-malakar-pamp-core-00
 category: info
 submissiontype: independent
 ipr: trust200902

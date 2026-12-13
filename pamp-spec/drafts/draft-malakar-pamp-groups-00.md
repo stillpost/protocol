@@ -1,7 +1,7 @@
 ---
 title: "Private Asynchronous Messaging Protocol (PAMP): the Epoch Tree"
 abbrev: "PAMP Groups"
-docname: draft-stillpost-pamp-groups-00
+docname: draft-malakar-pamp-groups-00
 category: info
 submissiontype: independent
 ipr: trust200902
