@@ -98,7 +98,7 @@ home channel key and sends:
 ~~~
 client-init = {
   1: uint,          ; version
-  2: uint,          ; suite id, fixed by the profile
+  2: uint .le 65535, ; suite id, fixed by the profile
   3: bstr .size 16, ; client nonce
   4: bstr,          ; client ephemeral KEM public key
   5: bstr,          ; KEM ciphertext to the home channel key
@@ -186,8 +186,10 @@ per the relay document's deviation rules.
 The maximum frame is 1052672 bytes (1 MiB for a class 6 envelope plus
 4 KiB for the request, the AEAD tag and the framing), the same ceiling
 as the HTTPS binding, so operation bodies move unchanged between the
-transports. `uint16(suite)` above is the suite id as 2 bytes in network
-byte order.
+transports. A frame that carries an array of operation bodies
+(performance document) stays within the same ceiling. `uint16(suite)`
+above is the suite id as 2 bytes in network byte order; suite ids are
+16-bit values.
 
 ## No negotiation
 

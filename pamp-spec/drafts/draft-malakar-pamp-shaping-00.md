@@ -95,7 +95,7 @@ A client that deposits over a bearer that carries a time class MUST
 round the deposit to the end of the class window, and a home MUST store
 the class it received. Windows are aligned to UTC: a class of length L
 seconds has windows that start at multiples of L seconds since the Unix
-epoch. A client
+epoch. Class 0 has no window; a class 0 deposit is immediate. A client
 compares the class it sees at fetch with the class it deposited; a
 mismatch is a deviation the client logs.
 
@@ -135,9 +135,10 @@ push entirely; wake-ups remain an optimization everywhere else.
 Correspondence count is a leak the mailbox design itself makes: a home
 sees one mailbox per (account, peer), so it can count a user's active
 correspondents. A profile MAY therefore set a cover mailbox count d:
-the account derives d additional mailbox tokens with the mailbox-token
-construction of the relay document under the label
-`pamp/cover-mailbox/1`, never used for correspondence, and the client deposits and
+the account derives d additional mailbox tokens,
+`HKDF-Expand(HKDF-Extract("", sync-secret), "pamp/cover-mailbox/1" ||
+home-id || uint64(i), 32)` for i from 1 to d, keyed by the sync secret
+of the devices document, never used for correspondence, and the client deposits and
 fetches across all of its mailboxes on the profile schedule, so that
 per-mailbox activity lands in the same buckets whether a peer is real
 or a decoy. The costs: storage and quota inflate by d mailboxes'

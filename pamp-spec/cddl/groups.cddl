@@ -10,6 +10,8 @@ tree-commit = {
                              ; or per node of a blank node's resolution
   6: bytes,                  ; auth: composite signature or epoch MAC
   7: sequence,               ; split-brain tie-break
+  ? 8: uint,                 ; DS takeover: index of the new DS in the
+                             ; room's signed candidate list
 }
 
 tree-wrap = {

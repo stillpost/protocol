@@ -1,4 +1,4 @@
-# pamp-spec status (2026-12-13)
+# pamp-spec status (2026-12-14)
 
 ## Documents
 
@@ -120,6 +120,17 @@ an appendix.
   content field 6 (parent author); sync payload contact-token salts and
   ack log; rooms CDDL reshaped (no room-commit, owner-signed candidate
   list); LoRa rekey cadence 64 messages; prekey-count reserved.
+- Third review pass (2026-12-14), code still to follow: contact codes
+  (token plus 16-byte intro secret; intro-cap from the secret); locator
+  field 14 (token salt) checked on resolve; K_mbox replaced at every
+  completed rekey; recipient-id is the device id for same-account
+  sessions; first message carries the sender's epoch announcement;
+  zero home-id for file, BLE and LoRa; BLE acknowledgement
+  characteristic; onion hop capability (scope 3) and one-day hop key
+  overlap; room call self-updates deferred to the next hourly rotation;
+  DS takeover in tree-commit field 8 and the candidate list in
+  room-create field 7; envelopes opened at fetch; home-custody endpoint;
+  rekey field 2 optional; sync ack log keyed by device id with epoch.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.

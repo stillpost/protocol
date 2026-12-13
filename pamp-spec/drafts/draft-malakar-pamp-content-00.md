@@ -104,7 +104,9 @@ whose chain the counter is in: 0 (the default) for a message the peer
 sent, 1 for one the sender itself sent. An edit (type 5) and a withdraw
 (type 6) always name the sender's own message and set field 6 to 1. How
 a parent names a message of another member in a room is an open item
-for the next revision.
+for the next revision; until then the types that carry a parent
+(reaction, reply, edit, withdraw, vote and receipt) are defined for 1:1
+sessions only.
 
 `sealed-body` and `envelope-body` in the CDDL {{RFC8610}} module
 `cddl/envelope.cddl` of the `pamp-spec` directory
@@ -360,8 +362,9 @@ cannot match the report.
 
 The property is ABUSE-1: a report is deniable, because the tag is
 computable by anyone who could read the message. The recipient cannot
-prove the report's contents to a third party, the sender's devices
-cannot distinguish a true report from a manufactured one, and no
+prove the report's contents to a third party: a third party cannot
+tell a true report from a manufactured one (the sending device can,
+from its own log), and no
 moderation server exists to see either.
 
 # Disappearing messages and TTL

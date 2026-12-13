@@ -19,7 +19,8 @@ ack-log-entry = {
   1 => bytes .size 32,       ; home id
   2 => bytes .size 32,       ; mailbox commitment
   3 => uint,                 ; sequence number
-  4 => uint,                 ; device id index in the roster
+  4 => device-id,            ; device that fetched or acknowledged
+  5 => uint,                 ; mailbox epoch
 }
 
 contact-token-salt = bytes .size 16

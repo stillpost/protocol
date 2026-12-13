@@ -112,22 +112,18 @@ Per-operation costs of the protocol as specified:
 
 ## Lazy verification
 
-An envelope fetched from a home is stored sealed and is verified when
-its conversation is opened, not when it is fetched. A fetch of any
-size therefore costs storage, not a MAC chain walk per envelope, and
-the time to open a conversation is independent of the size of the
-inbox. Does not disturb: CONF-1 and AUTH-1 are unchanged because the
-envelope stays sealed until open; REPL-1 is unchanged because the
-replay check runs at open against the same window. The scope of a
-corrupt envelope is that envelope alone, found at open. The one bound
-is the skipped-key window of the core document (1000 keys, 7 days),
-which discards keys by age and count whether or not a conversation was
-opened. A client therefore opens at fetch, as an exception, every
-envelope whose key the window would otherwise discard before the
-conversation is opened, and stores its plaintext under its local
-storage key. Keys are not kept longer than the window allows, so FS-1
-is unchanged; the exception is bounded by the window.
-PERF-1 is the measurable statement.
+An envelope fetched from a home is opened at fetch, in the background
+and off the rendering path: the client checks its MAC, decrypts it,
+processes any rekey it carries, and stores the plaintext under its
+local storage key. What it defers until a conversation is opened is the
+parsing and rendering of that conversation's messages. The time to
+open a conversation is therefore independent of the size of the inbox,
+and the ratchet, the skipped-key window and healing advance at fetch as
+the core document requires. Does not disturb: CONF-1, AUTH-1 and REPL-1
+run their checks at fetch as before; FS-1 is unchanged because keys
+are deleted after use as before; PCS-1 is unchanged because rekeys are
+processed at fetch. A corrupt envelope is found at fetch, and its scope
+is that envelope alone. PERF-1 is the measurable statement.
 
 ## Hedged fetches
 
@@ -192,7 +188,8 @@ layout and the padding of the last source symbol: n <= 255 encoding
 symbols, the first k of which are the envelope in order, each one
 fragment payload of the bearer and tagged with its index. The transfer
 length (the envelope's padded length) and the symbol length travel
-with every symbol, as that document's object transmission information. Does not disturb: the code runs over sealed bytes
+once per transfer, as that document's object transmission information,
+and every symbol carries its FEC payload identifier. Does not disturb: the code runs over sealed bytes
 and adds no trust; the bearer profile gains two constants, n and k.
 PERF-4 is the measurable statement. The BLE and LoRa bindings of this
 revision fragment without erasure coding; adopting it is a target for

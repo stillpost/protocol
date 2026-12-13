@@ -93,8 +93,8 @@ envelope-entry = {
 Container field 3 is a hybrid signature by the writing device over the
 deterministic CBOR encoding of `{1: "pamp/envelope-file/sig/1",
 2: version, 3: entries}`, built from container fields 1 and 2. It may
-be empty when the writer has no roster device key (for example a
-first-contact file). The signature proves who wrote the file, which the
+be empty, for example on a file whose writer does not want it linked to
+a device (see the privacy considerations). The signature proves who wrote the file, which the
 sealed envelopes cannot: a file can carry entries for several recipients,
 so a single MAC keyed by "the recipient's device key" does not exist. The
 signature provides no confidentiality; the envelopes are already sealed,
@@ -103,19 +103,20 @@ and each entry's AEAD authenticates its own body.
 # Reading rule
 
 A client that receives an envelope file reads every entry, selects the
-entries whose mailbox token is one of its own, and opens those with its
-sessions. Entries it cannot open are skipped and
+entries whose mailbox token is one of its own for a bearer with no home
+(the relay document's derivation with a home-id of 32 zero bytes, or
+its intro mailbox tokens), and opens those with its sessions. Entries it cannot open are skipped and
 logged; they may belong to a different account on the same device, or to
 a session the device does not hold. A client MUST NOT delete the file
 after reading; deletion is the user's decision.
 
 A client that writes an envelope file writes one entry per recipient
-session. It fills each entry to its size class before writing. It signs
+session, under the recipient's mailbox token for a bearer with no home. It fills each entry to its size class before writing. It signs
 the file last, or leaves field 3 empty.
 
 # First contact
 
-The envelope-file bearer carries first contact. The pairing bundle can
+The envelope-file bearer carries device pairing. The pairing bundle can
 travel as an envelope file instead of through the pairing mailbox: the
 existing device writes the bundle, sealed under `K_bundle` as the core
 document specifies, and the new device reads it, opens it and checks it
@@ -123,6 +124,12 @@ against the commitment in the code. The PSK still travels only in the
 code and enters the key schedule (PAIR-1, PAIR-2, target status in the
 properties document), so the file is no weaker a path than the
 mailbox.
+
+A first message to a new contact can also travel this way when the
+sender already holds the recipient's locator (for example from an
+earlier exchange): it goes under the intro mailbox token of the
+recipient's first home, and no capability is checked, because no home
+is involved.
 
 # Shaping
 

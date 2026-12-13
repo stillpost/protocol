@@ -53,9 +53,9 @@ mailbox-delete-request = {
 }
 
 capability-issue-request = {
-  ? 1 => delivery-capability,  ; device capability
-  2 => mailbox-token,
-  3 => uint,                 ; scope: 1 = deposit, 2 = device
+  ? 1 => delivery-capability,  ; device capability (absent in hop form)
+  ? 2 => mailbox-token,        ; absent in hop form
+  3 => uint,                 ; scope: 1 = deposit, 2 = device, 3 = hop
   4 => uint,                 ; expiry (unix seconds, 0 = none)
   5 => bytes .size 32,       ; SHA-512 of the new capability, cut to 32
 }
@@ -75,7 +75,7 @@ prekey-count-response = {
 }
 
 push-subscribe-request = {
-  1 => delivery-capability,  ; device capability
+  ? 1 => delivery-capability,  ; device capability (in the header on HTTPS)
   2 => tstr,                 ; push endpoint
   3 => bytes,                ; subscription keys
 }

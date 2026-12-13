@@ -49,7 +49,7 @@ bearer-capabilities = {
   ? 6 => uint,               ; rekey cadence: most days between rekeys
 }
 
-; deposit-ack is defined in envelope.cddl ({seq, sig}); the relay
+; deposit-ack is defined in envelope.cddl ({seq, sig, time-bucket}); the relay
 ; document's deposit section shows the same map in human form.
 
 ; signature input for deposit-ack.2; deterministic CBOR, fixed keys

@@ -163,10 +163,10 @@ the stock tree:
 A member whose device triggers the 1:1 heal-on-send cadence (the core
 document, on send) also publishes a self-update for the room tree: an
 ordinary path update of the groups document. Group state heals on the
-same automatic schedule as pairwise state: no user action, no admin,
-no waiting for an epoch boundary. A compromised member's exposure is
-bounded by the cadence in both the 1:1 and the group direction
-(ROOM-4). As with any path update, the members of each copath subtree
+same automatic schedule as pairwise state: no user action and no
+admin. A compromised member's exposure is bounded by the cadence in
+both the 1:1 and the group direction (ROOM-4), plus at most one hour
+while a room call runs (calls document). As with any path update, the members of each copath subtree
 receive new path secrets and every member receives the new epoch
 secret.
 
@@ -254,7 +254,8 @@ needs size hiding must batch fetches so that the count carries no signal.
 # Delivery-service takeover
 
 A DS that fails is replaced by the next DS on a candidate list signed by
-the room owner. A takeover is a commit naming that candidate,
+the room owner. A takeover is a commit naming that candidate by its
+index in the list (field 8 of `tree-commit` in the groups document),
 authenticated as every commit of the room is: by signature in the
 signed profile, by the epoch MAC in the MAC-only profile. The owner's
 signature on the list is what authorises the candidate. A commit below
@@ -263,7 +264,8 @@ sequence number, then by candidate order. The property is ROOM-2.
 
 ## Candidate list
 
-The room owner signs a candidate list at room creation. The list names
+The room owner signs a candidate list at room creation and carries it in
+`room-create` (field 7), where the owner's signature covers it. The list names
 the DS candidates in priority order. A member that detects DS failure
 proposes the next candidate in a commit. Every member MUST accept it if
 the candidate is the next one on the signed list, and rejects it
@@ -283,7 +285,7 @@ be able to check, without special traffic, that the commits it sees are
 the commits others see:
 
 1. a commit is authenticated by the room's own machinery and not by the
-   DS: MLS signatures under the signed profile, the epoch MAC under the
+   DS: composite signatures under the signed profile, the epoch MAC under the
    MAC-only profile;
 2. two commits that authenticate for the same room epoch but disagree
    are equivocation evidence in the sense of the relay document: a

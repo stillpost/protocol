@@ -101,6 +101,9 @@ assumptions. A proof that drops one of them MUST say so in its header.
   same key and nonce.
 - H2. The hybrid combiner is a dual-PRF (pseudorandom function): the
   output is pseudorandom if at least one input secret is unknown.
+- H2b. ML-KEM-1024 is ciphertext-binding: its shared secret binds the
+  ciphertext, which is why the combiner, like X-Wing, may omit the ML-KEM
+  ciphertext from its input.
 - H3. Signature schemes are EUF-CMA (existentially unforgeable under
   chosen-message attack) under the stated key, and ML-DSA
   {{FIPS204}} keys are never reused across roles.
@@ -201,7 +204,7 @@ and later uses both oracles is outside this statement.
 Adversary: A10. Tool: CryptoVerif for the combiner, Tamarin for the
 protocol with each oracle.
 Artifact: `cryptoverif/hybrid-combiner`, `tamarin/core-pq`.
-Dependency: assumption H2. The core document's combiner is a dual-PRF
+Dependency: assumptions H2 and H2b. The core document's combiner is a dual-PRF
 combiner in the sense of SP 800-227 {{SP800-227}} and the CFRG
 hybrid-KEM framework {{I-D.irtf-cfrg-hybrid-kems}}, shaped like X-Wing,
 and no published analysis covers that instance; until the CONF-2 artifact
@@ -250,10 +253,12 @@ Artifact: `tamarin/auth`, lemma `injective_agreement`.
 **AUTH-2 (key-compromise impersonation resistance).** Revealing the
 long-term keys of device `e` does not let the adversary impersonate
 another honest device `d` to `e` in a session that `e` and `d` have
-already established: a message that `e` accepts as coming from `d` in
-that session was sealed by `d`, unless `d` or the session state
-of `e` was revealed. Session authentication rests on ratchet MAC keys
-derived from KEM secrets that `e`'s long-term keys alone do not give.
+already established, for messages sealed after the session's first
+completed rekey, or in a session with a non-zero pairing PSK: a message
+that `e` accepts as coming from `d` in that session was sealed by `d`,
+unless `d` or the session state of `e` was revealed. Before the first
+rekey of an unpaired session, the chain derives from `ss_intro` alone,
+which `e`'s intro key opens, so the statement does not cover that span.
 The statement does not cover a new session that the adversary opens to
 `e` in `d`'s name; how the initiator of a session is authenticated is
 AUTH-1's concern.
@@ -322,8 +327,10 @@ boundaries; not a crypto proof.
 Artifact: `shaping/bucket_independence`.
 
 **META-4 (contact graph).** No relay, log operator or bearer learns the
-contact set of an account beyond what delivery requires: the mailbox
-tokens it stores, which are unlinkable to the account, and the locator
+contact set of an account beyond what delivery requires: the session
+mailbox tokens it stores, which are keyed by session secrets and
+unlinkable to the account; the account's intro mailbox, which reveals
+that someone holding a contact code wrote, not who; and the locator
 record, which lists devices and not contacts.
 Adversary: A3, A9. Tool: model argument in the architecture document
 plus a Tamarin equivalence for the record content.
@@ -351,10 +358,11 @@ Artifact: `tamarin/keytransparency`, lemmas `inclusion_sound`,
 `equivocation_detected`.
 
 **ID-3 (locator takeover).** For every trace where a locator update is
-accepted that no current device signed, either the adversary used the
-recovery phrase, or no live device vetoed it before the veto window
-elapsed, or a live device vetoed it and the veto was ignored (which the
-log makes visible). A staged update
+accepted that its owner did not make, either the adversary used the
+recovery phrase (root-signed update), or the update was signed by a
+device the owner does not control, was staged, and no live device
+vetoed it before the veto window elapsed, or a live device vetoed it and
+the veto was ignored (which the log makes visible). A staged update
 (effective time in the future) is visible to contacts through the
 key-transparency log before it takes effect.
 Adversary: A3, A6. Tool: log model in Tamarin plus the consistency
@@ -446,8 +454,10 @@ Artifact: `tamarin/rooms-takeover`, lemma `no_split_brain`.
 **ROOM-4 (automatic group recovery).** For every trace where a member's
 device is revealed and the member then participates on the cadence, the
 room's tree state recovers within k group updates without any user
-action: self-updates ride the same trigger as 1:1 healing, and
-the property is bounded the same way.
+action: self-updates ride the same trigger as 1:1 healing, and the
+property is bounded the same way, except that during a room call a
+self-update may wait until the call's next key rotation, at most one
+hour (calls document).
 Adversary: A8. Tool: Tamarin, state machine.
 Artifact: `tamarin/rooms-pcs`, lemma `group_pcs`.
 
@@ -513,10 +523,13 @@ adversary rows.
 
 **SEIZ-1 (exposed-state linkage bound).** For every trace, an adversary
 that obtains the complete state of a home H at any set of time points,
-together with the full network transcript, learns no account identifier,
-no contact-token-to-account mapping, no room membership and no
-plaintext, except by breaking the underlying primitives or compromising
-an endpoint. Formally: the pair (dump(H), transcript) is
+together with the full network transcript, learns no link between a
+session mailbox token and an account, no contact graph, no room
+membership and no plaintext, except by breaking the underlying
+primitives or compromising an endpoint. Public locator data that a home
+serves (account identifiers, devices, published contact tokens) and
+each account's intro mailbox, which is linked to its account by
+design, are excluded: they are public or published by the account. Formally: the pair (dump(H), transcript) is
 indistinguishable from a simulated dump produced by the seizure
 inventory over the same transcript.
 Adversary: A3, A11. Tool: Tamarin with an `Expose(H)` oracle, plus the
@@ -600,8 +613,9 @@ rules are what make that boundary hard to reach.
 
 **PERF-1 (inbox load).** For every fetch, the time to
 render the first message of any conversation is independent of total
-session state: no envelope is verified before its conversation is
-opened, and opening verifies only that conversation's chain window. A
+session state: envelopes are opened at fetch off the rendering path,
+and opening a conversation parses and renders only that conversation's
+stored messages. A
 corrupt envelope is detected at open, and its failure scope is that
 envelope alone.
 Adversary: none (a resource property). Tool: benchmark in CI over a

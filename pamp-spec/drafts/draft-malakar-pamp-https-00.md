@@ -104,23 +104,25 @@ operation name; `v1` is the binding version. The home's public key is
 served by `GET /pamp/v1/home-key`, whose body is the canonical public
 key encoding. The request body is a CBOR map whose keys are the field
 numbers of the request maps in `cddl/envelope.cddl` (CDDL {{RFC8610}}),
-with the capability field omitted. The response body is a CBOR map. Both
+or in `cddl/locator.cddl` for the three locator operations, with the
+capability field omitted. The response body is a CBOR map. Both
 bodies are deterministic CBOR {{RFC8949}} (RFC 8949 section 4.2).
 
 | Operation | Path | Request fields | Response fields |
 |---|---|---|---|
-| deposit | `/pamp/v1/deposit` | mailbox-token, envelope (size-class inside) | ack (seq, sig) |
+| deposit | `/pamp/v1/deposit` | mailbox-token, envelope (size-class inside) | ack (seq, sig, time bucket) |
 | fetch | `/pamp/v1/fetch` | mailbox-token, cursor | envelopes, next-cursor |
 | ack | `/pamp/v1/ack` | mailbox-token, seq | empty |
 | capability-issue | `/pamp/v1/capability-issue` | mailbox-token, scope, expiry, hash of the new capability | empty |
 | capability-revoke | `/pamp/v1/capability-revoke` | capability to revoke | empty |
 | locator-get | `/pamp/v1/locator-get` | vrf-label, include-proof | record, proof, tree head |
 | locator-resolve | `/pamp/v1/locator-resolve` | contact-token | vrf-label, tree head |
-| locator-publish | `/pamp/v1/locator-publish` | record, signature | expected tree size |
-| prekey-count | `/pamp/v1/prekey-count` | (none) | count |
+| locator-publish | `/pamp/v1/locator-publish` | signed record | expected tree size |
+| prekey-count | `/pamp/v1/prekey-count` | (none) | reserved: `not_found` (relay document) |
 | push-subscribe | `/pamp/v1/push-subscribe` | endpoint, keys | wake-token |
 | mailbox-delete | `/pamp/v1/mailbox-delete` | mailbox-token | empty |
 | home key | `GET /pamp/v1/home-key` | (none) | home public key |
+| home custody | `GET /pamp/v1/home-custody` | (none) | custody declaration (threshold document) |
 
 The capability an operation needs (delivery capability for deposit,
 device capability otherwise) travels in the `Authorization` header and
@@ -350,7 +352,8 @@ This section follows {{RFC7942}}.
 
 The binding is implemented in `stillpost-client` 0.5.3 (`HttpTransport`)
 and exercised against `pamp-relay` 0.2.0. deposit, fetch, ack,
-prekey-count, mailbox-delete and push-subscribe work, and `GET
+prekey-count (which the relay document now reserves), mailbox-delete
+and push-subscribe work, and `GET
 /pamp/v1/home-key` serves the home key. locator-get, locator-resolve
 and locator-publish are declared and return an error until the relay
 grows them. The transport does not send an ALPN value; the relay is
@@ -370,7 +373,7 @@ between editions without a new path prefix.
 | Constant | Value |
 |---|---|
 | ALPN | `pamp/1` |
-| Max frame (HTTPS) | 1 MiB |
+| Max frame (HTTPS) | 1052672 bytes (1 MiB envelope plus 4 KiB) |
 | Rekey cadence (HTTPS) | 32 messages or 7 days |
 | Content-Type | `application/cbor` |
 | Auth scheme | `PAMP` |

@@ -154,8 +154,9 @@ precise statement of every property this document lists.
 ## Design principles
 
 P1. **The service holds nothing it does not need.** A home holds a mailbox
-token, ciphertext and a size. It holds no account, no handle, no contact
-list, no group and no user key; its only key is its own signing key.
+token, ciphertext and a size. It holds no account registration, no
+handle, no contact list, no group and no user key (public locator
+records and each account's intro mailbox aside); its only key is its own signing key.
 
 P2. **Authentication is deniable unless a record must outlive a
 relationship.** Messages carry ratchet MACs. Only long-lived records
@@ -337,8 +338,10 @@ core document.)
 ## Contact token
 
 A contact token is a public, rotatable value that a person gives to
-another person. It is not an account identifier: it is an unlinkable
-pointer that resolves, through the locator, to an account. A user may hold
+another person. It is not an account identifier: it is a pointer that
+resolves, through the locator, to an account. A published token is
+linkable to its account by anyone who resolves it; tokens handed out
+privately are not linked to each other. A user may hold
 many tokens and rotate them; blocking a token does not reveal an account.
 
 ## Roster and lease
@@ -383,7 +386,8 @@ says so before it shows one.
 
 A home sees a fixed-length envelope. It contains:
 
-- a mailbox token (opaque, unlinkable);
+- a session mailbox token (opaque, keyed by session secrets, not
+  linkable to an account by the home);
 - a size class, filled to the bucket length;
 - a time class, filled by the sending schedule;
 - a sealed body, encrypted to the recipient's session or intro key.
@@ -420,7 +424,7 @@ Four bindings are normative in PAMP 1.0:
 
 | Binding | Frame size | Rekey cadence | Shaping level | First contact |
 |---|---|---|---|---|
-| HTTPS | up to 1 MiB (size class 6) | 32 messages or 7 days | full | yes |
+| HTTPS | up to 1 MiB envelope (size class 6), 1052672-byte frame | 32 messages or 7 days | full | yes |
 | Envelope file | unbounded | 32 messages or 7 days | full | yes, by file |
 | Bluetooth LE | 182 bytes | 8 messages or 7 days | reduced | yes, in person |
 | LoRa | 51 to 222 bytes, by region | 64 messages or 30 days | minimal | no (pairing only) |
@@ -445,8 +449,11 @@ the relay document specifies, which the sender keeps; the recipient's
 acknowledgement to the home is unsigned.
 
 A sender that holds no session fetches the locator, verifies it against
-the transparency log {{I-D.ietf-keytrans-protocol}}, checks the account identifier against the contact
-token, and starts a session with the intro key. This is one round trip on
+the transparency log {{I-D.ietf-keytrans-protocol}}, checks that the
+contact token hashes from the record's account identifier and salt
+(locator document), and starts a session with the intro key, depositing
+the first message in the recipient's intro mailbox under the intro
+capability its contact code gives. This is one round trip on
 a rich bearer and a slow exchange on a poor one; the document for each
 bearer states which is which.
 
@@ -777,8 +784,8 @@ MAC, BLE and LoRa fragmentation and the signed-ack input.
 library with setup, join, recover, a local store, 1:1 sealing, a
 skipped-key window, a replay check, an HTTPS transport and signed-ack
 verification. `pamp-relay` 0.2.0 is a Rust relay that serves five of
-the eleven relay operations (deposit, fetch, ack, prekey-count and
-mailbox-delete) and the home-key endpoint from memory, signs deposit
+the eleven relay operations (deposit, fetch, ack, mailbox-delete and
+prekey-count, which the relay document now reserves) and the home-key endpoint from memory, signs deposit
 acknowledgements and proxies the legacy Stillpost Protocol 1.x relay.
 
 Automatic healing triggers, the key transparency

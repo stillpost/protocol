@@ -101,9 +101,13 @@ epoch it started in. A commit that adds or removes a member ends the
 call's key: the members still in the room start a new call under the
 new epoch, so a member who joins the room never receives the key of a
 call that began before it joined. Self-update commits (the healing of
-the groups document) are deferred while a call runs in the room, so
-routine healing does not cut a call; group healing therefore waits
-until the call ends, which bounds ROOM-4 by the call's length.
+the groups document) that fall due while a call runs are deferred to
+the call's next hourly key rotation, so routine healing does not cut
+the call in mid-stream. At that rotation the deferred self-updates are
+committed and the call continues with `call-base` taken from the new
+epoch's exporter, with `n` and the per-sender sequences carried on. A
+deferral therefore lasts at most one hour, and ROOM-4 holds with that
+added delay however long the call runs.
 
 ## Key rotation
 
@@ -207,8 +211,9 @@ trade-off is a per-call choice, shown as a table:
 ### Native: home-relayed media
 
 The native path reuses machinery the protocol already has. A call mints
-two blind media tokens (the mailbox-token construction under the domain
-label `pamp/call-media/1`) and registers them with a relay
+two blind media tokens,
+`HKDF-Expand(call-base, "pamp/call-media/1" || uint8(i), 32)` for i of
+0 and 1, and registers them with a relay
 holding the media-hop role. The endpoints send sealed media frames to
 the first token and pull or stream from the second; the relay forwards
 between the two tokens and learns no address, no endpoint identity

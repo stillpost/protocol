@@ -29,7 +29,7 @@ This document defines the Bluetooth LE binding of the Private
 Asynchronous Messaging Protocol (PAMP). BLE is the in-person bearer: no
 infrastructure, no account, no internet. It carries envelopes in
 182-byte frames, rekeys every 8 messages and shapes traffic at the
-reduced level. It carries first contact in person.
+reduced level. It carries device pairing in person.
 
 --- middle
 
@@ -37,8 +37,8 @@ reduced level. It carries first contact in person.
 
 Bluetooth LE is the bearer for two devices in the same room. It needs no
 network, no relay and no pairing beyond what the protocol already does.
-A user can hand a message to a friend across a table without either
-device ever touching the internet.
+A user can pair a new device, or hand a message to a contact, across a
+table without either device touching the internet.
 
 The binding is delay-tolerant: a device that is not in range stores the
 envelope and delivers it when the peer appears. Envelopes cross this
@@ -111,11 +111,14 @@ optional.
 
 # Connection
 
-A connection uses a single GATT service with two characteristics: one
-for deposit (write) and one for fetch (notify). Both devices serve the
+A connection uses a single GATT service with three characteristics: one
+for deposit (write), one for fetch (notify) and one for acknowledgements
+(notify), so that acknowledgements never mix with envelope chunks. Both devices serve the
 service; neither is a home. A device writes to its peer's deposit
 characteristic the envelopes it holds for the peer, each still
-addressed by the peer's mailbox token, and receives the peer's
+addressed by the peer's mailbox token for a bearer with no home (the
+relay document's derivation with a home-id of 32 zero bytes), and
+receives the peer's
 envelopes as notifications on the fetch characteristic. The connection
 is closed when both queues are empty or the user walks away.
 
@@ -128,7 +131,8 @@ envelope is dropped and, if the sender asked for it, a failure is
 recorded locally.
 
 A device that receives an envelope over BLE acknowledges it on the same
-connection with a 33-byte notification: one status byte (0 accepted, 1
+connection with a 33-byte notification on the acknowledgement
+characteristic: one status byte (0 accepted, 1
 refused) followed by the first 32 bytes of SHA-512 over the envelope.
 The acknowledgement is not signed; it only lets the sender drop the
 envelope from its queue. If the connection drops before the ack, the sender sends
@@ -162,12 +166,18 @@ bearer-capabilities = {
 There is no resume: a dropped connection loses the partial envelope,
 and the sender sends it again whole.
 
-# First contact
+# Device pairing and first messages
 
 BLE carries first contact in person. The existing device shows the
 pairing code; the sealed pairing bundle travels over a BLE connection
 instead of through the pairing mailbox, and the new device opens it and
 checks it against the commitment, as the core document specifies.
+
+A first message to a new contact can also travel this way when the
+sender already holds the recipient's locator (for example from an
+earlier exchange): it goes under the intro mailbox token of the
+recipient's first home, and no capability is checked, because no home
+is involved.
 
 # Properties carried by this document
 
@@ -231,6 +241,7 @@ BLE vector yet.
 | Service UUID | 93a07ee6-9293-4150-9efd-0728585ad579 |
 | Deposit characteristic UUID | 1b158310-03e9-47d6-91db-f05e1c19ec06 |
 | Fetch characteristic UUID | 0c51c5b4-91c1-4e1f-93be-a708816a3c2a |
+| Acknowledgement characteristic UUID | cec85617-c00f-4b5d-9acb-13413c78cccf |
 | Advertisement hint | 8 bytes, rotated every 15 minutes |
 | Local queue TTL | 7 days |
 | Typing indicator minimum interval | 30 seconds |

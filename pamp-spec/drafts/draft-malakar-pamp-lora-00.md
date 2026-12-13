@@ -40,7 +40,7 @@ informative:
 This document defines the LoRa binding of the Private Asynchronous
 Messaging Protocol (PAMP). LoRa is the long-range, low-bandwidth bearer:
 it reaches kilometres on milliwatts, at the cost of bytes and duty cycle.
-It carries envelopes in frames of 51 to 222 bytes, rekeys every 4
+It carries envelopes in frames of 51 to 222 bytes, rekeys every 64
 messages and shapes traffic at the minimal level. It carries no first
 contact: a session must exist before a LoRa link is useful.
 
@@ -107,7 +107,7 @@ second CRC inside the sealed envelope, because the AEAD already
 authenticates the plaintext and a CRC over ciphertext adds nothing.
 
 A client that cannot complete a fragment set within the link's retry
-window drops the envelope and records a signed failure locally if the
+window drops the envelope and records the failure locally if the
 sender asked for one.
 
 # Duty cycle
@@ -128,8 +128,10 @@ There is no discovery over LoRa, and raw LoRa has no link-layer
 address. Two devices agree out of band, by pairing over a richer bearer
 or by an envelope file, on a link configuration: frequency, spreading
 factor, bandwidth and sync word. A receiver keeps every fragment it
-hears on that configuration and tries to reassemble it; only the
-intended recipient can open the result. The configuration is stored in
+hears on that configuration and reassembles it; it keeps an envelope
+only if its mailbox token is one of its own for a bearer with no home
+(the relay document's derivation with a home-id of 32 zero bytes), and
+discards the rest unopened. The configuration is stored in
 the session state and is not rotated by the protocol. A long-lived
 configuration on a broadcast medium is a linkable identifier; see the
 privacy considerations.
@@ -138,9 +140,12 @@ privacy considerations.
 
 LoRa carries no first contact. An ML-KEM-1024 ciphertext is 1568 bytes,
 an X448 {{RFC7748}} ephemeral key is 56 bytes and the ratchet header is tens of bytes
-more. A single introduction would consume dozens of packets and most of a
-duty cycle, and it would still need a reply. The protocol refuses to
-attempt it.
+more. A rekey on an existing link is as large, and is accepted every
+64 messages. What rules out an introduction is not its size alone: it
+needs the recipient's locator and an answer before any session exists,
+which is a round trip a duty-cycled radio link serves badly, and no
+home is there to check an intro capability. The protocol therefore
+refuses to attempt it.
 
 A session must exist before a LoRa link is useful. The session is
 established over HTTPS, an envelope file or BLE, and then LoRa takes over

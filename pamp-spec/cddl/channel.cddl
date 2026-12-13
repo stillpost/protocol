@@ -3,7 +3,7 @@
 
 client-init = {
   1: uint,                   ; version
-  2: uint,                   ; suite id, fixed by the profile
+  2: uint .le 65535,         ; suite id, fixed by the profile
   3: bytes .size 16,         ; client nonce
   4: hybrid-kem-pk,          ; client ephemeral KEM public key
   5: hybrid-kem-ct,          ; KEM ciphertext to the home channel key

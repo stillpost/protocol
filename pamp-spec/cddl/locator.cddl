@@ -14,9 +14,10 @@ locator-record = {
   10 => roster,              ; the roster this record answers to
   11 => locator-signer,      ; who signed field 8
   ? 12 => unix-seconds,      ; staged update: effective at this time
-  13 => bytes,               ; root public key; SHA-512 under
-                             ; pamp/account-id/1 must equal field 1
                              ; (absent = effective immediately)
+  13 => bytes .size 4217,    ; root public key; SHA-512 under
+                             ; pamp/account-id/1 must equal field 1
+  14 => bytes .size 16,      ; salt of the contact token in field 6
 }
 
 locator-signer = {
@@ -48,4 +49,18 @@ kt-log-entry = {
   2 => locator-version,
   3 => bytes .size 32,       ; commitment to the locator record
   4 => unix-seconds,         ; timestamp (bucketed)
+}
+
+; Request maps of the relay's locator operations (HTTPS binding)
+locator-get-request = {
+  1 => bytes .size 32,       ; VRF label
+  ? 2 => bool,               ; include the KT proof
+}
+
+locator-resolve-request = {
+  1 => bytes .size 32,       ; contact token
+}
+
+locator-publish-request = {
+  1 => locator-record,       ; signed record (signature in field 8)
 }

@@ -201,8 +201,10 @@ KEM framework {{I-D.irtf-cfrg-hybrid-kems}} and of NIST SP 800-227
 instance: SHA-512
 instead of SHA3-256, X448 instead of X25519, ML-KEM-1024 instead of
 ML-KEM-768, and its own label. No published analysis covers this exact
-instance. The combiner is therefore assumed (assumption H2 of the
-properties document) to be a dual-PRF: if either `ss_ml` or `ss_x` is
+instance. Like X-Wing, the combiner omits the ML-KEM ciphertext and
+relies on ML-KEM-1024 being ciphertext-binding (assumption H2b of the
+properties document). The combiner is therefore assumed (assumption H2
+of the properties document) to be a dual-PRF: if either `ss_ml` or `ss_x` is
 unknown to the adversary, the output is pseudorandom. CONF-2 rests on
 that assumption until the CONF-2 artifact establishes it for this
 instance.
@@ -294,7 +296,7 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/contact-token/1` | contact token | core |
 | `pamp/mailbox/key/1` | session mailbox key | relay |
 | `pamp/mailbox/1` | mailbox token | relay |
-| `pamp/intro-cap/1` | intro capability from a contact token | relay |
+| `pamp/intro-cap/1` | intro capability from a contact code | relay |
 | `pamp/cover-mailbox/1` | cover mailbox token | shaping |
 | `pamp/pair/commit/1` | pairing commitment | core |
 | `pamp/pair/salt/1` | pairing salt (hashed) | core |
@@ -459,7 +461,9 @@ K_ck'  = HKDF-Expand(PRK_r, "pamp/rekey/1", 64)
 where `salt_r = SHA-512("pamp/rekey/salt/1")`. Both sides use the same
 `K_ck_i` (the chain key in force when the rekey started) and the same
 `r`, so they arrive at the same `K_ck'`. After healing the per-message
-derivation above continues from `K_ck'`.
+derivation above continues from `K_ck'`. Healing does not change
+`K_root`; the mailbox key of the relay document mixes in the same `r`,
+so mailbox tokens heal with the session.
 
 ## Cadence
 
@@ -485,7 +489,9 @@ Healing has no interactive step. A rekey is the `rekey` structure of
 the session CDDL module, sealed as part of an ordinary message: a fresh
 hybrid KEM public key of its sender (the offer) and, when the sender
 holds one, an encapsulation to the peer's latest ratchet KEM public key
-(the answer to the peer's last offer). A side that receives an
+(the answer to the peer's last offer), and a round number, the count
+of rekeys its sender has sent in the session, so that a receiver can
+order offers and drop a stale one. A side that receives an
 encapsulation mixes its combiner output into the chain key, as above;
 so does the side that produced it. The triggers are:
 
@@ -595,8 +601,9 @@ K_bundle  = HKDF-Expand(K_pair, "pamp/pair/bundle/1",  32)
 
 `mbox_pair` is the pairing mailbox token and `cap_pair` the delivery
 capability for it, at the home named by the host. Ordinary mailbox
-tokens are derived from two account identifiers (relay document); the
-pairing mailbox cannot be, because the new device knows no account yet.
+tokens are keyed by the session's `K_root` (relay document); the pairing
+mailbox cannot be, because no session exists yet, so it is derived from
+the PSK.
 `K_bundle` seals the key bundle.
 
 ## Pairing flow

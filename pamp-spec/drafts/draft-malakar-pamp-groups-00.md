@@ -180,9 +180,11 @@ tree-commit = {
   2: uint,          ; committer leaf index
   3: uint,          ; roster version this commit is made against
   4: bstr,          ; root binding after the update
-  5: [+ tree-wrap],      ; path wraps, one per tree level
+  5: [+ tree-wrap],      ; one per non-blank copath node or
+                         ; node of a blank node's resolution
   6: bstr,          ; auth: composite signature or epoch MAC
   7: uint,          ; sequence, the split-brain tie-break
+  ? 8: uint,        ; DS takeover: candidate index (rooms document)
 }
 
 tree-wrap = {
@@ -210,7 +212,8 @@ secrets on its own path to the root, and the wraps are hybrid KEM
 ciphertexts, so the delivery is post-quantum everywhere, not on a
 chosen suite.
 
-Receivers unwrap the single wrap addressed to their copath node,
+Receivers unwrap the single wrap addressed to their copath node or a
+node of its resolution,
 derive their path to the root, check the root binding against the
 commit, and only then accept the epoch secret.
 
@@ -304,8 +307,9 @@ document also publishes a self-update for the tree: a commit with no
 membership change that rotates its own path. Group state heals on the
 same automatic schedule as pairwise state, with no user action. The
 property is ROOM-4, and its bound is the same as PCS-1: healing is
-claimed after the cadence, not after one message. While a call runs in the room, self-updates are deferred until it
-ends (calls document).
+claimed after the cadence, not after one message. While a call runs in
+the room, a self-update that falls due waits for the call's next hourly
+key rotation (calls document), so the bound grows by at most one hour.
 
 # Interop: the MLS profile
 

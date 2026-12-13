@@ -106,9 +106,16 @@ contact-token = SHA-512(
 ~~~
 
 where `account_id` is the 48-byte canonical form and `salt` is 16 random
-bytes chosen by the account. The salt is stored in the sync blob and is
-never published. The token is public: it may be printed, scanned, sent in
-a message, or posted.
+bytes chosen by the account. The salt is stored in the sync blob, and
+the salt of the current token is published in field 14 of the locator
+record, so that a sender can check that the
+token belongs to the account it resolves to. The token is public: it
+may be printed, scanned, sent in a message, or posted.
+
+What a person hands to a new contact is a contact code: the token
+followed by a 16-byte intro secret, chosen per token and never
+published. The intro secret lets its holder deposit a first message
+(relay document); the token alone does not.
 
 ## What it does not reveal
 
@@ -139,11 +146,18 @@ reveals nothing about the account to that correspondent.
 A client that holds a contact token resolves it to a label by asking the
 log operator, which stores the token-to-label index built when the
 record was published. The operator learns the token and returns the
-label. Because the operator built the index from the record, it knows
-which account the token belongs to; the request tells it that someone
-is looking that account up. The client then fetches the record by label
-and verifies it against the key transparency log before it trusts the
-account identifier inside it. The oblivious resolution below hides who
+label. The client fetches the record by label and checks that the token equals `SHA-512("pamp/contact-token/1" ||
+account_id || salt)[0:32]` for the record's account identifier and the
+salt in field 14; a token
+that does not check is a forged index entry, and the client refuses
+loudly. Because the account identifier is the hash of the root public
+key in the record, an operator cannot point a token at another account.
+The client also verifies the record against the key transparency log
+before it trusts the account identifier inside it.
+
+Because the operator built the index from the record, it knows which
+account the token belongs to; the request tells it that someone is
+looking that account up. The oblivious resolution below hides who
 is asking, not which account is asked for.
 
 ## Oblivious resolution
@@ -151,8 +165,8 @@ is asking, not which account is asked for.
 A client that does not want the log operator to learn who is asking MAY
 resolve through an onion hop of the onion document: the request peels
 at the hop, the hop performs the resolve and the locator-get, and the
-operator sees the hop's address, not the client's. Combined with the
-operator no longer learns who asked. It still learns which account was
+operator sees the hop's address, not the client's, so the operator no
+longer learns who asked. It still learns which account was
 looked up, because it maps every token and label to its account. The
 limit: the hop now sees the asker, so the client treats the hop with
 the same probe and pinning rules as any relay.
@@ -179,7 +193,8 @@ locator-record = {
   10 => roster,              ; the roster this record answers to
   11 => locator-signer,      ; who signed field 8
   ? 12 => unix-seconds,      ; staged update: effective at this time
-  13 => bytes,               ; root public key
+  13 => bytes,               ; root public key (4217 bytes)
+  14 => bytes,               ; salt of the field 6 token (16 bytes)
 }
 
 locator-signer = {
@@ -209,7 +224,7 @@ key}`; it may be empty.
 ## Signing
 
 The signature covers the deterministic CBOR {{RFC8949}} encoding of a
-map that holds fields 1 through 7, 10, 11, 13 and, when present, 12.
+map that holds fields 1 through 7, 10, 11, 13, 14 and, when present, 12.
 Field 13 carries the root public key, so that a sender with no prior
 contact can verify the record: it checks that the account identifier
 in field 1 is the hash of field 13, as the core document defines it,
@@ -230,8 +245,7 @@ locator without the phrase.
 
 A device that receives a locator verifies its signature under the
 signer rules above, including the roster's root signature, before it
-uses any field. A device that cannot obtain the root public key out of
-band cannot verify a locator; it obtains it through pairing.
+uses any field.
 
 ## Versioning
 
@@ -259,8 +273,10 @@ arrived is **staged**: homes MUST keep serving the current record until
 that time, and clients that observe a staged record MUST surface a
 "locator change pending" notice to the account's devices. The staged
 record enters the key transparency log like any other, so contacts see
-it as pending, and a client warns its user before relying on a pending
-record.
+it as pending. A client accepts no record until its leaf has merged
+into the log; a merged staged record takes effect at its field 12 time,
+and until then a client uses the current record and shows the pending
+change.
 
 Any current device MAY veto a staged update by publishing a locator with
 a higher version and an effective time at or before the staged one. A
@@ -305,8 +321,8 @@ sees a list that does not match the roster rejects the record.
 The intro key is long-lived. Forward secrecy for the first message comes
 from the one-time prekey spool published alongside the locator: a list
 of hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} public keys, each usable once. The spool is refilled by the
-device when it is low. The relay reports the remaining count so the pool
-cannot starve silently. If the spool is empty, the sender uses the intro
+device when it is low; each device tracks its own use of the spool (core
+document), so the pool cannot starve silently. If the spool is empty, the sender uses the intro
 key alone and the first message has reduced forward secrecy; the client
 tells the user.
 
@@ -435,8 +451,9 @@ kt-log-entry = {
 }
 ~~~
 
-The commitment is SHA-512 over the domain label `"pamp/locator-commit/1"`
-and the canonical encoding of the locator record excluding the KT proof.
+The commitment is the first 32 bytes of SHA-512 over the domain label
+`"pamp/locator-commit/1"` and the canonical encoding of the locator
+record excluding the KT proof.
 A client that receives a locator recomputes the commitment and checks it
 against the leaf.
 
@@ -455,9 +472,11 @@ unless f+1 witnesses collude; the properties document gives the exact
 statement.
 
 ID-3 (locator takeover is hard without the phrase): a locator update
-that a current device did not sign is either vetoed by a live device
-within the veto window, survives the window with no live device
-objecting, or requires the recovery phrase. A staged update is visible
+signed by a device its owner does not control (a stolen current
+device) is staged, and is either vetoed by a live device within the
+veto window, or survives the window with no live device objecting; an
+update that takes effect at once requires the root key, that is, the
+recovery phrase. A staged update is visible
 to contacts through the key transparency log before it takes effect.
 
 # DNS discovery

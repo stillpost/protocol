@@ -28,7 +28,7 @@ roster = {
   3 => [1* device-entry],    ; devices
   4 => hybrid-sig,           ; signature by the signer named in field 5
   5 => uint,                 ; 0 = root, 1 = device
-  6 => device-id,            ; signer device id when field 5 is 1
+  ? 6 => device-id,          ; signer device id, present when field 5 is 1
   ? 7 => root-custody,       ; custody declaration (threshold document)
 }
 

@@ -131,7 +131,8 @@ shard-set   = SHA-512("pamp/custody/shards/1"
 root-commit = SHA-512("pamp/custody/root/1" || encode(bstr(root-pk)))
 ~~~
 
-where the array lists the shards in index order and `encode` is
+where the array lists the shards in index order, `SHA-512(shard)` is
+taken over the share bytes only (the index is listed beside it), and `encode` is
 deterministic CBOR {{RFC8949}}. Field 5 is the root key's signature over
 the deterministic CBOR encoding of fields 1 to 4. The declaration is
 carried in the roster, as its optional field 7. Every current device can see that the account is under
@@ -177,8 +178,9 @@ home key of the relay document) in a creation ceremony, splits it into
 n shards and erases it. This document does not specify distributed
 key generation, so the whole key exists once, in the ceremony; after
 it, the key is never written to disk and never held by any single
-operator. The home's custody declaration is published by the home
-beside its home key and pinned with it, so every client can see the
+operator. The home's custody declaration is served by the home at `GET
+/pamp/v1/home-custody` (relay document), beside its home key, and is
+pinned with it, so every client can see the
 home's custody posture: (t, n) and a commitment to the custodian set.
 
 ~~~
@@ -192,8 +194,9 @@ home-custody = {
 }
 ~~~
 
-`custodians = SHA-512("pamp/custody/custodians/1" || encode([* custodian
-public key]))`, with the keys sorted bytewise, and `home-commit =
+`custodians = SHA-512("pamp/custody/custodians/1" || encode([* [index,
+SHA-512(shard)]]))`, over the home key's shards in index order as for
+root custody (custodians hold shards and no keys of their own), and `home-commit =
 SHA-512("pamp/custody/home/1" || encode(bstr(home-pk)))`.
 
 All fields are the home's own statement. A client can check the
@@ -290,7 +293,7 @@ exists.
 This section follows {{RFC6973}}.
 
 A custody declaration is public posture information: (t, n) and a
-commitment, published through the transparency log for homes and
+commitment, served by the home beside its home key for homes and
 carried in the root-signed roster for accounts. It names no custodian
 (the commitment is opaque), and it tells an adversary only that
 coercion has a threshold. An account or home that wants no posture
@@ -307,8 +310,7 @@ This section follows {{RFC7942}}.
 No implementation exists. Threshold custody is target status. The
 primitives it assembles are existing definitions: the recovery phrase
 and root derivation of the core and devices documents, the composite
-home key of the relay document, the canary of the relay document, and the transparency log's publishing machinery for the
-declarations.
+home key of the relay document, and the canary of the relay document.
 
 --- back
 

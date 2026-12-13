@@ -8,7 +8,8 @@ room-create = {
   3 => room-profile,         ; signed or mac-only
   ? 4 => room-auth-mode,     ; mac-only rooms: collective or bounded
   5 => bytes,                ; initial member list, sealed to the members
-  6 => hybrid-sig,           ; owner signature
+  6 => hybrid-sig,           ; owner signature over fields 1 to 5 and 7
+  7 => ds-candidate-list,
 }
 
 room-mode = &(
@@ -28,11 +29,10 @@ room-auth-mode = &(
 
 ; Commits are the tree-commit of groups.cddl.
 
-ds-takeover = {
+ds-candidate-list = {
   1 => room-id,
   2 => [1* device-id],       ; DS candidates in priority order
   3 => hybrid-sig,           ; owner signature over fields 1 and 2
-  4 => uint,                 ; epoch at takeover
 }
 
 channel-post = {

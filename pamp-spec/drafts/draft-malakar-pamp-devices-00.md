@@ -154,9 +154,11 @@ with every new device at pairing. It is stored in the account state, not
 in the root. It rotates when a device is removed: the rotating device
 picks a new secret, re-encrypts the blob and sends the new secret to
 every remaining device in a `sync-key-rotation` record, signed by a
-current roster device and sent as an ordinary sealed message in the
-session between the rotating device and each remaining device (the
-device-to-device session that pairing created, core document). A
+current roster device and sent as an ordinary sealed message in a
+session between the rotating device and each remaining device. Where
+no such session exists yet (two devices paired through different
+devices), the rotating device first opens one with an introduction to
+the other device's KEM key listed in its roster entry (field 3). A
 removed device keeps only the old secret, so it can read old copies of
 the blob but not the new one (SYNC-1).
 
@@ -190,8 +192,9 @@ serves an old blob, or a device that tries to replay one, is detected
 # Backup container
 
 A backup is a container encrypted under a key derived from the recovery
-phrase. The container holds the roster, the locator, the contact list
-and the sync blob. The phrase derives the root key, so a restored device
+phrase. The container holds the roster, the locator, the contact list,
+the sync secret and the sync blob, so that a restored device can read
+the blob. The phrase derives the root key, so a restored device
 can issue itself a roster.
 
 ## Format

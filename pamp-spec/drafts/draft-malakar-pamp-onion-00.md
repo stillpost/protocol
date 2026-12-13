@@ -68,8 +68,8 @@ sender's.
 Nothing in this document introduces a second cryptography stack. Each
 layer is the same hybrid KEM the whole protocol already uses
 everywhere, under its own domain label, with the same composite
-signature machinery authenticating hop keys through the same
-transparency log.
+signature machinery authenticating hop records, which each hop signs
+with its home key.
 
 ## Requirements language
 
@@ -180,7 +180,9 @@ costs it a decapsulation, so a hop MUST rate-limit by source address.
 
 A relay that forwards onions publishes a hop record: its address and
 its channel key, signed by its home key. A hop SHOULD rotate its channel
-key at least daily and publish the new record; a hop key that is later
+key at least daily and publish the new record, keeping the previous key
+for one more day so that layers sealed shortly before a rotation still
+open; a hop key that is later
 compromised, together with recorded traffic, reveals the next-hop
 addresses of every layer sealed to it, so rotation bounds that exposure
 (see the limits table). Hop lists are signed by whoever publishes them, mirrorable and
@@ -194,7 +196,8 @@ and means an ordinary direct deposit.
 
 Every layer carries an onion capability for the hop it enters. A client
 obtains one by sending the hop a `capability-issue` request in hop
-form: no device capability and no mailbox token, only the SHA-512 hash,
+form (scope 3 in the relay document): no device capability and no
+mailbox token, only the SHA-512 hash,
 cut to 32 bytes, of a 32-byte capability the client generated. The hop
 stores the hash with an expiry, rate-limited by source address. Each
 capability is good for one forward, so it does not link a sender's
@@ -224,7 +227,7 @@ hiding the sender's address, and the profile states it.
 | Latency | Deposit latency multiplies by the hop count. |
 | Receipts | No signed receipt reaches the sender (see Acknowledgements). |
 | Size | The onion is one size class on every link, visible as such. |
-| Hop key compromise | A hop channel key compromised later, with recorded traffic, reveals the next-hop addresses of the layers sealed to it; daily key rotation bounds the window. |
+| Hop key compromise | A hop channel key compromised later, with recorded traffic, reveals the next-hop addresses of the layers sealed to it; daily rotation, with the previous key kept one more day, bounds the window to about two days. |
 | Debuggability | No per-hop failure attribution exists, by design. A deposit that fails is retried on fresh hops. |
 
 # Profiles and interop
@@ -280,9 +283,8 @@ the final deposit is subject to the recipient home's ordinary
 capability check, dedupe and rate limits, so an onion cannot smuggle
 past a home's policy, only past its view of the sender's address.
 
-Replay of a whole onion replays a deposit the home has already seen:
-the byte-identical dedupe rule of the relay document returns the
-original acknowledgement and stores nothing.
+Replay of a whole onion is refused at the first hop, because each
+onion capability is used once.
 
 # Privacy considerations
 
