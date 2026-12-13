@@ -10,6 +10,18 @@ license = "Apache-2.0"
 rust-version = "1.85"
 description = "The Stillpost protocol family: SPT/1 and SPT/1.1 (CBOR, COSE, CMS, envelopes, prekeys, groups, calls, pairing, profiles, attachments) and PAMP through the pamp crate."
 repository = "https://github.com/stillpost/protocol"
+# The crate ships its code and the material its tests read. The specs,
+# PAMP drafts, proofs, landing site and brand assets live in the
+# repository, not in the package.
+include = [
+  "src/**",
+  "tests/**",
+  "testvectors/**",
+  "/README.md",
+  "/CHANGELOG.md",
+  "/LICENSE",
+  "/NOTICE",
+]
 
 [lib]
 crate-type = ["rlib", "cdylib", "staticlib"]
