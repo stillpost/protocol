@@ -47,7 +47,15 @@ for f in pamp-spec/drafts/*.md; do
 	title=$(sed -n 's/^title:[[:space:]]*//p' "$f" | head -1 | sed 's/^"//; s/"$//')
 	{
 		printf -- '---\nsection: "PAMP"\ntitle: "%s"\n---\n\n' "$title"
-		awk '/^--- abstract$/{p=1} p && !/^--- (abstract|middle|back)$/' "$f"
+		# kramdown-rfc syntax the site renderer does not know: expand the
+		# BCP 14 boilerplate and turn {{citations}} into links.
+		awk '/^--- abstract$/{p=1} p && !/^--- (abstract|middle|back)$/' "$f" |
+			perl -pe '
+				s/^\{::boilerplate bcp14-tagged\}$/The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 ([RFC 2119](https:\/\/www.rfc-editor.org\/rfc\/rfc2119), [RFC 8174](https:\/\/www.rfc-editor.org\/rfc\/rfc8174)) when, and only when, they appear in all capitals, as shown here./;
+				s/\{\{RFC(\d+)\}\}/[RFC $1](https:\/\/www.rfc-editor.org\/rfc\/rfc$1)/g;
+				s/\{\{I-D\.([A-Za-z0-9.-]+)\}\}/[draft-$1](https:\/\/datatracker.ietf.org\/doc\/draft-$1\/)/g;
+				s/\{\{([A-Za-z0-9.-]+)\}\}/[$1]/g;
+			'
 	} > "landing/site/pamp/drafts/$slug.md"
 done
 
