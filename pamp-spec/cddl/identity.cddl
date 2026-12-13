@@ -33,7 +33,7 @@ roster = {
 
 intro-key = {
   1 => hybrid-kem-pk,        ; intro KEM public key
-  2 => [1* one-time-kem],    ; one-time prekey spool
+  2 => [* one-time-kem],     ; one-time prekey spool, may be empty
 }
 
 one-time-kem = {

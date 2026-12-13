@@ -58,6 +58,8 @@ ack-input = {
   3: bstr .size 32,          ; envelope hash
   4: bstr .size 32,          ; home id
   5: uint,                   ; time bucket (Unix time / 60)
+  6: bytes .size 32,          ; mailbox commitment
+  7: uint,                    ; mailbox epoch
 }
 
 ; coercion visibility (relay document, the exposed and deviating home)
@@ -70,4 +72,9 @@ seizure-disclosure = {
   1: "pamp/seizure/1",
   2: [+ bstr .size 32],      ; affected mailbox tokens
   3: uint,                   ; time bucket of the statement
+}
+
+signed-statement = {
+  1: canary / seizure-disclosure,
+  2: hybrid-sig,             ; home signature over field 1
 }

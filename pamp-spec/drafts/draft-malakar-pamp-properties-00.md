@@ -20,6 +20,7 @@ author:
 normative:
   RFC8949:
 informative:
+  I-D.irtf-cfrg-hybrid-kems:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -56,14 +57,14 @@ named artifact, and the honest limits of the claim. The document also
 defines the composite adversaries the proofs are expected to use, the
 verification program that turns properties into evidence, and what a
 proof here does and does not mean. At the time of this draft every row
-is "target" status: the statement exists, the artifact does not. The
-document says so rather than implying otherwise.
+is "target" status: the statement exists, and no artifact that
+establishes it does.
 
 --- middle
 
 # Introduction
 
-The architecture document names forty-four security properties in its
+The architecture document names forty-five security properties in its
 catalogue. This document is their home. A property ID cited anywhere in
 the PAMP document set resolves to a statement here, and nowhere else.
 
@@ -72,7 +73,7 @@ Three rules govern this catalogue:
 1. A row is "proved" only when the named artifact exists and passes in
    CI. Until then it is "target" and every public statement of it MUST
    say so.
-2. Every statement names its honest limit. A property that holds only
+2. Every statement names its limit. A property that holds only
    against some adversaries, or only up to a stated bound, says exactly
    that.
 3. Properties never move. IDs are stable once published; a weakened or
@@ -82,7 +83,7 @@ Three rules govern this catalogue:
 This is a companion document. It does not define protocol behaviour; it
 defines what the protocol is expected to survive. The architecture
 document holds the threat model, the adversary classes A1-A12 and the
-composite postures M1-M4; the relay, locator, core, rooms, devices,
+composite postures M1-M4 (its threat model section); the relay, locator, core, rooms, devices,
 shaping and bearer documents carry the machinery that makes each
 statement true.
 
@@ -95,17 +96,20 @@ statement true.
 Every statement in this document is made under the following
 assumptions. A proof that drops one of them MUST say so in its header.
 
-- H1. AEAD and KDF are key-unique: no two distinct honest calls use the
+- H1. The AEAD (authenticated encryption with associated data) and the
+  KDF (key derivation function) are key-unique: no two distinct honest calls use the
   same key and nonce.
-- H2. The hybrid combiner is a dual-PRF: the output is pseudorandom if
-  at least one input secret is unknown.
-- H3. Signature schemes are EUF-CMA under the stated key, and ML-DSA
+- H2. The hybrid combiner is a dual-PRF (pseudorandom function): the
+  output is pseudorandom if at least one input secret is unknown.
+- H3. Signature schemes are EUF-CMA (existentially unforgeable under
+  chosen-message attack) under the stated key, and ML-DSA
   {{FIPS204}} keys are never reused across roles.
 - H4. Hash functions are collision resistant for the lengths used
   (SHA-512, and SHA3-256 or BLAKE3-256 where profiled).
 - H5. The adversary controls the network fully (Dolev-Yao, plus
-  corruption oracles as stated per property), and at most `t` devices
-  are corrupted unless the statement says "any".
+  corruption oracles as stated per property), and at most `c` devices
+  are corrupted unless the statement says "any". (`t` is reserved for
+  the custody threshold.)
 - H6. Time in symbolic models is a counter passed to a `Tick` action,
   not a clock. Lease and TTL statements quantify over the counter.
   ML-KEM {{FIPS203}} and the other primitives are assumed perfect in
@@ -113,6 +117,9 @@ assumptions. A proof that drops one of them MUST say so in its header.
   the combiner and the AEAD chain, not the primitives.
 
 # The catalogue
+
+Every row is "target" in this revision. An artifact path names where
+the artifact will live; most do not exist yet.
 
 | ID | Property | Adversary | Method | Artifact |
 |---|---|---|---|---|
@@ -139,7 +146,7 @@ assumptions. A proof that drops one of them MUST say so in its header.
 | ABUSE-1 | Abuse reports are deniable | A4 | game-based | `games/abuse_report` |
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
-| ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
+| ROOM-1 | Room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
 | CALL-1 | Media confidentiality and key separation | A1-A4 | media-frame AEAD and MAC model, key-separation game; SFrame {{RFC9605}} analyses for the interop profile | `calls/media-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
@@ -188,14 +195,17 @@ Artifact: `tamarin/core-confidentiality`, lemma `message_secrecy`.
 **CONF-2 (post-quantum confidentiality).** Model the classical half as
 broken by an oracle `BreakClassical` that reveals every X448 secret but
 no ML-KEM secret, and symmetrically a `BreakPQ` oracle. For every trace
-where at most one of the two oracles is used before the message is
-sealed, the statement of CONF-1 still holds.
+in which at most one of the two oracles is used, at any time, the
+statement of CONF-1 still holds. An adversary that stores a ciphertext
+and later uses both oracles is outside this statement.
 Adversary: A10. Tool: CryptoVerif for the combiner, Tamarin for the
 protocol with each oracle.
 Artifact: `cryptoverif/hybrid-combiner`, `tamarin/core-pq`.
-Dependency: the combiner MUST match an approved construction (NIST SP
-800-227 {{SP800-227}} or the CFRG hybrid-KEM framework); a custom
-combiner voids this statement.
+Dependency: assumption H2. The core document's combiner is its own
+instance of the X-Wing style construction of SP 800-227 {{SP800-227}}
+and the CFRG hybrid-KEM framework {{I-D.irtf-cfrg-hybrid-kems}}, and no
+published analysis covers that instance; until the CONF-2 artifact
+establishes the dual-PRF property for it, CONF-2 rests on H2.
 
 **SYNC-1 (sync blob).** The adversary learns the plaintext of a sync
 blob only by revealing a device that holds the current sync key, or the
@@ -216,9 +226,9 @@ Adversary: A6-A8. Tool: Tamarin, `Reveal` restricted to one time point.
 Artifact: `tamarin/ratchet-fs`, lemma `forward_secrecy`.
 
 **PCS-1 (post-compromise security).** For every trace, if the adversary
-reveals `st_i` at step i and performs no further reveal, then after k
-completed rekey rounds the adversary cannot decrypt a message sealed at
-step i + k. The statement is bounded: healing is claimed after k
+reveals `st_i` at step i and performs no further reveal, then the
+adversary cannot decrypt any message sealed after the k-th rekey round
+that completes after step i. The statement is bounded: healing is claimed after k
 rounds, not after one message. A round completes when the
 encapsulation answering a rekey offer has been processed by the offering
 side; offers wait in mailboxes, so no simultaneous liveness is required
@@ -227,13 +237,6 @@ again, and the property does not claim that it does.
 Adversary: A8. Tool: Tamarin, plus a game-based argument for the hybrid
 rekey in CryptoVerif.
 Artifact: `tamarin/ratchet-pcs`, lemma `healing_after_k_rounds`.
-
-**DEV-3 (lease expiry).** If a device `d` of account `A` has a lease
-that expired `L` time units before the current counter and `L > 0`, then
-no honest home accepts a new envelope from `d` and no current roster
-device accepts a message authenticated by `d`.
-Adversary: A6. Tool: Tamarin with the `Tick` action.
-Artifact: `tamarin/lease`, lemma `expired_device_refused`.
 
 ## Authentication
 
@@ -245,9 +248,11 @@ Adversary: A2-A4. Tool: Tamarin (agreement), CryptoVerif for the MAC.
 Artifact: `tamarin/auth`, lemma `injective_agreement`.
 
 **AUTH-2 (key-compromise impersonation resistance).** Revealing the
-long-term signature key of device `d` does not let the adversary
-authenticate as `d` in an existing session with an honest peer, because
-session authentication uses ratchet MAC keys and not the long-term key.
+long-term keys of device `e` does not let the adversary impersonate
+another honest device `d` to `e`: a message that `e` accepts as coming
+from `d` in a session was sealed by `d`, unless `d` or the session state
+of `e` was revealed. Session authentication rests on ratchet MAC keys
+derived from KEM secrets that `e`'s long-term keys alone do not give.
 Adversary: A8. Tool: Tamarin.
 Artifact: `tamarin/auth`, lemma `kci_resistance`.
 
@@ -287,11 +292,13 @@ Adversary: A3, A5. Tool: Tamarin `equivalence` (diff terms), or ProVerif
 `choice`.
 Artifact: `tamarin/metadata`, lemma `sender_blindness`.
 
-**META-2 (hidden membership and size).** For two rooms with different
-member sets and different sizes but the same delivery pattern (as
-shaped), the relay's view of the bytes it carries is identical up to
-the shaping profile. Membership and size are not derivable from mailbox
-tokens: tokens are per (room, epoch, device) and unlinkable.
+**META-2 (hidden membership).** For two rooms with different member
+sets whose sizes fall in the same size bucket and whose delivery
+patterns are the same (as shaped), the relay's view of the bytes it
+carries is identical up to the shaping profile. Membership is not
+derivable from mailbox tokens: tokens are per (room, epoch, device) and
+unlinkable. Size is hidden only to the bucket; in a small room the
+fetch count gives it away, as the rooms document states.
 Adversary: A3, A5, A9. Tool: Tamarin equivalence, plus a counting
 argument for the traffic shape.
 Artifact: `tamarin/rooms-metadata`, lemma `membership_blindness`.
@@ -301,9 +308,10 @@ about a global observer.
 
 **META-3 (shaping).** For every message and every shaping profile `P`,
 the observable (size class, time class) pair is a function of `P` and of
-the client's send schedule only, not of plaintext length or content.
-Formally: the map from plaintext to the observable sequence is constant
-on each bucket class. A simulation over the profile tables checks this
+the client's send schedule only, and is constant within a size class:
+two plaintexts whose padded envelopes fall in the same size class are
+indistinguishable by size. Formally: the map from plaintext to the
+observable sequence is constant on each bucket class. A simulation over the profile tables checks this
 for the shipped constants.
 Adversary: A1, A9. Tool: property test, exhaustive over bucket
 boundaries; not a crypto proof.
@@ -330,22 +338,24 @@ Artifact: `invariants/search_local`.
 record with a KT proof, then the record is in the log at the stated
 version; if the log operator shows two different roots for the same
 tree size to two honest clients, then at least one auditor or gossip
-exchange detects it before both clients accept, unless fewer than f of
-the 2f+1 witnesses are honest.
+exchange detects it before both clients accept, unless f+1 or more of
+the 3f+1 witnesses collude (a checkpoint needs 2f+1 witness signatures,
+as the locator document specifies).
 Adversary: A3. Tool: Tamarin plus a Merkle-style consistency proof
 model.
 Artifact: `tamarin/keytransparency`, lemmas `inclusion_sound`,
 `equivocation_detected`.
 
 **ID-3 (locator takeover).** For every trace where a locator update is
-accepted that no current device signed, either a live device vetoed it
-within the veto window and the veto was ignored (which the log makes
-visible), or the adversary used the recovery phrase. A staged update
+accepted that no current device signed, either the adversary used the
+recovery phrase, or no live device vetoed it before the veto window
+elapsed, or a live device vetoed it and the veto was ignored (which the
+log makes visible). A staged update
 (effective time in the future) is visible to contacts through the
 key-transparency log before it takes effect.
 Adversary: A3, A6. Tool: log model in Tamarin plus the consistency
 proof of ID-2.
-Artifact: `tamarin/keytransparency`, lemma `takeover_needs_phrase`.
+Artifact: `tamarin/identity`, lemma `takeover_needs_phrase`.
 
 ## Deniability
 
@@ -396,16 +406,16 @@ Artifact: `games/abuse_report`.
 
 ## Rooms and calls
 
-**ROOM-1 (room security under the epoch tree).** The epoch tree keeps
+**ROOM-1 (room security under the PAMP profile).** The epoch tree keeps
 the logarithmic update structure of MLS {{RFC9420}}, so the analyses of
 that structure carry over for the parts the two share. The claim is
 those analyses plus a model of the deltas: hybrid KEM node key pairs,
-KEM path wraps, the three commit authentication profiles, blinded
-self-updates and shaped tree storage. In the MLS interop profile, the
+KEM path wraps, the two commit authenticators, automatic self-updates
+and shaped tree storage. In the MLS interop profile, the
 claim is the MLS analyses for MLS members of a bridged room.
 Adversary: A3-A5. Tool: cited MLS analyses plus a profile model.
 Artifact: `tamarin/rooms`.
-Honest limit: the profile deltas are exactly the parts the cited MLS
+Limit: the profile deltas are exactly the parts the cited MLS
 analyses do not cover; the artifact carries them and nothing else.
 
 **CALL-1 (media confidentiality and key separation).** Call media is
@@ -413,8 +423,10 @@ protected by native media frames (per-sender AEAD keys and a MAC per
 frame) under a key derived from the room exporter or the 1:1 ratchet
 export, and that derivation is domain-separated from every message
 key: no call key is a function of a message key or the reverse. An
-adversary that reveals a call key learns nothing about message keys,
-and a sender's key does not let another sender forge its frames. In
+adversary that reveals a call key learns nothing about message keys.
+Every participant can derive every sender's key, so frames are not
+source-authenticated within a call: a participant can forge another
+participant's frames, as in a MAC-only room. In
 the SFrame interop profile the same key root feeds SFrame {{RFC9605}}.
 Adversary: A1-A4. Tool: an AEAD and MAC model of the media frame plus
 a key-separation game; SFrame analyses for the interop profile.
@@ -430,7 +442,7 @@ Artifact: `tamarin/rooms-takeover`, lemma `no_split_brain`.
 **ROOM-4 (automatic group recovery).** For every trace where a member's
 device is revealed and the member then participates on the cadence, the
 room's tree state recovers within k group updates without any user
-action: blinded self-updates ride the same trigger as 1:1 healing, and
+action: self-updates ride the same trigger as 1:1 healing, and
 the property is bounded the same way.
 Adversary: A8. Tool: Tamarin, state machine.
 Artifact: `tamarin/rooms-pcs`, lemma `group_pcs`.
@@ -443,6 +455,13 @@ decryptable by `d`, and `d` cannot produce a sync blob that any current
 device accepts.
 Adversary: A6, A7. Tool: Tamarin.
 Artifact: `tamarin/devices`, lemma `revoked_device_cut_off`.
+
+**DEV-3 (lease expiry).** If a device `d` of account `A` has a lease
+that expired `L` time units before the current counter and `L > 0`, then
+no honest home accepts a new envelope from `d` and no current roster
+device accepts a message authenticated by `d`.
+Adversary: A6. Tool: Tamarin with the `Tick` action.
+Artifact: `tamarin/lease`, lemma `expired_device_refused`.
 
 **DEV-2 (root key custody).** In every trace where an honest device
 runs the normal client, the root key is not in the device's state:
@@ -575,7 +594,7 @@ rules are what make that boundary hard to reach.
 
 ## Performance
 
-**PERF-1 (inbox load).** For every fetch of B bytes, the time to
+**PERF-1 (inbox load).** For every fetch, the time to
 render the first message of any conversation is independent of total
 session state: no envelope is verified before its conversation is
 opened, and opening verifies only that conversation's chain window. A
@@ -593,12 +612,12 @@ forged head fails under ID-2: the mechanism adds no trust.
 Adversary: A3. Tool: benchmark plus the log model of ID-2.
 Artifact: `perf/kt-catchup`.
 
-**PERF-3 (batch verification).** N composite receipt signatures
-verify in at most twice the cost of one via random-coefficient
-batching. Any batch failure falls back to individual verification, and
-any individual failure is a loud refusal under AVAIL-2. Batching is
-complete up to the standard batching slack, and the fallback rule
-closes the slack.
+**PERF-3 (batch verification).** For N composite receipt signatures,
+the Ed448 halves verify together in at most twice the cost of one
+Ed448 verification via random-coefficient batching; the ML-DSA-87
+halves, which have no such batching, are verified individually. Any
+batch failure falls back to individual verification, and any
+individual failure is a loud refusal under AVAIL-2.
 Adversary: A3. Tool: benchmark plus the batch-soundness note.
 Artifact: `perf/batch-verify`.
 
@@ -616,14 +635,15 @@ Four rows of the catalogue are evidence, and the catalogue says so.
 
 **CENS-1.** No proof. Empirical: the pluggable transports are measured
 against known blocking. The report is published; the comparison marks
-the cell "empirical".
+the cell "empirical", and the row stays "target" in this catalogue.
 
 **IMPL-1.** CI evidence: memory safety (Rust, audited `unsafe`),
 constant-time checks, fuzzing of every CDDL parser, `cargo-deny`, SBOM.
 
 **IMPL-2.** Differential testing: the Rust relay and an independently
 written relay MUST return identical results on every vector and on
-random traces. The conformance document defines the harness.
+random traces. The harness is to be defined in a later revision of this
+document set.
 
 **IMPL-3.** Every crate and client pins its toolchain; CI publishes an
 attestation tying a release artifact to a recorded build environment,
@@ -631,11 +651,13 @@ and a rebuild reproduces the published hash.
 
 # The verification program
 
-The program is mechanical, and its honesty is the point.
+The program is mechanical.
 
-1. **One artifact per property.** Each row names exactly one artifact
-   path under the proof tree. An artifact passes in CI or it does not
-   exist.
+1. **One primary artifact per property.** Each row names one artifact
+   path under the proof tree; a statement that needs a second tool may
+   name a second artifact. An artifact passes in CI or it does not
+   exist. A path names where the artifact will live; in this revision
+   most do not exist yet.
 2. **Status is reported, never inferred.** A release reports the
    catalogue with per-row status: target, modelled (artifact exists,
    not complete), or proved (artifact passes in CI). The report is
@@ -662,7 +684,7 @@ replay, or a confused deputy. It does not show that ML-KEM-1024 or
 AES-256-GCM are secure. The computational proofs cover the combiner and
 the AEAD chain, not the primitives. The property catalogue, any
 comparison with other systems, and every public claim MUST keep this
-distinction, or the word "provable" becomes marketing.
+distinction.
 
 # Security considerations
 
@@ -696,12 +718,12 @@ This section follows RFC 7942 {{RFC7942}}.
 
 The proof artifacts live in the proof tree of the protocol repository.
 At the time of this draft, seventeen Tamarin theories and two ProVerif
-models exist and carry verified safety lemmas covering the core of the
-catalogue: confidentiality, forward secrecy, post-compromise security,
-authentication, pairing, replay, devices, rooms and the metadata
-statements. The EasyCrypt deniability games, the key-transparency log
-model, the CryptoVerif combiner proof and the state-machine models of
-the hostile-middle properties are target status: the statements exist
-here, the artifacts do not yet. The reference implementations of the
+models exist as early sketches. They are small, use trace lemmas where
+some statements here need observational equivalence, and their lemma
+names and scope do not yet match the artifacts named in this document.
+None of them establishes a statement here, so every row is "target".
+The EasyCrypt deniability games, the key-transparency log model, the
+CryptoVerif combiner proof and the state-machine models of the
+hostile-middle properties do not exist yet. The reference implementations of the
 protocol, the client library and the relay are described in the core,
 architecture and relay documents of this set.

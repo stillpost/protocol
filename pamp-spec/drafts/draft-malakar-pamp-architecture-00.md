@@ -20,6 +20,9 @@ author:
 normative:
   RFC8949:
 informative:
+  RFC8126:
+  RFC7595:
+  RFC7301:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -61,7 +64,8 @@ This document describes the architecture of the Private Asynchronous
 Messaging Protocol (PAMP), a messaging protocol designed for asynchronous
 delivery over any bearer, with no accounts at the service, sealed
 envelopes, hidden room membership, hybrid post-quantum cryptography,
-deniable authentication and proofs for a named property catalogue. It
+deniable authentication and proof targets for a named property
+catalogue. It
 defines the roles, the trust boundaries, the envelope, the identity and
 device model, the bearer abstraction and the threat model. It carries the
 security property catalogue that the other documents in the set must
@@ -145,13 +149,13 @@ precise statement of every property this document lists.
 | Channel | A large, public, broadcast-only group with weaker confidentiality by design. |
 | Delivery service (DS) | The party that orders a room's commits. It may be hostile. |
 | Key transparency log | The append-only, audited log of locator records. |
-| Bearer profile | The normative parameters for one bearer: fragment size, rekey cadence, shaping budget, TTL. |
+| Bearer profile | The normative parameters for one bearer: fragment size, rekey cadence, shaping level, TTL. |
 
 ## Design principles
 
 P1. **The service holds nothing it does not need.** A home holds a mailbox
 token, ciphertext and a size. It holds no account, no handle, no contact
-list, no group and no key.
+list, no group and no user key; its only key is its own signing key.
 
 P2. **Authentication is deniable unless a record must outlive a
 relationship.** Messages carry ratchet MACs. Only long-lived records
@@ -218,9 +222,10 @@ service or observe the full picture.
 **Asynchrony of time.** A message waits as long as its profile allows,
 without a clock assumption for security. Sessions heal after a compromise:
 a ratchet rekey repairs the session once the peer returns, even if the
-peer was offline for weeks. Messages carry an optional signed
-time-to-live; a client enforces it, and a home enforces it only for
-undelivered ciphertext.
+peer was offline for weeks. Messages carry an optional time-to-live,
+sealed with the message; the recipient's client enforces it. A home
+cannot read it and deletes undelivered ciphertext only at its own
+retention limit.
 
 **Asynchrony of presence.** No presence signal is required. A client does
 not tell a server that it is online, typing, or reading. Read state and
@@ -236,8 +241,8 @@ decides how often they may be sent.
 | Device | Device keys, session state, history, contacts | The root key (after setup), other accounts' contact sets |
 | Root (offline) | Root signature key, derived from the phrase | Anything else; it has no network |
 | Home (relay) | Mailbox tokens, envelopes, sizes, times | Sender, recipient identity, message content, group membership, contact graph |
-| Room delivery service | Room identifiers, commits, epochs | Member identities, member count, message content |
-| Key transparency log | Committed locator records, tree heads | Which records a client looked up (VRF labels), the plaintext of a record beyond its commitment |
+| Room delivery service | Room identifiers, commits, epochs | Member identities, message content; member count beyond the room's size bucket (in a small room the fetch count reveals it) |
+| Key transparency log | Locator records, tree heads | Contacts and contact graphs; the locator document states what the log operator learns from lookups |
 | Witness | Tree heads | Nothing beyond the head |
 | Bearer | Bytes in transit | Nothing it is not given: envelopes are already sealed |
 | Auditor | Log proofs, auditor updates | Labels and values (commitments only) |
@@ -274,10 +279,12 @@ property catalogue is stated against that posture.
 No property in this document set assumes an honest home, delivery
 service, log operator, push provider or DNS path. An intermediary can
 deny service, which is the availability boundary the non-goals state.
-It cannot learn content, identity, membership or the contact graph; it
-cannot forge a message, a receipt, a locator record or a tree head; and
-it cannot deviate without either failing closed against client-side
-verification or producing evidence the client can present.
+The design target, stated in the rows below and at target status in
+the properties document, is that it cannot learn content, identity,
+membership or the contact graph; cannot forge a message, a receipt, a
+locator record or a tree head; and cannot deviate without either
+failing closed against client-side verification or producing evidence
+the client can present.
 
 The middle is checked continuously:
 
@@ -285,13 +292,15 @@ The middle is checked continuously:
 |---|---|---|
 | Exposure: state dumped, operator read out | Every document lists what its intermediary holds and what a dump of it proves | SEIZ-1 |
 | Deviation: withhold, reorder, equivocate, mis-time | Client-side verification fails closed; what remains produces signed, attributable evidence | DELAY-1, AVAIL-2, ROOM-2, ID-2 |
-| Coercion: seizure, compelled disclosure | The canary and the seizure disclosure are normative; silence is treated as death and triggers migration | CANARY-1 |
+| Coercion: seizure, compelled disclosure | The canary and the seizure disclosure are normative; a missing canary makes clients refuse the home and migrate | CANARY-1 |
 | Dishonesty at large | Homes are probeable; capability enforcement, sequence monotonicity and log consistency are client-observable | PROBE-1 |
 
 A home holds only what it must to route opaque bytes. It is replaced
-when it misbehaves, and its operator can hand a seizing authority the
-entire database without yielding an account, a contact, a membership or
-a plaintext.
+when it misbehaves. The design target (SEIZ-1) is that its operator can
+hand a seizing authority the entire database without yielding an
+account linkage, a contact, a membership or a plaintext; the relay
+document lists exactly what a home holds, including the locator records
+it serves.
 
 A home always knows, by
 construction, that a mailbox received bytes at a time in a size bucket;
@@ -308,7 +317,10 @@ Its private half exists only when a user enters the recovery phrase, at
 setup, at recovery, or for a rare administrative action such as issuing a
 roster for a new device when no current device is available.
 
-A device has its own hybrid signature key pair (Ed448 {{RFC8032}} plus ML-DSA-87, composed as a composite signature {{RFC10073}}) and its own KEM keys (X448 {{RFC7748}} plus ML-KEM-1024). It
+A device has its own hybrid signature key pair (Ed448 {{RFC8032}} plus
+ML-DSA-87, as a concatenation of two signatures; the core document
+explains how this differs from the composite construction of
+{{RFC10073}}) and its own KEM keys (X448 {{RFC7748}} plus ML-KEM-1024). It
 acts for the account only while its roster entry is valid and its lease
 has not expired. A device never holds the root key.
 
@@ -316,17 +328,11 @@ has not expired. A device never holds the root key.
 
 The canonical account identifier is 48 bytes: the hash of the root public
 key under a fixed domain label. It is too long to print or scan
-comfortably, so two derived forms exist:
-
-- a 32-byte commitment, used inside pairing codes and stillcode payloads.
-
-A six-word form for reading aloud is left to implementations. It is not a
-protocol value and MUST NOT be accepted where the 48-byte identifier is
-required.
-
-A client that receives a commitment MUST obtain the full identifier over
-the pairing channel and verify the commitment before it trusts anything
-else.
+comfortably. A short form for reading aloud, such as six words, is left
+to implementations. It is not a protocol value and MUST NOT be accepted
+where the 48-byte identifier is required. (The 32-byte commitment in a
+pairing code commits to the key bundle, not to the identifier; see the
+core document.)
 
 ## Contact token
 
@@ -345,7 +351,8 @@ document's signer rules. A device that is offline past its lease end loses autho
 refuse its envelopes and rooms remove it. The default lease is 30 days and
 the user may change it.
 
-Two revocation flavours exist and the spec MUST NOT merge them:
+Two revocation flavours exist, and an implementation MUST keep them
+distinct:
 
 - **Retired**: the device is removed forward. It cannot read new messages,
   and the room rekeys. It keeps what it already has.
@@ -387,7 +394,8 @@ identifier, a content type in clear, or a group identifier.
 
 ## Mailbox token and delivery capability
 
-A mailbox token is derived per account, per home and per epoch, and it is
+A mailbox token is derived per account, per peer, per home and per
+epoch, and it is
 rotated when a device is removed. The delivery capability is a rotatable
 secret that a sender needs in order to deposit. Without it a home refuses
 the envelope, which bounds spam without an account system. A user can
@@ -423,7 +431,9 @@ binding's operation bodies, with the same parameters.
 
 LoRa carries no first contact: an ML-KEM-1024 ciphertext is 1568 bytes and
 a single introduction would consume dozens of packets and most of a duty
-cycle. A session must exist before a LoRa link is useful.
+cycle. A session must exist before a LoRa link is useful. Rekeys on an
+existing LoRa link carry the same ciphertext, at the airtime cost the
+LoRa document states.
 
 # Message flow
 
@@ -431,9 +441,9 @@ A sender that holds a session seals a message into an envelope, fills it
 to the profile's bucket, and deposits it at both homes of the recipient
 under the current mailbox token and capability. The recipient's device
 polls, or receives a wake-up, fetches, opens and acknowledges. The
-acknowledgement carries the sequence number and travels back over the
-same bearer; this edition reserves a signature field but defines no
-signing key, so a signature is not required.
+acknowledgement carries the sequence number, signed by the home's
+signing key as the relay document specifies, and travels back over the
+same bearer.
 
 A sender that holds no session fetches the locator, verifies it against
 the transparency log {{I-D.ietf-keytrans-protocol}}, checks the account identifier against the contact
@@ -453,10 +463,11 @@ delivery reports are optional and at-least-once.
 
 A room is keyed by the epoch tree of the groups document: a padded
 binary tree of hybrid KEM key pairs, updated by commits that carry one
-hybrid wrap per level, authenticated under one of three profiles chosen
-at room creation (signed, MAC-only, bounded). The tree keeps the
-logarithmic update structure of MLS ({{RFC9420}}, {{RFC9750}}) and
-replaces its HPKE path updates and mandatory commit signatures. The
+hybrid wrap per level, authenticated under one of two profiles chosen
+at room creation (signed, or MAC-only with a collective and a bounded
+mode). The tree keeps the logarithmic update structure of MLS
+({{RFC9420}}, {{RFC9750}}) and replaces its HPKE (hybrid public key
+encryption) path updates and mandatory commit signatures. The
 DS stores the tree as opaque blobs and never sees membership.
 
 MLS remains as an interop profile, defined in the rooms document. No
@@ -515,7 +526,7 @@ through a stored relay blob. The sync blob is separate: it holds the
 conversation list, read watermarks and settings, is encrypted under a
 rotating sync key, and is signed by a roster device.
 
-A backup is a container encrypted under a hybrid key derived from the
+A backup is a container encrypted under a key derived from the
 recovery phrase. The phrase derives the root key, so a restored device can
 issue itself a roster, but it MUST also revoke the device that was lost.
 
@@ -566,7 +577,7 @@ This section follows the structure of {{RFC3552}}.
 The catalogue rows name single adversaries for clarity. The design
 posture is the composite of them:
 
-| Composite | Definition | What survives |
+| Composite | Definition | What is designed to survive (all target) |
 |---|---|---|
 | M1 | One home, fully exposed and deviating (A3 with its whole state public) | Every property except availability at that home |
 | M2 | Both of an account's homes compromised | Confidentiality, identity and deniability hold; availability does not |
@@ -587,8 +598,8 @@ global active adversary with unbounded resources against anonymity.
 The catalogue is normative for this document set. Each row names the
 statement, the adversaries it addresses, the method and the artifact. A
 row is "proved" only when the artifact exists and passes in CI. At the
-time of this draft every row is "target": no artifact exists yet, and this
-document says so rather than implying otherwise.
+time of this draft every row is "target": early model sketches exist
+for some rows, but no artifact establishes any statement yet.
 
 | ID | Property | Adversary | Method | Artifact |
 |---|---|---|---|---|
@@ -615,7 +626,7 @@ document says so rather than implying otherwise.
 | ABUSE-1 | Abuse reports are deniable | A4 | game-based | `games/abuse_report` |
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
-| ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
+| ROOM-1 | Room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
 | CALL-1 | Media confidentiality and key separation | A1-A4 | media-frame AEAD and MAC model, key-separation game; SFrame {{RFC9605}} analyses for the interop profile | `calls/media-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
@@ -638,8 +649,7 @@ document says so rather than implying otherwise.
 | PERF-3 | N composite receipts verify in at most twice the cost of one, with individual fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
-The precise statements are in the companion catalogue file of the project
-and are reproduced in the core document for the properties it owns.
+The precise statements are in the properties document of this set.
 
 # Security considerations
 
@@ -651,9 +661,11 @@ messages and offers it as an option for rooms. A user who needs
 non-repudiation, for example for a contract, MUST use signatures outside
 the protocol.
 
-**Hybrid means "secure if either half holds", not "twice as secure".** The
-combiner is a dual-PRF; the proof for CONF-2 depends on the combiner being
-an approved construction {{SP800-227}}. A custom combiner voids the claim.
+**Hybrid means "secure if either half holds", not "twice as secure".**
+CONF-2 rests on the combiner being a dual-PRF. The core document's
+combiner is its own instance of the X-Wing style construction of
+{{SP800-227}}, and no published analysis covers that instance, so CONF-2
+rests on that assumption until its artifact exists.
 
 **The MAC-only room profile allows in-room forgery.** Section 8.2 states
 it, the room client shows it, and ROOM-1 is scoped accordingly. In
@@ -675,7 +687,7 @@ the phrase.
 **Clients can be tampered with.** A server that ships the client can
 disable verification for one user. Mitigations are reproducible builds, a
 pinned log configuration and published release transparency. This is an
-implementation property (IMPL-1), not a protocol one.
+implementation property (IMPL-3), not a protocol one.
 
 **PQ signature sizes are large.** ML-DSA {{FIPS204}}-87 signatures are 4627 bytes.
 They appear only on records, never on chat messages, and the bearer
@@ -686,7 +698,7 @@ profiles account for them.
 This section follows {{RFC6973}}.
 
 **Minimisation.** A home holds a token, a ciphertext and a bucket. No
-profile, no contact, no group, no key.
+profile, no contact, no group, no user key.
 
 **Unlinkability.** Tokens rotate, are per home, and are not derived from
 the account identifier in a way a home can test. Sender identity never
@@ -694,11 +706,12 @@ appears on the wire in a form a home can verify.
 
 **Observability.** A user can see what a home can see: the client shows
 the tokens it uses, the buckets it fills, and the shaping profile in
-force. This is the "observability" and "dissociability" guidance of
-{{RFC6973}} applied concretely.
+force. This applies the data minimisation and user participation
+guidance of {{RFC6973}} concretely.
 
-**Secondary use and retention.** The protocol defines no retention: a home
-deletes an envelope once delivered and acknowledged, or at its TTL. An
+**Secondary use and retention.** A home deletes an envelope once it is
+delivered and acknowledged, or at the home's own retention limit; it
+cannot see a message's TTL. An
 operator that keeps logs is out of profile, and the operator guide says so.
 
 **Distribution.** The threat model includes a legal compeller (A11). The
@@ -708,25 +721,36 @@ two homes, mirrors, and clients that install without an app store.
 # IANA considerations
 
 This document requests the creation of the following registries, with
-initial contents defined by the companion documents:
+initial contents defined by the companion documents. Each uses the
+Specification Required policy ({{RFC8126}}) and reserves a range for
+private use where its document says so.
 
 1. **PAMP Algorithm Identifiers**: hybrid KEM, signature, AEAD and hash
-   identifiers, with a "Private Use" range.
+   identifiers (core document).
 2. **PAMP Content Types**: the content types of the content document,
    with call control, channel post, key transparency head and
    sender-epoch key from the calls, rooms and locator documents.
 3. **PAMP Bearer Identifiers**: HTTPS, direct channel, envelope-file,
    BLE, LoRa.
 4. **PAMP Envelope Versions**.
-5. **PAMP Key Transparency Log Modes**.
+5. **PAMP Key Transparency Log Modes** (locator document).
+6. **PAMP Relay Operations**: the relay document's operations and the
+   onion document's `onion-forward`.
+7. **PAMP Relay Errors** (relay document).
 
 It also requests:
 
-- a URI scheme `pamp:` for contact tokens, pairing codes and locator
-  hints;
-- an ALPN identifier `pamp/1` for the HTTPS binding;
-- a media type `application/vnd.pamp.envelope` for the envelope-file
-  binding, in the vendor tree.
+- a provisional registration of the URI scheme `pamp` ({{RFC7595}}),
+  for contact tokens, pairing codes and locator hints. Scheme name:
+  pamp. Status: provisional. Applications: PAMP clients. Contact and
+  change controller: Rajdeep Malakar, raj@stillpost.dev. Reference:
+  this document and the locator document.
+- the ALPN identifier `pamp/1` ({{RFC7301}}), identification sequence
+  0x70 0x61 0x6d 0x70 0x2f 0x31, for the HTTPS binding (https
+  document).
+- the media type `application/vnd.pamp.envelope`, in the vendor tree,
+  for the envelope-file binding; its template is in the envelope-file
+  document.
 
 It requests no MLS code point: the MLS interop profile of the rooms
 document uses a private-use value, which IANA does not assign.
@@ -742,22 +766,22 @@ MAC, BLE and LoRa fragmentation and the signed-ack input.
 `stillpost-client` 0.5.3 is a PAMP-only client
 library with setup, join, recover, a local store, 1:1 sealing, a
 skipped-key window, a replay check, an HTTPS transport and signed-ack
-verification. `pamp-relay` 0.2.0 is a Rust relay that serves six of the
-eleven relay operations from memory, signs deposit acknowledgements and
-proxies the legacy SPT/1 relay.
+verification. `pamp-relay` 0.2.0 is a Rust relay that serves five of
+the eleven relay operations (deposit, fetch, ack, prekey-count and
+mailbox-delete) and the home-key endpoint from memory, signs deposit
+acknowledgements and proxies the legacy Stillpost Protocol 1.x relay.
 
 Automatic healing triggers, the key transparency
 {{I-D.ietf-keytrans-architecture}} log, push delivery, the epoch tree,
 calls, the BLE, LoRa and envelope-file bindings, the direct channel,
 onion deposits, threshold custody, the canary, probes and the
-performance mechanisms are not implemented. No property row is proved; the catalogue below says
+performance mechanisms are not implemented. No property row is proved; the catalogue above says
 "target" and the documents say so in the present tense only where they
 describe the design, not a result.
 
-The build is reproducible (IMPL-3): every crate and client pins its
-toolchain, and CI publishes an attestation tying a release artifact to
-a recorded build environment. A user or auditor can rebuild a released
-artifact and compare its hash against the published one.
+Reproducible builds (IMPL-3) are a target: the crates pin their
+toolchains, and the release attestation and the rebuild check that
+IMPL-3 describes are not yet in place.
 
 --- back
 
@@ -773,6 +797,6 @@ Their results set the bar that this protocol must meet.
 The envelope is small on purpose. Its unsealed header is three fields:
 token, size class, time class. Everything else is inside the sealed body.
 The body carries the ratchet header (which names keys and counters), the
-content, and the shaping fill. A bearer profile MUST NOT compress the envelope:
-compression before encryption leaks length, so PAMP does not do it. A user
+content, and the shaping fill. A client MUST NOT compress the plaintext
+before sealing it: compression before encryption leaks length. A user
 who wants a smaller attachment compresses the file before attaching it.

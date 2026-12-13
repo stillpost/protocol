@@ -326,16 +326,13 @@ authenticators.
 
 | ID | Property | Status in this draft |
 |---|---|---|
-| ROOM-1 | MLS room security under the PAMP profile | target |
+| ROOM-1 | Room security under the PAMP profile | target |
 | ROOM-2 | No split brain under DS takeover | target |
 | ROOM-3 | Bounded authenticity: authorship equals readership | target |
 | ROOM-4 | Automatic post-compromise recovery for group state | target |
 | DENY-2 | Room deniability under the MAC-only profile, with its stated cost | target |
 | META-2 | Hidden room membership (size is not hidden when a room is small) | target |
-| SEIZ-1 | A fully exposed intermediary's state yields no account linkage | target |
-
-ROOM-1 is named for the MLS profile in the properties document; its
-artifact covers the native tree and the deltas from MLS listed above.
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage: the dump holds only values already served to it | target |
 
 "target" means the statement exists and the artifact does not.
 

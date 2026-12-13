@@ -22,6 +22,7 @@ normative:
   RFC9457:
   RFC8610:
 informative:
+  RFC9290:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -42,8 +43,9 @@ Messaging Protocol (PAMP). A relay is a home: it stores sealed envelopes
 under a mailbox token and serves them to devices that hold the matching
 capability. It defines the abstract bearer interface, the relay
 operations, the mailbox token and delivery capability, the two-home
-redundancy, inter-relay delivery and the error vocabulary. It carries
-the properties META-1, META-3, AVAIL-1 and REPL-1.
+redundancy, inter-relay delivery, the exposed and deviating home, and
+the error vocabulary. It carries META-1, META-3, AVAIL-1, AVAIL-2,
+REPL-1, SEIZ-1, DELAY-1, CANARY-1 and PROBE-1.
 
 --- middle
 
@@ -51,7 +53,7 @@ the properties META-1, META-3, AVAIL-1 and REPL-1.
 
 A PAMP relay is a home. It holds a mailbox token, a sealed envelope and
 a size. It holds no account, no handle, no contact list, no group and no
-key. Its job is to store bytes that it cannot read and to serve them to
+user key; its only key is its own signing key. Its job is to store bytes that it cannot read and to serve them to
 the party that can. The protocol above the relay sees only a queue of
 frames of bounded size. The model is deliberately unlike group-delivery designs such as MLS {{RFC9420}}, where the delivery service sees membership; a PAMP home sees none.
 
@@ -76,8 +78,9 @@ state.
 | Envelope | The sealed unit a home stores and a device fetches. |
 | Frame | A bounded-size unit a bearer carries. |
 | Bearer | A way to move bytes: HTTPS, envelope file, BLE, LoRa. |
-| Capability | A bearer-level permission to perform an operation. |
-| Problem details | An RFC 9457 error object. |
+| Device capability | A secret held by an account's devices that authorises fetch, ack, capability and mailbox operations on a mailbox token. |
+| Bearer capabilities | The parameters a bearer reports. |
+| Problem details | A Concise Problem Details object ({{RFC9290}}). |
 
 # The bearer interface
 
@@ -172,7 +175,10 @@ encoding of
   2: seq,
   3: envelope-hash,        ; SHA-512 of sealed envelope, cut to 32
   4: home-id,              ; SHA-512 of the home public key, cut to 32
-  5: time-bucket }         ; the home's current time bucket
+  5: time-bucket,          ; the home's current time bucket
+  6: mailbox-commit,       ; SHA-512("pamp/ack/mailbox/1"
+                           ;   || mailbox-token), cut to 32
+  7: epoch }               ; the mailbox epoch
 ~~~
 
 The envelope hash is SHA-512 over the sealed envelope bytes of the
@@ -187,10 +193,10 @@ an ack and treats a later change as a pin break. A client MUST verify
 the signature
 against the key it pinned for that home and MUST treat a mismatch as a
 pin break (loud refusal). The ack reveals nothing but the sequence
-number, the envelope hash, the home and the time bucket; it carries no
-mailbox token, no sender and no recipient. A home without a published
-signing key leaves `sig` empty, and a client MUST accept an empty
-`sig`.
+number, the envelope hash, the home, the time bucket, a commitment to
+the mailbox token and the mailbox epoch; it carries no sender and no
+recipient. A client that has not pinned a key for a home accepts an
+empty `sig`; once it has pinned one, an empty `sig` is a pin break.
 
 ## Divergence receipts
 
@@ -198,16 +204,21 @@ Two homes turn redundancy into accountability. A signed deposit
 acknowledgement is a receipt. A client that keeps the receipts it
 receives can attribute a silent loss:
 
-- **Loss attribution.** If a client holds a valid receipt from home H
-  for sequence `s` under mailbox epoch `e`, and a later fetch from H
-  returns a cursor that skips `s`, then H lost an envelope it had
-  acknowledged. The pair (receipt, absent sequence) is evidence against
-  H and against nothing else.
+- **Loss attribution.** The sender holds the receipts; the recipient's
+  devices do the fetching. If the sender holds a valid receipt from home
+  H for sequence `s` in a mailbox (identified by its commitment and
+  epoch), and the recipient reports, in an end-to-end message, that its
+  fetches from H skipped `s`, then H lost an envelope it had
+  acknowledged. An envelope that another device of the recipient
+  acknowledged is not a loss; the recipient's devices share their
+  fetch and ack log through the sync blob so that they can tell the two
+  apart.
 - **Equivocation.** A home MUST NOT sign two receipts with the same
-  mailbox epoch and sequence number but different envelope hashes. A
+  mailbox commitment, epoch and sequence number but different envelope
+  hashes. A
   client that holds two such receipts holds equivocation evidence; it
   MUST treat the home's key as broken and MUST refuse that home (loud
-  refusal) until the key is replaced through the key.transparency log.
+  refusal) until the key is replaced.
 
 Receipts are comparable out of band: two clients that compare receipts
 learn only the sequence numbers, hashes, homes and time buckets in them.
@@ -223,7 +234,8 @@ then returns the original sequence number without storing a second copy
 ## fetch
 
 A device fetches envelopes for its mailbox token. The request carries
-the mailbox token, the device capability and a cursor. The home returns
+the mailbox token, its device capability and a cursor; each device
+keeps its own cursor. The home returns
 the envelopes stored for that token with a sequence number greater than
 the cursor, each with its server-assigned sequence number, plus the next
 cursor. A device that holds no valid capability cannot fetch. A home MAY
@@ -233,19 +245,29 @@ return an empty list; it MUST NOT return another token's envelopes.
 
 A device acknowledges receipt of an envelope by its sequence number. The
 request carries the mailbox token, the device capability and the
-sequence number. The home deletes the envelope on a valid ack. An ack for
+sequence number. The home deletes the envelope once every device
+capability bound to the token has acknowledged it, or at its retention
+limit. An ack for
 an envelope that does not exist returns success, so that a retry after a
 network failure does not produce an error. An ack whose capability is not
 bound to that mailbox token is refused.
 
 ## capability-issue
 
-A device issues a delivery capability to a correspondent. The request
-carries the device capability, the mailbox token, a scope and an optional
-expiry. The new capability is 32 random bytes generated by the device;
-the home stores only its SHA-256 hash, bound to the mailbox token, the
-scope (deposit only in this edition) and the expiry. The device passes
-the capability to the correspondent out of band.
+A device issues a capability. The request carries its device
+capability, the mailbox token, a scope, an optional expiry and the
+SHA-512 hash, cut to 32 bytes, of the new capability, which is 32
+random bytes generated by the device; the home stores only that hash,
+bound to the mailbox token, the scope and the expiry. Two scopes exist:
+deposit, for a correspondent, and device, for another device of the
+same account. The device passes the capability on out of band, or
+through the sync blob for a device capability.
+
+A mailbox is created by the first operation that presents a mailbox
+token the home does not know together with a device capability: the
+home binds the token to that capability. Further device capabilities
+are added with this operation and the device scope. The pairing mailbox
+of the core document is created this way.
 
 ## capability-revoke
 
@@ -257,28 +279,32 @@ stopping replies.
 
 ## locator-get
 
-A client fetches a locator record by its VRF label. The log operator
-returns the record, the inclusion proof and the consistency proof if
+A client fetches a locator record by its VRF (verifiable random
+function) label. The home answers the locator operations as a front
+for the key transparency log, whose operator may be a different party.
+It returns the record, the inclusion proof and the consistency proof if
 requested. The client verifies the proof before using the
 record. A record that does not verify is discarded.
 
 ## locator-resolve
 
-A client resolves a contact token to a VRF label. The log operator looks
-up the token in the index the account published with its locator (locator
-document, Section 5) and returns the stored label. The mapping exists because a home cannot
-compute a label from a token: the label is a VRF over the account id,
-which the home must never learn. The home therefore learns the contact
-token, which is a public value, and not the account. The client then
-performs a locator-get with the label.
+A client resolves a contact token to a VRF label. The log looks up the
+token in the index the account published with its locator (locator
+document) and returns the stored label. The mapping exists because a
+client cannot compute a label from a token: the label is a VRF output
+over the account identifier under the log's VRF key. The log operator,
+which holds that key and the index, can therefore map the token to the
+account, and a home that serves the record sees the account identifier
+in it. The client then performs a locator-get with the label.
 
 ## locator-publish
 
 A device publishes a new locator record. The request carries the record,
 its signature and the KT proof placeholder. The log operator commits the
-record to the log, records the token-to-label index and returns the tree
-head after the merge delay. The client does not consider the record published until
-it sees it in a head it trusts.
+record to the log, records the token-to-label index and returns at once
+the tree size at which the record will appear after the merge delay.
+The device polls with locator-get, and does not consider the record
+published until it sees it in a head it trusts.
 
 ## prekey-count
 
@@ -317,10 +343,15 @@ mailbox-token = SHA-512(
 ~~~
 
 It is rotated when a device is removed or a capability is revoked. The
-home knows `home_id`, but not either account id, so it cannot test a
-token against an account. Including the peer keeps one sender's queue
-apart from another's: without it every sender of one account shares one
-token, and a home can count a recipient's correspondents.
+home knows `home_id`, but not the account identifiers behind a token.
+Including the peer keeps one sender's queue apart from another's, so
+deposits from different senders are not mixed in one queue. The cost
+is that a home sees one token per correspondent and can count the
+tokens a device fetches together; the shaping profile and cover
+mailboxes bound this. A home that also holds locator records, or that
+colludes with the log operator, can test a token against a pair of
+known account identifiers; the token hides the pair only from a party
+that does not know both identifiers.
 
 ## Delivery capability
 
@@ -340,9 +371,8 @@ An account registers with two homes. Setup may start with one; the client
 nags until the second exists. A sender deposits to both, and a recipient
 pulls from both. A home failure costs latency, not messages.
 
-A home is disposable. Seizing one yields only mailbox tokens, sealed
-envelopes and capability checks; it holds no account, no contact list
-and no key. A home SHOULD support address migration: the move is a
+A home is disposable. Seizing one yields what the seizure inventory
+below lists; it holds no account, no contact list and no user key. A home SHOULD support address migration: the move is a
 staged locator update (the locator document, field 12), so the new
 address goes through the same veto window as any other identity
 change, and clients repoint without losing messages. An operator who
@@ -359,13 +389,10 @@ acknowledged there.
 
 ## Inter-relay delivery
 
-A sender that knows only one home of a recipient can still deliver,
-using a resolve step. The sender's home contacts the recipient's other
-home, resolves the mailbox token, and forwards the envelope. The
-recipient's home checks the delivery capability before storing. This
-requires the two homes to trust each other for routing only, not for
-content, and it is optional: a sender that knows both homes does not use
-it.
+A sender that knows only one home of a recipient deposits there; it
+does not ask that home to forward. Forwarding between homes would need
+a home to resolve another home's tokens, which this document does not
+define. A later revision may add it.
 
 # The exposed and deviating home
 
@@ -376,7 +403,9 @@ home is fully exposed and fully malicious at once.
 
 ## Seizure inventory
 
-A conformant home holds exactly the following, and nothing else:
+A conformant home holds the following, plus the per-address rate-limit
+counters of its binding and its own sequence counters, and nothing
+else:
 
 | State | What it is | What a dump proves |
 |---|---|---|
@@ -384,15 +413,18 @@ A conformant home holds exactly the following, and nothing else:
 | Sealed envelopes | AEAD and MAC bodies under recipient keys | Nothing without the recipient's session state |
 | Size and time classes | Bucketed and padded | That bytes moved in a bucket |
 | Delivery capabilities | Stored as hashes | Which mailboxes a sender may reach, nothing more about the sender |
+| Device capabilities | Stored as hashes, bound to tokens | Which tokens are read by the same set of devices |
 | Ack state | Monotone sequences and the home's own signed receipts | The home's own signed behaviour, comparable out of band |
 | Prekey spool | Public KEM values and their ciphertexts | Public values; no secret |
-| Locator index | Public contact tokens to public VRF labels | Public values; the account stays behind the VRF |
+| Locator records and index | The records it serves, and contact tokens mapped to VRF labels | Account identifiers, their devices and their contact tokens: public values, but they tie tokens to accounts |
 | Push endpoints | Device-chosen wake-up addresses | Where to send a content-free "fetch now" |
-| Home signing key | Published at `GET /pamp/v1/home-key`, anchored in the log | The home's identity; without it no receipt can be forged |
+| Home signing key | Published at `GET /pamp/v1/home-key` | The home's identity; without it no receipt can be forged |
 
-A seized database contains ciphertexts, opaque tokens and the home's
-own signatures. No account identifier, no contact graph, no room
-membership and no plaintext is in it.
+A seized database contains ciphertexts, opaque mailbox tokens, the
+home's own signatures and the public locator records it serves. The
+records name accounts and their contact tokens; nothing in the database
+links a mailbox token to an account, and no contact graph, room
+membership or plaintext is in it.
 
 ## Behaviour a home MUST uphold
 
@@ -421,10 +453,18 @@ compelled:
 ~~~
 canary = { 1: "pamp/canary/1",
            2: time-bucket }   ; the bucket this statement covers
+
+seizure-disclosure = { 1: "pamp/seizure/1",
+                       2: [+ mailbox-token],  ; affected tokens
+                       3: time-bucket }
+
+signed-statement = { 1: canary / seizure-disclosure,
+                     2: hybrid-sig }  ; home signature over field 1
 ~~~
 
-The `canary` and `seizure-disclosure` types are defined in
-`cddl/relay.cddl`.
+The home signs the deterministic CBOR encoding of the canary or the
+disclosure with its signing key, as it signs receipts, and publishes
+the signed statement.
 
 Clients pin the canary with the home key. A canary that is late past the
 profile's deadline, or a home that cannot publish at all, is treated as
@@ -441,7 +481,7 @@ coerced operator to sign; it can only make silence visible.
 
 A client SHOULD probe its homes on the profile's schedule:
 
-- deposit a canary envelope to a second device and check the ack
+- deposit a probe envelope to a second device and check the ack
   sequence and time bucket;
 - attempt a deposit with a bogus capability and expect refusal;
 - fetch a locator record and check the proof against the pinned tree
@@ -453,8 +493,8 @@ home cannot distinguish probes from traffic.
 
 # Errors
 
-Relay errors are reported as RFC 9457 problem details. The error object
-is:
+Relay errors are reported as Concise Problem Details ({{RFC9290}}), the
+CBOR counterpart of RFC 9457 problem details. The error object is:
 
 ~~~
 relay-error = {
@@ -526,12 +566,14 @@ This section follows {{RFC3552}}.
 **A home can drop, delay or reorder.** The protocol is built for this.
 A dropped envelope is retried by the sender; a delayed one arrives late
 but intact; a reordered one is reassembled by the ratchet counter. A
-home that drops selectively is a censorship adversary and is detected by
-the recipient's missing-sequence report.
+home that drops selectively is a censorship adversary. A drop after
+the home signed a receipt is attributable (see Divergence receipts); a
+drop before it assigned a sequence number leaves no receipt, and the
+sender sees only a failed or unacknowledged deposit.
 
 **A home can serve stale data.** Version monotonicity and the KT proof
-stop a stale locator from being accepted. A stale envelope is detected
-by the ratchet counter and discarded.
+stop a stale locator from being accepted. A stale envelope is handled
+by the replay rules of the core document.
 
 **A home can count.** It sees mailbox tokens, sizes and times. It does
 not see senders, recipients, content or group membership. Two homes
@@ -539,22 +581,22 @@ that collude learn the set of tokens they serve and the times of
 arrival; they do not learn which tokens belong to one account unless the
 client links them by timing, which the shaping profile bounds.
 
-**Capability leakage is account leakage.** A delivery capability that
+**Capability leakage.** A delivery capability that
 leaks grants deposit rights to a mailbox token. It does not grant read
 rights, and it does not reveal the account. Rotating the mailbox token
 on a capability leak cuts off the leaker.
 
 **Replay is handled without a clock.** A replayed envelope carries the
-same sequence number and the same nonce. The ratchet counter rejects a
-message whose counter is not greater than the highest accepted, and the
-nonce cache rejects a seen nonce. No wall clock is involved (REPL-1).
+same counter and the same nonce, and the replay rules of the core
+document reject it: its key is consumed or its nonce was seen. No wall
+clock is involved (REPL-1).
 
 # Privacy considerations
 
 This section follows {{RFC6973}}.
 
 **Minimisation.** A home holds a token, a ciphertext and a bucket. No
-profile, no contact, no group, no key. This is the minimisation
+profile, no contact, no group, no user key. This is the minimisation
 guidance of RFC 6973 applied concretely.
 
 **Unlinkability.** Tokens rotate, are per home, and are not derived
@@ -565,8 +607,9 @@ never appears on the wire in a form a home can verify.
 the tokens it uses, the buckets it fills and the shaping profile in
 force.
 
-**Secondary use and retention.** The protocol defines no retention: a
-home deletes an envelope once delivered and acknowledged, or at its TTL.
+**Secondary use and retention.** A home deletes an envelope once it is
+delivered and acknowledged, or at its own retention limit; it cannot
+see a message's TTL.
 An operator that keeps logs is out of profile, and the operator guide
 says so.
 
@@ -574,13 +617,14 @@ says so.
 
 This document asks for:
 
-- the relay operations above to be registered in the PAMP Relay
-  Operations registry;
+- the relay operations above, and operation 12 (`onion-forward`) of the
+  onion document, to be registered in the PAMP Relay Operations
+  registry created by the architecture document;
 - the relay error codes above to be registered in the PAMP Relay Errors
-  registry;
-- the `application/pamp-envelope` media type for the envelope-file
-  binding;
-- the ALPN identifier `pamp/1` for the HTTPS binding.
+  registry created by the architecture document.
+
+The media type and the ALPN identifier are requested by the
+architecture document.
 
 # Implementation status
 
@@ -591,9 +635,9 @@ ack, prekey-count and mailbox-delete from an in-memory store, with the
 shape of this document. It binds a mailbox to the first
 capability it sees. It signs deposit acknowledgements with its home key and publishes the
 key at `GET /pamp/v1/home-key`. It does not yet implement the
-locator or key.transparency operations, send push wake-ups, publish a
+locator or key transparency operations, send push wake-ups, publish a
 canary, or persist. It proxies the
-legacy SPT/1 and SPT/1.1 relay at `/v1`, including the WebSocket stream,
+legacy Stillpost Protocol 1.x relay (SPT/1 and SPT/1.1) at `/v1`, including the WebSocket stream,
 so old clients keep working while PAMP is built. The `pamp` crate holds
 the shared wire types.
 
@@ -610,9 +654,7 @@ On any disagreement between the module and this document, this document is autho
 |---|---|
 | Mailbox token | 32 bytes |
 | Delivery capability | 32 bytes |
-| Envelope nonce | 16 bytes |
-| Session identifier | 32 bytes |
-| Skipped-key window | 1000 keys, 7 days |
+| Envelope nonce | 12 bytes |
 | Default homes | 2 |
 | Merge delay | 24 hours |
 | Canary deadline | 48 hours (a profile may tighten it) |
