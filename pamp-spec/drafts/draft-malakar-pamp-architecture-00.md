@@ -646,7 +646,7 @@ for some rows, but no artifact establishes any statement yet.
 | CUST-2 | Seizure of fewer than t home custodians cannot forge a receipt, a disclosure or a canary, and the gap is visible per CANARY-1 | A11 | state machine | `state/custody` |
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | none (resource) | benchmark, CI | `perf/inbox-load` |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | A3 | benchmark + log model | `perf/kt-catchup` |
-| PERF-3 | N composite receipts verify in at most twice the cost of one, with individual fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
 The precise statements are in the properties document of this set.
@@ -773,7 +773,8 @@ acknowledgements and proxies the legacy Stillpost Protocol 1.x relay.
 
 Automatic healing triggers, the key transparency
 {{I-D.ietf-keytrans-architecture}} log, push delivery, the epoch tree,
-calls, the BLE, LoRa and envelope-file bindings, the direct channel,
+calls (beyond the SFrame media protection and the call leg in
+`stillpost-client`), the BLE, LoRa and envelope-file bindings, the direct channel,
 onion deposits, threshold custody, the canary, probes and the
 performance mechanisms are not implemented. No property row is proved; the catalogue above says
 "target" and the documents say so in the present tense only where they

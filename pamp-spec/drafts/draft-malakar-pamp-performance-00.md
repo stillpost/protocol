@@ -19,6 +19,21 @@ author:
 normative:
   RFC8949:
 informative:
+  RFC7748:
+  FIPS203:
+    title: "Module-Lattice-Based Key-Encapsulation Mechanism Standard"
+    author:
+      - org: NIST
+    date: 2024-08
+    seriesinfo:
+      FIPS: "203"
+  FIPS204:
+    title: "Module-Lattice-Based Digital Signature Standard"
+    author:
+      - org: NIST
+    date: 2024-08
+    seriesinfo:
+      FIPS: "204"
   RFC3552:
   RFC6973:
   RFC7942:
@@ -26,8 +41,9 @@ informative:
 
 The guarantees of the Private Asynchronous Messaging Protocol (PAMP)
 cost bytes and cycles: hybrid post-quantum wraps, padded envelopes,
-two-home delivery, cover traffic and proof chains all bill the
-protocol's users. This document itemizes the bill and reduces it. One
+two-home delivery, cover traffic and proof chains all cost the
+protocol's users. This document lists those costs and reduces the ones
+that buy nothing. One
 rule governs every mechanism here: no mechanism may weaken any row of
 the security property catalogue. A mechanism that trades a property
 away is rejected regardless of its gain. Four performance properties
@@ -37,13 +53,12 @@ join the catalogue as normative, measurable rows.
 
 # Introduction
 
-A protocol built against a hostile middle pays for its posture in
-every operation. The payment is deliberate, but not all of it buys
-something. This document splits the costs into two classes:
+A protocol built against a hostile middle has costs in every operation.
+Most are deliberate, but not all of them buy something. This document splits the costs into two classes:
 
 - **Design costs** buy rows of the property catalogue. Shaping buckets
-  buy META-3. Cover mailboxes and fetch cadence buy the anonymity
-  budget. Two-home deposits buy AVAIL-1. Onion layers buy the path
+  buy META-3. Cover mailboxes and fetch cadence buy META-3 and
+  META-4. Two-home deposits buy AVAIL-1. Onion layers buy the path
   privacy of the onion document. These costs are left alone and named
   in the inventory below, so no implementer "optimizes" away a
   property by accident.
@@ -51,7 +66,7 @@ something. This document splits the costs into two classes:
   instead of at open, catching up a transparency log through a chain
   of proofs, retransmitting a whole envelope because a few fragments
   were lost, sealing attachment chunks one at a time: none of these
-  protects anything. These costs are attacked here.
+  protects anything. This document removes these costs.
 
 Every mechanism in this document carries a note naming the catalogue
 rows it must not disturb, and the verification program treats that
@@ -68,7 +83,7 @@ property row is a defect, not a tuning choice.
 |---|---|
 | Design cost | A cost that buys a property row; named, not removed. |
 | Waste cost | A cost that buys nothing; removed by this document. |
-| Hedged fetch | A fetch issued to both homes, first answer kept. |
+| Hedged fetch | A fetch issued to both homes at once, rendered from the first answer, completed at both. |
 | Checkpoint | A witness-signed snapshot of the transparency log. |
 | Erasure symbol | One fragment of an erasure-coded envelope. |
 
@@ -78,12 +93,12 @@ Per-operation costs of the protocol as specified:
 
 | Mechanism | Per-operation cost | Class |
 |---|---|---|
-| Hybrid KEM wrap (ML-KEM-1024 + X448) | ~1.7 KB per ciphertext | design |
-| Epoch-tree commit | log2(n) wraps, ~14 KB at 256 members | design, reducible by delta commits |
-| Signed receipt (composite) | ~4.7 KB per deposit | design, reducible by batching |
+| Hybrid KEM wrap (ML-KEM-1024 {{FIPS203}} + X448 {{RFC7748}}) | ~1.7 KB per ciphertext | design |
+| Epoch-tree commit | log2(n) wraps in a full tree, ~14 KB at 256 members | design |
+| Signed receipt (ML-DSA-87 {{FIPS204}} + Ed448) | ~4.7 KB per deposit | design; verification partly batchable |
 | Locator catch-up | one consistency proof per missed window | waste above one window |
 | Two-home deposit | double upload | design (AVAIL-1) |
-| Fetch cadence and cover mailboxes | scheduled traffic volume | design (META-3, CENS-1) |
+| Fetch cadence and cover mailboxes | scheduled traffic volume | design (META-3, META-4) |
 | Onion layer | ~1.7 KB per hop, profile-chosen | design |
 | Bucket padding | fill to the size class | design (META-3) |
 | Fetch-time verification | MAC chain walk for every envelope at fetch | waste |
@@ -102,23 +117,32 @@ the time to open a conversation is independent of the size of the
 inbox. Does not disturb: CONF-1 and AUTH-1 are unchanged because the
 envelope stays sealed until open; REPL-1 is unchanged because the
 replay check runs at open against the same window. The scope of a
-corrupt envelope is that envelope alone, found at open. PERF-1 is the
-measurable statement.
+corrupt envelope is that envelope alone, found at open. The one bound
+is the skipped-key window of the core document (1000 keys, 7 days): a
+conversation left unopened past it would lose messages, so at fetch a
+client advances the ratchet, from the counters in front of each
+envelope, far enough that no fetched message falls outside the window.
+PERF-1 is the measurable statement.
 
 ## Hedged fetches
 
 Availability machinery already pays for two homes: a sender deposits
 to both, and a recipient polls both. The client therefore issues both
-fetches at once, keeps the first answer and cancels the second. Median
-latency drops to the faster home while the tail is unchanged. Does not
+fetches at once and renders from the first answer, but completes both:
+the slower answer is still read and compared, because AVAIL-2 and
+DELAY-1 need each home's view, and a deposit may be held at one home
+only. The time to first render drops to that of the faster home. Does not
 disturb: both homes already see the deposits and the fetches
 (AVAIL-1); nothing new is observable, and the fetch cadence of the
 shaping document still governs when the pair is issued.
 
 ## Batch receipt verification
 
-Composite receipts verify in batches: random-coefficient batching
-checks N signatures at a cost of at most twice a single verification.
+The Ed448 halves of composite receipts verify in batches:
+random-coefficient batching checks N Ed448 signatures at a cost of at
+most twice a single Ed448 verification. ML-DSA-87 has no such batch
+verification, so its halves are verified one by one; the saving is the
+Ed448 share of the cost.
 A batch failure falls back to individual verification, and any
 individual failure is a loud refusal under AVAIL-2, exactly as before.
 Does not disturb: forgery resistance is unchanged under the batch
@@ -135,15 +159,6 @@ Amortized catch-up is constant. Does not disturb: a checkpoint
 carries the same 2f+1 witness signatures as a head (ID-2), and a
 forged checkpoint fails the same way a forged head does.
 
-## Delta commits
-
-A commit MAY carry only the changed path nodes. A member not on the
-changed paths verifies the root binding and stores nothing new; a
-member whose subtree changed unwraps its own wrap as before. Does not
-disturb: the tree hash of the groups document still commits to every
-node, changed or not, and the commit rules and takeover procedure are
-unchanged.
-
 ## Parallel attachment pipelines
 
 Attachment chunks are sealed and opened independently by construction.
@@ -153,9 +168,11 @@ parallelism changes scheduling, not cryptography.
 
 ## Frame multiplexing
 
-The direct channel carries up to a profile count of operation bodies
-per frame, in deterministic CBOR {{RFC8949}} order. One round trip
-moves a window of deposits and fetches instead of one operation.
+A direct-channel frame MAY carry, in its field 3, a CBOR {{RFC8949}}
+array of up to m operation bodies instead of one, with m a profile
+constant. The home processes them in array order and answers with an
+array of results in the same order. One round trip then moves a window
+of deposits and fetches instead of one operation.
 Does not disturb: each body is the same operation the relay document
 defines; multiplexing changes framing only.
 
@@ -164,26 +181,22 @@ defines; multiplexing changes framing only.
 An envelope fragmented for a store-and-forward bearer is erasure-coded
 first: the fragments become n symbols, of which any k reconstruct the
 envelope. A lossy bearer retransmits the missing symbols, not the
-envelope. The Reed-Solomon core is the one the stillcode document
-already specifies. Does not disturb: the code runs over sealed bytes
+envelope. The code is a systematic Reed-Solomon erasure code over
+GF(2^8) with the primitive polynomial 0x11d, the field the Stillcode
+codec also uses: n <= 255 symbols, the first k of which carry the
+envelope in order, each symbol one fragment payload of the bearer, and
+every symbol tagged with its index. Does not disturb: the code runs over sealed bytes
 and adds no trust; the bearer profile gains two constants, n and k.
 PERF-4 is the measurable statement. The BLE and LoRa bindings of this
 revision fragment without erasure coding; adopting it is a target for
 their next revision.
-
-## Parameter ladders
-
-A profile MAY select ML-KEM-768 for constrained bearers under the core
-document's parameter rule. CONF-2 is unchanged: the hybrid property
-holds with either half, and the margin chosen is stated in the
-profile, not negotiated and not hidden. The default remains 1024.
 
 # What is deliberately not optimized
 
 | Cost | The row it buys |
 |---|---|
 | Bucket padding | META-3 |
-| Cover mailboxes and fetch cadence | META-3, META-4, CENS-1 |
+| Cover mailboxes and fetch cadence | META-3, META-4 |
 | Two-home deposits | AVAIL-1 |
 | Onion layers | The onion document's path privacy |
 | Composite signatures on long-lived records | ID-1, ID-2, AVAIL-2 |
@@ -198,7 +211,7 @@ profile. A client that removes a budget silently is out of profile.
 |---|---|---|
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | target |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | target |
-| PERF-3 | N composite receipts verify in at most twice the cost of one, with individual fallback | target |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | target |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | target |
 
 "target" means the statement exists and the artifact does not.
@@ -215,8 +228,7 @@ test obligations. Lazy verification narrows the failure scope of a
 corrupt envelope to that envelope, at open. Batch verification falls
 back to individual verification on any failure. Checkpoints trust
 exactly what heads trust: 2f+1 witnesses. Erasure coding runs over
-sealed bytes. Precomputed key material, where an implementation keeps
-it, is bounded by the profile and stated.
+sealed bytes.
 
 # Privacy considerations
 

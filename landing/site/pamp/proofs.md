@@ -5,15 +5,14 @@ title: "PAMP security models"
 
 The models are in
 [`pamp-proofs`](https://github.com/stillpost/protocol/tree/main/pamp-proofs).
-Every model states the property IDs it covers in its header.
 
-The specification defines forty-four properties. The models below cover
-the earlier ones. The ten properties added in December 2026 (SEIZ-1,
-DELAY-1, CANARY-1, PROBE-1, CUST-1, CUST-2 and PERF-1 to PERF-4) have no
-artifact yet, and the deniability games, the key transparency log model
-and the computational combiner proof are also still to come. The
-[properties draft](/pamp/drafts/properties/) gives the status of each
-row.
+These are early sketches. The specification defines forty-five
+properties, all at target status. The models below are small theories,
+mostly with trace lemmas, and their lemma names and scope do not yet
+match the artifacts the [properties draft](/pamp/drafts/properties/)
+names, so none of them establishes a property yet. The deniability
+games, the key transparency log model, the computational combiner proof
+and the models of the hostile-middle properties do not exist yet.
 
 ## Tamarin
 

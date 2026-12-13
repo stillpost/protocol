@@ -166,7 +166,7 @@ the artifact will live; most do not exist yet.
 | CUST-2 | Seizure of fewer than t home custodians cannot forge a receipt, a disclosure or a canary, and the gap is visible per CANARY-1 | A11 | state machine | `state/custody` |
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | none (resource) | benchmark, CI | `perf/inbox-load` |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | A3 | benchmark + log model | `perf/kt-catchup` |
-| PERF-3 | N composite receipts verify in at most twice the cost of one, with individual fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
 # Formal statements

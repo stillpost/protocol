@@ -19,6 +19,8 @@ author:
 normative:
   RFC8949:
 informative:
+  RFC1928:
+  RFC7301:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -34,16 +36,16 @@ carries META-3 and CENS-1.
 
 # Introduction
 
-Metadata is designed, not leaked. PAMP does not try to remove traffic
-analysis; it bounds it. Every envelope is filled to a size bucket and
-scheduled in a time bucket, so that a single message's content, length
-and urgency do not leak through the wire. The shaping profile decides the
-buckets, and the profile is chosen per account and per bearer. The unit being shaped is the core document's envelope: deterministic CBOR {{RFC8949}}, filled to the bucket boundary.
+PAMP does not try to remove traffic analysis; it bounds it. Every
+envelope is filled to a size bucket and scheduled in a time bucket, so
+that a single message's content, exact length and urgency do not leak
+through the wire. The shaping profile decides the buckets; a client
+picks one profile per account, and the profile may set different time
+classes per bearer. The unit being shaped is the core document's envelope: deterministic CBOR {{RFC8949}}, filled to the bucket boundary.
 
 Censorship resistance is a separate concern. Shaping makes traffic look
 uniform; transports make it hard to block. PAMP builds in onion routing,
-proxy support and VPN hooks, and treats them as first-class options rather
-than afterthoughts.
+proxy support and VPN hooks.
 
 ## Requirements language
 
@@ -89,8 +91,9 @@ envelope; the size class describes the envelope before fragmentation.
 
 ## Time buckets
 
-A bearer that carries a time class MUST round the deposit to the end of
-the class window, and a home MUST store the class it received. A client
+A client that deposits over a bearer that carries a time class MUST
+round the deposit to the end of the class window, and a home MUST store
+the class it received. A client
 compares the class it sees at fetch with the class it deposited; a
 mismatch is a deviation the client logs.
 
@@ -108,9 +111,11 @@ table is:
 | 6 | 14400 |
 | 7 | 86400 |
 
-A client schedules a deposit for the time class boundary. A message with
-class 0 is sent immediately; a message with class 4 waits up to 15
-minutes so that it can be batched with other messages.
+A client schedules a deposit for the time class boundary. The time class
+is fixed by the profile for each bearer, not chosen per message, so the
+class does not reveal how urgent a message is. With class 0 a message is
+sent immediately; with class 4 it waits up to 15 minutes so that it can
+be batched with other messages. Classes 8 to 63 are reserved.
 
 ## Fetch cadence
 
@@ -128,21 +133,25 @@ push entirely; wake-ups remain an optimization everywhere else.
 Correspondence count is a leak the mailbox design itself makes: a home
 sees one mailbox per (account, peer), so it can count a user's active
 correspondents. A profile MAY therefore set a cover mailbox count d:
-the account derives d additional mailbox tokens under a decoy domain
-label, never used for correspondence, and the client deposits and
+the account derives d additional mailbox tokens with the mailbox-token
+construction of the relay document under the label
+`pamp/cover-mailbox/1`, never used for correspondence, and the client deposits and
 fetches across all of its mailboxes on the profile schedule, so that
 per-mailbox activity lands in the same buckets whether a peer is real
-or a decoy. The honest costs: storage and quota inflate by d mailboxes'
+or a decoy. The costs: storage and quota inflate by d mailboxes'
 worth of cover, bounded by the profile; and the home still sees total
 activity volume, which the size and time buckets already bound. A
 profile that sets d = 0 has no cover, which is the default.
 
 ## Bucket independence (META-3)
 
-The size class and the time class are independent: the size does not
-reveal the time and the time does not reveal the size. A property test
-checks this exhaustively for the default tables. A profile that
-correlates them is broken.
+The observable (size class, time class) pair is a function of the
+profile and of the client's send schedule only, and is constant within
+a size class: two plaintexts whose padded envelopes fall in the same
+class cannot be told apart by size. The time class does not depend on
+the size. A property test is to check this exhaustively for the default
+tables; it does not exist yet. A profile that correlates the two is
+broken.
 
 # What a home sees
 
@@ -168,7 +177,8 @@ implements these three operations can carry any bearer.
 - **Direct**: the default. The bearer connects to the home directly.
 - **HTTPS proxy**: the bearer runs over an HTTPS proxy. The proxy sees
   the home's origin and the size, but not the content.
-- **SOCKS5**: the bearer runs over a SOCKS5 proxy, including Tor's.
+- **SOCKS5**: the bearer runs over a SOCKS5 ({{RFC1928}}) proxy,
+  including Tor's.
 - **Onion**: the bearer runs over a three-hop onion circuit. Each hop
   sees only its neighbour. The home sees only the last hop.
 - **VPN**: the bearer runs over a system VPN. The VPN operator sees the
@@ -176,8 +186,7 @@ implements these three operations can carry any bearer.
 
 ## Onion routing
 
-Onion routing is built in, not bolted on, and its native form is not a
-circuit. The onion document defines onion-wrapped deposits: each layer
+Onion routing is built in, and its native form is not a circuit. The onion document defines onion-wrapped deposits: each layer
 is a hybrid KEM wrap, each hop peels one layer and forwards, and no
 hop holds session state. The home sees only the last hop's address.
 The circuit form (a live three-hop path, rotated every 10 minutes or
@@ -209,36 +218,37 @@ proved. The report covers:
 The protocol provides the tools (transports, shaping, multiple homes).
 The report provides the numbers. Neither is a guarantee.
 
-## Decisions messengers usually do not take
+## Design positions
 
-These are normative positions, not aspirations. Each one exists because
-a mainstream messenger took the convenient option and paid for it with
-blockability:
+These are normative positions of the protocol:
 
-1. **No gatekeeper, ever.** Clients install from signed direct downloads
-   and reproducible builds only. No app store is required, recommended,
-   or planned for. A store removal is an inconvenience, not a shutdown.
-2. **No magic protocol token on the wire.** A client on a censored or
-   proxied path MUST offer only standard ALPN (`h2`, `http/1.1`) so a
-   censor cannot block a protocol name. The `pamp/1` ALPN is an
-   optimization for direct, trusted paths only.
-3. **Every home is frontable.** A home SHOULD be deployable behind
-   shared CDN fronts, in the sense Tor's meek transport uses them, so
-   blocking the home's own address does not block the protocol. To a
-   middlebox the traffic is ordinary HTTPS to an ordinary CDN.
-4. **The network is optional, permanently.** BLE and LoRa are normative
-   bearers, not add-ons. A regime that switches off internet access does
-   not switch off PAMP.
-5. **Any byte channel is a bearer.** The envelope file is normative: an
+1. **No magic protocol token on the wire.** A client on a censored or
+   proxied path MUST offer only standard ALPN ({{RFC7301}}) values
+   (`h2`, `http/1.1`) so a censor cannot block a protocol name. The
+   `pamp/1` ALPN is an optimization for direct, trusted paths only.
+2. **Every home is frontable.** A home SHOULD be deployable behind
+   shared content delivery network (CDN) fronts, in the sense Tor's meek
+   transport uses them, so blocking the home's own address does not
+   block the protocol. To a middlebox the traffic is ordinary HTTPS to
+   an ordinary CDN.
+3. **The network is optional.** Bluetooth LE and LoRa are normative
+   bearers, not add-ons; a client that has them keeps working when
+   internet access is switched off.
+4. **Any byte channel is a bearer.** The envelope file is normative: an
    email attachment, a git push, a QR code on paper and a USB stick all
-   carry envelopes. There is no channel a message cannot leave through.
-6. **Nothing to ban.** No phone number, no email, no account, no
+   carry envelopes.
+5. **Nothing to ban.** No phone number, no email, no account, no
    identifier any platform can demand. Blocking degenerates to blocking
    IP addresses, which fronts, multiple homes and offline bearers
    absorb.
-7. **Push is an optimization, never a dependency.** The client fetches
+6. **Push is an optimization, never a dependency.** The client fetches
    by default and works with push disabled; a provider that drops
    notifications degrades latency, not delivery.
+
+Distribution is outside the protocol. Clients that install from signed
+direct downloads and reproducible builds, without an app store, avoid a
+single point of removal; this is a recommendation for deployments, not
+a protocol rule.
 
 # Properties carried by this document
 
@@ -279,8 +289,9 @@ blob so that all devices agree.
 
 # IANA considerations
 
-This document asks for the transport identifiers above to be documented
-in the PAMP registry. No new registry is requested.
+This document requires no IANA actions. The transports above are
+implementation options, not protocol values. The label
+`pamp/cover-mailbox/1` is listed in the core document's label table.
 
 # Implementation status
 
@@ -302,4 +313,3 @@ are not implemented.
 | Time classes | 64 (0..63) |
 | Onion circuit hops | 3 |
 | Onion rotation | 10 minutes or 1 GiB |
-| Typing minimum interval | 5 seconds |

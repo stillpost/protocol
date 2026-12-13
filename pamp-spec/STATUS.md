@@ -95,10 +95,24 @@ an appendix.
   row for onion address hiding; parent references across chains and in
   rooms (content); erasure coding in the BLE and LoRa bindings
   (PERF-4); onion capability issuance in the relay document's terms.
+- Also deferred to -01 (review groups A and D): labels for the signed
+  CBOR structures (roster, locator, succession, remote wipe, sync blob,
+  seizure disclosure); the VRF algorithm, tree hash and proof encodings
+  of the log; inter-relay forwarding; a handed-out-once prekey spool;
+  the RFC 10073 composite construction for root and device signatures;
+  a conformance document with the IMPL-2 harness; proof-tree headers
+  and README aligned with the properties catalogue (lemma names, which
+  rows each model covers).
 - Code to follow the review fixes: bearer capabilities field 5 is now a
   shaping level and field 6 the day limit; direct channel home-finish
   carries the time bucket; onion layers seal everything but the KEM
-  ciphertext; the pairing bundle is sealed under a PSK-derived key.
+  ciphertext; the pairing bundle is sealed under a PSK-derived key;
+  receipts gain fields 6 (mailbox commitment) and 7 (epoch); the
+  skipped-key window stores K_mk and K_mac; capabilities travel only in
+  the Authorization header and the X-Pamp-Client-Edition header goes;
+  acks are per device capability; capability hashes are SHA-512/32;
+  media frames carry the rotation counter; call offers carry the chain
+  counter.
 - The `pamp`, `stillpost-client` and `pamp-relay` code follows the
   2026-12-11 schema changes and predates the 2026-12-12 documents: the
   hostile-middle machinery (canary, probes, direct channel, onion,

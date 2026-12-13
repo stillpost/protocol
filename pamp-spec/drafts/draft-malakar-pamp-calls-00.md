@@ -21,6 +21,12 @@ normative:
   RFC8949:
   RFC9605:
 informative:
+  RFC8445:
+  RFC8489:
+  RFC8656:
+  RFC8866:
+  RFC8825:
+  RFC9147:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -66,36 +72,46 @@ message. A call that fails falls back to messages, not to silence.
 
 ## 1:1 calls
 
-A 1:1 call derives its media key from the ratchet session. The
-exporter is:
+A 1:1 call derives its media key from the ratchet session:
 
 ~~~
-call-base = HKDF-Expand(chain-key, "pamp/call/1", 32)
-call-key(n) = HKDF-Expand(call-base, "pamp/call/1" || n, 32)
+call-base   = HKDF-Expand(K_ck, "pamp/call/1to1/1", 64)
+call-key(n) = HKDF-Expand(call-base,
+                          "pamp/call/rotate/1" || uint32(n), 32)
 ~~~
 
-where `chain-key` is the chain key in force at call setup, and `n` is the
-rotation counter. The client copies the chain key at setup; later ratchet
-steps do not change the call key. The next call uses the then-current
-chain key. Both peers derive the same base because both hold the same
-chain key at the moment the offer is sent.
+`K_ck` is the chain key of the caller's sending chain at the counter of
+the message that carries the offer; the offer carries that counter
+(field 5 of `call-control`), so the callee, which derives the same chain
+from the session, finds the same key. `uint32(n)` is the rotation
+counter as 4 bytes in network byte order. Later ratchet steps do not
+change the call key; the next call uses the then-current chain key.
 
 ## Room calls
 
-A room call derives its media key from the room's exporter: the
-epoch-tree exporter of the groups document, with the label `pamp/call/1`
-and a context of the room identifier. The key is fixed for the epoch in
-which the call starts. A commit that advances the epoch requires a new
-call key, which requires a new call.
+A room call derives its base from the room's exporter secret
+(`K_exporter` of the groups document):
+
+~~~
+call-base = HKDF-Expand(K_exporter, "pamp/call/1" || room-id, 64)
+~~~
+
+and `call-key(n)` follows from it as above. A call keeps the key of the
+epoch it started in. A commit that advances the epoch, whether it adds
+or removes a member, ends the call's key: the members still in the room
+start a new call under the new epoch. A member who joins the room
+therefore never receives the key of a call that began before it
+joined.
 
 ## Key rotation
 
-A call that lasts longer than 1 hour rotates its key by incrementing the
-counter `n` and deriving a new key from `call-base`. The counter starts at
-0 and increments every hour. A receiver that misses a rotation derives
-the keys it missed in order. Both peers start at 0 and advance on the same
-hour boundary, measured from the offer's timestamp, so a clock skew of a
-few seconds is tolerated by accepting `n` and `n-1`.
+A sender rotates its key every hour of its own clock by incrementing
+`n`; every media frame carries the `n` it was sealed under (field 6), so
+a receiver follows the sender and needs no shared clock. A receiver
+accepts `n` equal to or one below the highest it has seen from that
+sender and derives keys it missed in order. Rotation limits how much
+media one key protects; it does not heal a compromise within a call,
+because every key follows from `call-base`.
 
 ## Media frames
 
@@ -106,39 +122,46 @@ above is the root of it:
 
 ~~~
 K_send[i] = HKDF-Expand(call-key(n),
-                        "pamp/call/send/1" || sender-index, 32)
+                        "pamp/call/send/1" || uint32(i), 64)
 ~~~
 
-Per-sender send keys keep one sender's compromise from forging
-another's audio. The sender index is the sender's position in the
-call, not an identity any relay can read.
+The first 32 bytes are the sender's AEAD key and the last 32 its MAC
+key. The sender index `i` is the sender's position in the call, not an
+identity any relay can read. Per-sender keys keep the senders' nonce
+and sequence spaces apart. They do not authenticate the source: every
+participant can derive every `K_send[i]`, so a participant can forge
+another participant's frames, as in a MAC-only room.
 
 ~~~
 media-frame = {
   1: uint,          ; per-sender sequence
   2: bstr .size 12, ; frame nonce
-  3: bstr,          ; AEAD ciphertext of one media packet under K_send
+  3: bstr,          ; AEAD ciphertext of one media packet
   4: bstr,          ; MAC: truncated HMAC-SHA-512, 16 bytes
   5: bstr,          ; fill to the media bucket
+  6: uint,          ; key rotation counter n
 }
 ~~~
+
+The AEAD is the session's AEAD profile (core document). The nonce is
+the low 4 bytes of the sequence in network byte order followed by 8
+random bytes. The MAC is HMAC-SHA-512 under the MAC key, truncated to 16
+bytes, over the sequence, the nonce, the ciphertext and the fill.
 
 Voice is constant-rate and constant-size by construction: a padded
 20 ms audio frame is uniform in size and time, so voice needs no
 additional shaping effort. Video lands in the media bucket table of
-the profile.
-Replay is the ratchet's own rule at media scale: a receiver keeps a
-per-sender sequence window, accepts the unseen, refuses the consumed,
-and bounds the window.
+the profile. Replay is the ratchet's own rule at media scale: a
+receiver keeps a per-sender sequence window, accepts the unseen,
+refuses the consumed, and bounds the window.
 
 ### The SFrame interop profile
 
 A WebRTC-native client derives the SFrame key material from the same
 `call-key` and speaks SFrame frames {{RFC9605}} instead. The two
 protections share the key root, and a call's participants use one
-scheme each, recorded in the offer, never mixed per frame. Where
-SFrame and this section disagree, this section is normative for
-native clients.
+scheme each, recorded in the offer, never mixed per frame. SFrame
+itself is defined by {{RFC9605}}.
 
 # Signalling
 
@@ -150,12 +173,14 @@ document). The body is:
 call-control = {
   1 => uint,                 ; 0=offer, 1=answer, 2=ice, 3=hangup
   2 => tstr,                 ; session description (SDP subset)
-  3 => [bytes],              ; ICE candidates
-  4 => uint,                 ; media scheme: 0 native frames, 1 SFrame
+  3 => [* bytes],            ; ICE candidates
+  ? 4 => uint,               ; media scheme: 0 native frames, 1 SFrame
+  ? 5 => uint,               ; offer only: chain counter of the 1:1 key
 }
 ~~~
 
-The SDP is a subset: only the fields needed for audio and video are
+The session description is a subset of SDP {{RFC8866}}: only the
+fields needed for audio and video are
 carried, and the protocol does not require a full SDP parser. A client that receives an offer MUST reply with an answer or a hangup. A client that
 receives ICE candidates adds them to its candidate set. An offer
 records the sender's media scheme (field 4), and a receiver accepts
@@ -168,7 +193,7 @@ trade-off is a per-call choice, shown as a table:
 
 | Path | Latency | What the path learns |
 |---|---|---|
-| Direct or ICE/STUN/TURN (profile) | lowest | Peers learn each other's network addresses; the STUN/TURN infrastructure learns both |
+| Direct, or ICE {{RFC8445}} with STUN {{RFC8489}} and TURN {{RFC8656}} (profile) | lowest | Peers learn each other's network addresses; the STUN/TURN infrastructure learns both |
 | Home-relayed media | one relay hop | The relay learns a token pair and a constant stream of fixed-size frames; neither address |
 
 ### Native: home-relayed media
@@ -192,9 +217,9 @@ Where latency matters more than address exposure (most consumer
 calls), the ICE/STUN/TURN path remains. The TURN server is the
 home's, advertised as field 4 of the home entry in the locator
 (`turn: <url>`), and a home that runs one sees the endpoints and the
-byte counts but not the content. This is the one place in the
-protocol where two endpoints learn each other's network addresses.
-It is chosen per call, it is never the default for a room call, and
+byte counts but not the content. On this path two endpoints learn each
+other's network addresses, as do all members of a full-mesh room call
+over it. It is chosen per call, it is never the default for a room call, and
 a caller on a hostile path SHOULD choose the relayed profile.
 
 # Call lifecycle
@@ -210,10 +235,11 @@ that drops is not automatically retried; the user must call again.
 
 # Rooms and calls
 
-A room call is a single call shared by all members who join. The room
-epoch provides the key (the groups document), and the DS orders the signalling messages. A
-member who joins mid-call receives the current key and the current
-signalling state from a peer.
+A room call is a single call shared by the members who join it. The
+room epoch provides the key (the groups document), and the delivery
+service (DS) orders the signalling messages. A member who joins the
+room during a call joins the next call, keyed from the new epoch, as
+the Room calls section states.
 
 A room call is not a conference bridge: there is no central mixer. Each
 member sends media to every other member (full mesh) for small rooms, and
@@ -242,42 +268,45 @@ under that scheme is broken, and the offer said which scheme every
 sender used.
 
 **Signalling is sealed.** The offer, answer and candidates travel inside
-the encrypted session. A home cannot tell that a call is happening, only
-that messages are flowing.
+the encrypted session. A home that only stores the signalling cannot
+tell that a call is happening, only that messages are flowing; a home
+that also relays the media, or runs the TURN server, sees the media
+flow.
 
 **The TURN relay sees endpoints.** A home that runs TURN learns the IP
 addresses of the peers and the byte counts. It does not learn the
-content. A user who wants to hide endpoints uses onion routing at the
-transport layer.
+content. A user who wants to hide endpoints uses the home-relayed
+media path.
 
 # Privacy considerations
 
-**The real-time path is the most blockable surface in PAMP.** WebRTC
-negotiates media over ICE with STUN and TURN servers, on UDP ports that
-a censor fingerprints trivially, with DTLS handshakes that identify the
-stack. Signalling is sealed inside the PAMP session, but the media path
-is not. A deployment that expects censorship MUST run media through
+This section follows {{RFC6973}}.
+
+**The real-time path is the most blockable surface in PAMP.** The
+WebRTC profile ({{RFC8825}}) negotiates media over ICE with STUN and
+TURN servers, on UDP ports that a censor fingerprints trivially, with
+DTLS ({{RFC9147}}) handshakes that identify the stack. Signalling is
+sealed inside the PAMP session in every profile. Native media frames
+are sealed and padded; the WebRTC profile's transport is not shaped. A deployment that expects censorship MUST run media through
 relays it controls, on ports and shapes that mimic the bearer's ordinary
 traffic, and MUST treat TURN as a fallback, never a dependency. A call
 that cannot find an unblocked media path degrades to a message, not to a
 silently broken call.
 
-This section follows {{RFC6973}}.
+**Call metadata is minimal.** The home that stores signalling sees
+message flow, not call flow. The size and timing of signalling messages
+are shaped like any other message. Native media frames are padded to
+the media buckets; their rhythm is visible to whoever carries them.
 
-This section follows {{RFC6973}}.
-
-**Call metadata is minimal.** The home sees message flow, not call flow.
-The size and timing of signalling messages are shaped like any other
-message. The media path is separate and is not shaped.
-
-**No presence for calls.** A user is not marked "in a call" anywhere. The
-call exists only between the peers.
+**No presence for calls.** A user is not marked "in a call" anywhere in
+the protocol. A relay or TURN server that carries the media can tell
+that a media flow exists.
 
 # IANA considerations
 
 This document asks for the content type `call-control` (value 15) to be
-registered in the PAMP Content Types registry, and for the SFrame key
-exporter labels above to be documented.
+registered in the PAMP Content Types registry. Its labels are listed in
+the core document's label table and need no IANA action.
 
 # Implementation status
 
@@ -298,6 +327,7 @@ implemented, and no room call exists. CALL-1 remains "target".
 | Key rotation interval | 1 hour |
 | SDP | subset only |
 | TURN | optional, home-provided |
+
 # Appendix B. CDDL
 
 The `media-frame` type and field 4 of `call-control` are defined in

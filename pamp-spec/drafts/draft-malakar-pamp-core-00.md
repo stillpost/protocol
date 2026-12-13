@@ -292,6 +292,7 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/sync/1` | sync blob key | core, devices |
 | `pamp/contact-token/1` | contact token | core |
 | `pamp/mailbox/1` | mailbox token | core, relay |
+| `pamp/cover-mailbox/1` | cover mailbox token | shaping |
 | `pamp/pair/commit/1` | pairing commitment | core |
 | `pamp/pair/salt/1` | pairing salt (hashed) | core |
 | `pamp/pair/cap/1` | pairing delivery capability | core |
@@ -329,6 +330,8 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/custody/custodians/1` | commitment to a custodian set | threshold |
 | `pamp/franking/1` | abuse-report franking key | content |
 | `pamp/call/1` | call key exported from a room | calls |
+| `pamp/call/1to1/1` | call base from a 1:1 session | calls |
+| `pamp/call/rotate/1` | call key rotation | calls |
 | `pamp/call/send/1` | per-sender call send key | calls |
 | `pamp/call-media/1` | blind media token | calls |
 
@@ -567,7 +570,7 @@ The fields are fixed width except the host, which runs to the end, so
 the payload needs no framing. Shown as a Stillcode, the host is 1 to 16
 bytes and the payload is 65 to 80 bytes; a longer host MUST be shown as
 a QR code, which carries the same bytes with a host of up to 253 bytes.
-The Stillcode document assigns the payload kinds.
+The Stillcode document lists the payload kinds.
 
 The code carries no delivery capability and no mailbox token. Both are
 derived from the PSK, so whoever holds the code already holds them, and

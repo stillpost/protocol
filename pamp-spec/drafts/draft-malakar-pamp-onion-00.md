@@ -248,7 +248,10 @@ the web exists, and like raw sealed bytes where it does not.
 
 | ID | Property | Status in this draft |
 |---|---|---|
-| SEIZ-1 | A fully exposed intermediary's state yields no account linkage (here: a hop dump holds nothing about onions that have passed) | target |
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage: the dump holds only values already served to it | target |
+
+For a hop, SEIZ-1 means a hop dump holds nothing about onions that have
+passed.
 | CENS-1 | Blocking resistance | target |
 
 "target" means the statement exists and the artifact does not. The

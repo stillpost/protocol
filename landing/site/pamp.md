@@ -24,7 +24,7 @@ The protocol is built around a few rules:
 - Rooms reveal their members only to their members.
 - The specification is written as Internet-Drafts from the first line,
   and every security property has a precise statement and a named
-  verification artifact.
+  target artifact.
 
 ## What the specification covers
 
@@ -48,10 +48,10 @@ The protocol is built around a few rules:
 ## Status
 
 The specification is revision 00 of twenty Internet-Drafts, not yet
-posted to the IETF. Forty-four properties are defined. Seventeen Tamarin
-and two ProVerif models cover the earlier properties; the rest are
-target status, which means the statement exists and the artifact does
-not yet. See the [security models](/pamp/proofs/).
+posted to the IETF. Forty-five properties are defined, all at target
+status: the statement exists and no artifact establishes it yet.
+Seventeen Tamarin and two ProVerif models exist as early sketches. See
+the [security models](/pamp/proofs/).
 
 ## Documents
 

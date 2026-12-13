@@ -552,10 +552,10 @@ makes the deviation visible.
 | AVAIL-1 | Delivery with two homes | target |
 | AVAIL-2 | Silent loss and ack equivocation are attributable to a home | target |
 | REPL-1 | Replay rejected without a clock | target |
-| SEIZ-1 | An exposed home's state yields no account linkage | target |
-| DELAY-1 | Delay and withholding attributable from ack sequences and time buckets | target |
-| CANARY-1 | Compelled disclosure visible; silence triggers loud refusal and migration | target |
-| PROBE-1 | Honest-home behaviour is client-observable | target |
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage: the dump holds only values already served to it | target |
+| DELAY-1 | Malicious withholding and delay are attributable from signed ack sequences and time buckets | target |
+| CANARY-1 | Compelled disclosure is visible: the canary is normative, pinned and checked, and silence triggers loud refusal and migration | target |
+| PROBE-1 | Honest-home behaviour is client-observable: capability enforcement, sequence monotonicity and log consistency are probeable | target |
 
 "target" means the statement exists and the artifact does not.
 

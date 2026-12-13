@@ -17,8 +17,20 @@ author:
     name: Rajdeep Malakar
     organization: Stillpost
     email: "raj@stillpost.dev"
-normative:
 informative:
+  STILLCODE:
+    title: "Stillcode specification"
+    target: https://github.com/stillpost/stillcode/blob/v0.2.0/SPEC.md
+    author:
+      - name: Rajdeep Malakar
+    date: 2026-12
+  ISO18004:
+    title: "Information technology - Automatic identification and data capture techniques - QR Code bar code symbology specification"
+    author:
+      - org: ISO/IEC
+    date: 2024
+    seriesinfo:
+      ISO/IEC: "18004:2024"
   RFC3552:
   RFC6973:
   RFC7942:
@@ -40,13 +52,13 @@ PAMP moves two kinds of value through a camera: an address hint to share,
 and a pairing payload that adds a new device to an account. Any
 two-dimensional code can carry them. Stillcode is a circular code in the
 shape of the Stillpost mark, specified and implemented in the
-`stillcode` crate. A QR code carrying the same bytes is always an
+`stillcode` crate. A QR code {{ISO18004}} carrying the same bytes is always an
 acceptable alternative, and a client that never draws or reads a
 Stillcode is fully conformant.
 
 This document records both layouts so that implementers can check
-capacity against PAMP's payloads, and assigns the two PAMP payload
-kinds.
+capacity against PAMP's payloads, and lists the two PAMP payload
+kinds, which the Stillcode specification {{STILLCODE}} assigns.
 
 ## Requirements language
 
@@ -61,8 +73,8 @@ kinds.
 | Cell | One dot of the code; it carries one bit. |
 | Codeword | The data and parity bytes of one code. |
 | Kind | The first data byte, naming the payload type. |
-| Small code | The PAMP address hint. |
-| Large code | The PAMP pairing payload. |
+| Small code | A code carrying the PAMP address hint (kind 7), in either layout. |
+| Large code | A code carrying the PAMP pairing payload (kind 6), in layout 2. |
 
 # Layouts
 
@@ -82,7 +94,7 @@ specification.
 | Item | Version 1 | Version 2 |
 |---|---|---|
 | Data tracks | 10 | 16 |
-| Cells | 416 | 997 |
+| Cells | 416 | 997 (992 carry the codeword; the last 5 are 0) |
 | Codeword | 52 bytes: 38 data, 14 parity | 124 bytes: 84 data, 40 parity |
 | Corrects | up to 7 wrong bytes | up to 20 wrong bytes |
 | Payload | at most 36 bytes | at most 82 bytes |
@@ -97,8 +109,8 @@ SHOULD use the smallest layout that holds the payload.
 ## Telling the layouts apart
 
 A reader tries each layout it supports. The layouts differ in cell
-count and in mask, so the cells of one never form a valid codeword of
-the other. An implementation MAY support only one layout and then
+count and in mask, and the test vectors of the Stillcode specification
+check that the cells of one do not form a valid codeword of the other. An implementation MAY support only one layout and then
 ignores the other; the `stillcode` crate selects its layouts with the
 Cargo features `v1` and `v2`.
 
@@ -175,7 +187,7 @@ until it opens the bundle and verifies the commitment.
 # IANA considerations
 
 This document makes no IANA requests. Stillcode kinds are assigned in
-the `stillcode` specification, not by IANA.
+the Stillcode specification {{STILLCODE}}, not by IANA.
 
 # Implementation status
 
