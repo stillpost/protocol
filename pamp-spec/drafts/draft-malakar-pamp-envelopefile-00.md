@@ -1,5 +1,5 @@
 ---
-title: "PAMP over Envelope Files"
+title: "Private Asynchronous Messaging Protocol (PAMP) over Envelope Files"
 abbrev: "PAMP Envelope File"
 docname: draft-malakar-pamp-envelopefile-00
 category: info
@@ -20,6 +20,7 @@ normative:
   RFC8949:
   RFC2046:
 informative:
+  RFC6838:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -28,8 +29,8 @@ informative:
 This document defines the envelope-file binding of the Private
 Asynchronous Messaging Protocol (PAMP). An envelope file is a single
 sealed envelope, or a small batch of them, carried on removable media or
-any file transfer channel. It is the bearer that needs no network, and it
-is first class rather than an afterthought. It carries first contact.
+any file transfer channel. It is the bearer that needs no network. It
+carries first contact.
 
 --- middle
 
@@ -37,15 +38,19 @@ is first class rather than an afterthought. It carries first contact.
 
 The envelope-file bearer moves bytes the way a letter moves: someone
 carries it. A user writes a file to a USB stick, an SD card, a QR code
-printed on paper, or an email attachment, and the recipient reads it. No
-network is involved, no operator is involved, and no account is needed at
-either end beyond what the protocol already requires.
+printed on paper, or an email attachment, and the recipient reads it.
+On removable media or paper no network is involved; as an email
+attachment the network carries an opaque file. No operator is involved,
+and no account is needed at either end beyond what the protocol already
+requires.
 
 The binding is the simplest of the four. It has no connection, no
 session, no push and no rate limit. It has a frame, a file format and a
-reading rule. Because there is no size limit, it is the bearer of choice
-for the first message in a pairing, for a full history export, and for
-any message larger than the largest size class (1 MiB).
+reading rule. Each entry is an ordinary envelope, padded to a size class
+of at most class 6 (1 MiB). A file has no size limit of its own, so it
+can carry many entries, including the chunks of an attachment transfer:
+it is the bearer of choice for a pairing bundle, for a full history
+export, and for attachments too large for the network bearers.
 
 ## Requirements language
 
@@ -62,7 +67,7 @@ any message larger than the largest size class (1 MiB).
 # File format
 
 An envelope file is deterministic CBOR {{RFC8949}}. Its media type is
-`application/pamp-envelope`, a MIME type in the sense of {{RFC2046}}. The file extension is `.pamp`. The structure
+`application/vnd.pamp.envelope`, a MIME type in the sense of {{RFC2046}}. The file extension is `.pamp`. The structure
 is:
 
 ~~~
@@ -85,8 +90,8 @@ envelope-entry = {
 }
 ~~~
 
-Field 3 is a hybrid signature by the writing device over fields 1 and 2,
-and may be empty when the writer has no roster device key (for example a
+Container field 3 is a hybrid signature by the writing device over
+container fields 1 and 2, and may be empty when the writer has no roster device key (for example a
 first-contact file). The signature proves who wrote the file, which the
 sealed envelopes cannot: a file can carry entries for several recipients,
 so a single MAC keyed by "the recipient's device key" does not exist. The
@@ -95,8 +100,9 @@ and each entry's AEAD authenticates its own body.
 
 # Reading rule
 
-A client that receives an envelope file reads every entry and attempts to
-open each one with its sessions. Entries it cannot open are skipped and
+A client that receives an envelope file reads every entry, selects the
+entries whose mailbox token is one of its own, and opens those with its
+sessions. Entries it cannot open are skipped and
 logged; they may belong to a different account on the same device, or to
 a session the device does not hold. A client MUST NOT delete the file
 after reading; deletion is the user's decision.
@@ -107,29 +113,36 @@ the file last, or leaves field 3 empty.
 
 # First contact
 
-The envelope-file bearer carries first contact. A pairing payload that is
-too large for a code travels as an envelope file: the existing device
-writes a file, the new device reads it. The PSK is still carried in the
-code, so the first session is post-quantum secure even though the bundle
-travelled on a stick.
+The envelope-file bearer carries first contact. The pairing bundle can
+travel as an envelope file instead of through the pairing mailbox: the
+existing device writes the bundle, sealed under `K_bundle` as the core
+document specifies, and the new device reads it, opens it and checks it
+against the commitment in the code. The PSK still travels only in the
+code and enters the key schedule (PAIR-1, PAIR-2, target status in the
+properties document), so the file is no weaker a path than the
+mailbox.
 
 # Shaping
 
-Shaping is on. A client pads entries to the size class before writing
-and batches entries so that the file size does not reveal the number of
-messages. A file with one message is padded to look like a file with
-several. The padding is inside the sealed body and the size class is in
-the clear, so a reader of the file learns the bucket, not the count.
+Shaping is at the full level. A client pads each entry to its size
+class before writing; the padding is inside the sealed body and the
+size class is in the clear, so a reader of the file learns each entry's
+bucket, not its length. The entries are a cleartext array, so a reader
+also learns their number and their mailbox tokens. A client MAY add
+dummy entries (random bytes under random tokens, padded like real
+ones) to hide the number of messages; without them, the count is
+visible to whoever holds the file.
 
 # Capabilities
 
 ~~~
 bearer-capabilities = {
-  1 => uint,                 ; max frame: 0 = no limit
-  2 => bool,                 ; supports resume: false
-  3 => bool,                 ; supports push wake-up: false
-  4 => uint,                 ; rekey cadence: 32 messages or 7 days
-  5 => uint,                 ; shaping budget: on
+  1 => 0,                    ; max frame: no limit
+  2 => false,                ; supports resume
+  3 => false,                ; supports push wake-up
+  4 => 32,                   ; rekey cadence: 32 messages
+  5 => 3,                    ; shaping level: full
+  6 => 7,                    ; or 7 days
 }
 ~~~
 
@@ -138,8 +151,9 @@ the recipient polls the file location or is told by the carrier.
 
 # Properties carried by this document
 
-The envelope-file binding carries no property of its own; it inherits
-CONF-1, FS-1 and AUTH-1 from the core document, because the envelopes it
+The envelope-file binding carries no property of its own. It inherits
+CONF-1, FS-1 and AUTH-1, which the properties document defines and the
+core document carries, at target status, because the envelopes it
 carries are the same envelopes.
 
 # Security considerations
@@ -161,14 +175,37 @@ it as authenticated beyond its entries.
 This section follows {{RFC6973}}.
 
 **Minimisation.** The file carries tokens, size classes, time classes and
-sealed bodies. No sender, no recipient, no content. The file-level MAC
-is keyed by the recipient's device key and reveals nothing to a third
-party.
+sealed bodies. No sender, no recipient, no content.
+
+**A signed file names its writer.** Container field 3 is a signature by
+a device key, so anyone holding the file and that device's public key
+can tell which device wrote it. A client SHOULD leave field 3 empty on
+files that travel through hands it does not trust.
 
 # IANA considerations
 
-This document asks for the media type `application/pamp-envelope` and
-the file extension `.pamp`.
+This document describes the media type `application/vnd.pamp.envelope`,
+with the file extension `.pamp`, for registration in the vendor tree
+under the procedure of {{RFC6838}}. The architecture document lists it
+and this document holds its template:
+
+- Type name: application
+- Subtype name: vnd.pamp.envelope
+- Required parameters: none
+- Optional parameters: none
+- Encoding considerations: binary
+- Security considerations: see the Security considerations section of
+  this document
+- Interoperability considerations: none
+- Published specification: this document
+- Applications that use this media type: PAMP clients
+- Fragment identifier considerations: none
+- Additional information: file extension `.pamp`
+- Person and email address to contact: Rajdeep Malakar,
+  raj@stillpost.dev
+- Intended usage: COMMON
+- Restrictions on usage: none
+- Author and change controller: Rajdeep Malakar
 
 # Implementation status
 
@@ -186,7 +223,6 @@ size class are not implemented.
 | Constant | Value |
 |---|---|
 | Format version | 1 |
-| File-level MAC | HMAC-SHA-512 truncated to 16 bytes |
-| Media type | `application/pamp-envelope` |
+| Media type | `application/vnd.pamp.envelope` |
 | Extension | `.pamp` |
 | Rekey cadence | 32 messages or 7 days |

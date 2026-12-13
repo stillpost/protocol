@@ -105,7 +105,8 @@ padding to a fixed table, and no signature anywhere. The call key
 above is the root of it:
 
 ~~~
-K_send[i] = HKDF-SHA-512(call-key(n), "pamp/call/send" || sender-index)
+K_send[i] = HKDF-Expand(call-key(n),
+                        "pamp/call/send/1" || sender-index, 32)
 ~~~
 
 Per-sender send keys keep one sender's compromise from forging
@@ -300,5 +301,5 @@ implemented, and no room call exists. CALL-1 remains "target".
 # Appendix B. CDDL
 
 The `media-frame` type and field 4 of `call-control` are defined in
-`cddl/content.cddl`. The CDDL wins on any disagreement with this
-document.
+`cddl/content.cddl`. On any disagreement between the module and this
+document, this document is authoritative and the module is a defect.

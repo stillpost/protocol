@@ -1,5 +1,5 @@
 ---
-title: "PAMP over Bluetooth LE"
+title: "Private Asynchronous Messaging Protocol (PAMP) over Bluetooth LE"
 abbrev: "PAMP BLE"
 docname: draft-malakar-pamp-ble-00
 category: info
@@ -18,6 +18,7 @@ author:
     email: "raj@stillpost.dev"
 normative:
   RFC8949:
+  RFC2104:
 informative:
   RFC3552:
   RFC6973:
@@ -26,9 +27,9 @@ informative:
 
 This document defines the Bluetooth LE binding of the Private
 Asynchronous Messaging Protocol (PAMP). BLE is the in-person bearer: no
-infrastructure, no account, no internet. It carries envelopes of up to
-182 usable bytes, rekeys every 8 messages and shapes traffic in a
-reduced mode. It carries first contact in person.
+infrastructure, no account, no internet. It carries envelopes in
+182-byte frames, rekeys every 8 messages and shapes traffic at the
+reduced level. It carries first contact in person.
 
 --- middle
 
@@ -40,8 +41,9 @@ A user can hand a message to a friend across a table without either
 device ever touching the internet.
 
 The binding is delay-tolerant: a device that is not in range stores the
-envelope and delivers it when the peer appears. It is also the bearer
-that makes the "no network" property of PAMP real rather than theoretical. Envelopes cross this bearer exactly as the core document defines them: deterministic CBOR {{RFC8949}}, framed to the profile byte budget.
+envelope and delivers it when the peer appears. Envelopes cross this
+bearer exactly as the core document defines them: deterministic CBOR
+{{RFC8949}}, framed to the profile byte budget.
 
 ## Requirements language
 
@@ -51,34 +53,49 @@ that makes the "no network" property of PAMP real rather than theoretical. Envel
 
 | Term | Meaning |
 |---|---|
-| Usable bytes | The bytes available for an envelope after BLE overhead. |
+| Frame | The bytes of one BLE notification or write available to an envelope. |
 | Advertisement | A BLE broadcast used for discovery. |
 | Connection | A BLE link between two devices. |
+| BLE secret | A 32-byte account secret from which advertisement hints are derived. |
 
 # Frame and MTU
 
-The usable frame size is 182 bytes. This is the space left in a single
-BLE notification after the ATT, L2CAP and link-layer headers, assuming a
-247-byte MTU. A client MUST NOT assume a larger MTU; if the link
-negotiates one, the client still caps envelopes at 182 bytes for
-interoperability.
+The frame is 182 bytes: an ATT MTU of 185 bytes, the value common
+phones negotiate, less the 3-byte ATT notification header. A client
+MUST NOT assume a larger MTU; if the link negotiates one, the client
+still caps frames at 182 bytes for interoperability.
 
-An envelope larger than 182 bytes is fragmented into chunks of 182 bytes,
-each carried as a separate notification on the same connection. The
-chunks are reassembled by sequence number. A missing chunk makes the
-whole envelope undeliverable; the sender retries. The size class of the
-envelope is its padded length before fragmentation, so a class-0 envelope
-is 256 bytes and always takes two fragments.
+An envelope is cut into 182-byte chunks, the last one shorter, each
+carried as a separate notification or write on the same connection.
+The chunks carry no header. BLE delivers notifications on one
+connection in order, and an envelope is one deterministic CBOR data
+item, which is self-delimiting, so the receiver appends chunks until
+the bytes form one complete item. A connection that drops loses the
+partial envelope; the sender sends it again whole on the next
+connection. The size class of the envelope is its padded length before
+chunking, so a class 0 envelope is 256 bytes and takes two chunks.
+
+This revision does not erasure-code BLE chunks. The erasure coding of
+the performance document (PERF-4) is a target that a later revision of
+this binding adopts.
 
 # Discovery
 
 Devices discover each other by BLE advertisement. The advertisement
-carries a service UUID specific to PAMP and an 8-byte rendezvous hint.
-The hint is a random value chosen at pairing, stored in the sync blob and
-shared with the peer; it is not derived from the account id, the root key
-or a mailbox token. A device rotates it when a contact is removed. A
-passive scanner learns that a PAMP device is present and that its hint
-matches someone it already knows; it cannot link the hint to an account.
+carries the PAMP service UUID (Appendix A) and an 8-byte hint. Each
+account holds a random 32-byte BLE secret, kept in the sync blob and
+given to each contact when the contact is added. The hint rotates
+every 15 minutes:
+
+~~~
+window = floor(Unix time / 900)
+hint   = HMAC-SHA-512(ble-secret, "pamp/ble/hint/1" || window)[0:8]
+~~~
+
+HMAC is {{RFC2104}}. A contact that holds the BLE secret computes the
+current hint and recognises the device; a scanner without it sees an
+unrelated 8-byte value each window. When a contact is removed, the
+account draws a new BLE secret and gives it to the remaining contacts.
 
 A device that does not want to be discovered turns off advertisements.
 There is no "online" signal: advertisement is presence, and presence is
@@ -95,21 +112,23 @@ when the queue is empty or the user walks away.
 # Delay-tolerant delivery
 
 If the peer is not in range, the sender stores the envelope in a local
-queue keyed by the peer's hint. When the peer's advertisement appears,
-the sender connects and delivers. The queue has a TTL of 7 days; after
-that the envelope is dropped and, if the sender asked for it, a signed
-failure is recorded locally.
+queue for that peer. When the peer's current hint appears, the sender
+connects and delivers. The queue has a TTL of 7 days; after that the
+envelope is dropped and, if the sender asked for it, a failure is
+recorded locally.
 
 A device that receives an envelope over BLE acknowledges it on the same
-connection. If the connection drops before the ack, the sender retries
-on the next encounter.
+connection. If the connection drops before the ack, the sender sends
+the envelope again on the next encounter, and the receiver's replay
+rules of the core document discard the duplicate.
 
 # Shaping
 
-Shaping is reduced. The size class still applies, but the 182-byte cap
-means most envelopes are already at the smallest bucket. The time class
-is applied by batching: a client holds deposits for up to 30 seconds
-before sending, so that a burst of messages looks like one connection.
+Shaping is at the reduced level. Every envelope is padded to its size
+class before chunking, so the chunk count reveals the class, not the
+length. The time class is applied by batching: a client holds deposits
+for up to 30 seconds before sending, so that a burst of messages looks
+like one connection. There is no cover traffic.
 
 A client on BLE MUST NOT send a typing indicator more often than once
 per 30 seconds. Read state travels only with a message.
@@ -118,29 +137,30 @@ per 30 seconds. Read state travels only with a message.
 
 ~~~
 bearer-capabilities = {
-  1 => uint,                 ; max frame size: 182 bytes
-  2 => bool,                 ; resume: true, per connection
-  3 => bool,                 ; supports push wake-up: false
-  4 => uint,                 ; rekey cadence: 8 messages or 7 days
-  5 => uint,                 ; shaping budget: reduced
+  1 => 182,                  ; max frame size
+  2 => false,                ; supports resume
+  3 => false,                ; supports push wake-up
+  4 => 8,                    ; rekey cadence: 8 messages
+  5 => 2,                    ; shaping level: reduced
+  6 => 7,                    ; or 7 days
 }
 ~~~
 
-Resume works within a single connection: a dropped connection can be
-reopened and the chunk sequence continues. A connection that is
-reopened after a full disconnect restarts the chunk sequence.
+There is no resume: a dropped connection loses the partial envelope,
+and the sender sends it again whole.
 
 # First contact
 
-BLE carries first contact in person. A pairing payload travels over a BLE
-connection directly, with the PSK in the code and the bundle over the
-link. The link is short range and the user can see the other device, so
-the pairing is physical.
+BLE carries first contact in person. The existing device shows the
+pairing code; the sealed pairing bundle travels over a BLE connection
+instead of through the pairing mailbox, and the new device opens it and
+checks it against the commitment, as the core document specifies.
 
 # Properties carried by this document
 
-The BLE binding carries no property of its own; it inherits CONF-1, FS-1
-and AUTH-1 from the core document.
+The BLE binding carries no property of its own. It inherits CONF-1,
+FS-1 and AUTH-1, which the properties document defines and the core
+document carries, at target status.
 
 # Security considerations
 
@@ -151,25 +171,31 @@ are talking and can count packets. The envelopes are sealed, so content
 is safe, but the existence and timing of the conversation are visible.
 Shaping bounds this by batching.
 
-**BLE pairing is physical.** A pairing over BLE requires the two devices
-to be in the same room. A remote attacker cannot pair. This is the
-strongest pairing guarantee in the protocol and the user should be told
-so.
+**Radio range is not authentication.** A BLE relay can extend a link
+far beyond the room, so seeing a device nearby proves nothing about the
+other end of the connection. Pairing over BLE is as strong as the code
+on the screen: the PSK and the commitment it carries (PAIR-1, target
+status) are what authenticate the bundle, not the radio.
 
 # Privacy considerations
 
 This section follows {{RFC6973}}.
 
-**Minimisation.** The advertisement carries a hint derived from the
-mailbox token, not the token and not the account. A scanner learns that
-a PAMP device is present and possibly that it talks to someone the
-scanner already knows the hint for. It learns nothing else.
+**Minimisation.** The advertisement carries the PAMP service UUID and a
+hint that changes every 15 minutes. A scanner learns that a PAMP device
+is present. A scanner that holds the BLE secret, which every contact
+does, can recognise the device in every window, so any contact can
+track the device's presence while it advertises. A scanner without the
+secret cannot link two windows by the hint, but may link them by other
+radio features, such as a link-layer address that the platform does
+not randomise.
 
 # IANA considerations
 
-This document asks for a service UUID for PAMP to be registered in the
-Bluetooth SIG base UUID space, and for the characteristics above to be
-documented in the PAMP registry.
+The service and characteristic UUIDs are random 128-bit UUIDs fixed by
+this document (Appendix A); they need no registration. The architecture
+document lists "BLE" in the PAMP Bearer Identifiers registry it creates;
+this document defines that entry.
 
 # Implementation status
 
@@ -177,8 +203,8 @@ This section follows {{RFC7942}}.
 
 The `pamp` crate implements the 182-byte fragmentation and its
 reassembly. The GATT service, the advertisement and the rendezvous hint
-above are design, not a tested artifact. The binding is listed as
-normative for edition 0, but a client that does not implement it is still
+above are design, not a tested artifact. The binding is normative in
+PAMP 1.0, but a client that does not implement it is still
 conformant for the bearers it does implement; the conformance suite has no
 BLE vector yet.
 
@@ -188,8 +214,11 @@ BLE vector yet.
 
 | Constant | Value |
 |---|---|
-| Usable frame size | 182 bytes |
-| Advertisement hint | 8 bytes |
+| Frame size | 182 bytes |
+| Service UUID | 93a07ee6-9293-4150-9efd-0728585ad579 |
+| Deposit characteristic UUID | 1b158310-03e9-47d6-91db-f05e1c19ec06 |
+| Fetch characteristic UUID | 0c51c5b4-91c1-4e1f-93be-a708816a3c2a |
+| Advertisement hint | 8 bytes, rotated every 15 minutes |
 | Local queue TTL | 7 days |
 | Typing indicator minimum interval | 30 seconds |
 | Rekey cadence | 8 messages or 7 days |

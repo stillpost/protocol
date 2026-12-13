@@ -39,11 +39,13 @@ relay-error-code = &(
 
 ; bearer interface (abstract; each binding profiles it)
 bearer-capabilities = {
-  1 => uint,                 ; max frame size
+  1 => uint,                 ; max frame size in bytes, 0 = no limit
   2 => bool,                 ; supports resume
   3 => bool,                 ; supports push wake-up
-  4 => uint,                 ; rekey cadence (messages)
-  5 => uint,                 ; shaping budget (bytes per minute)
+  4 => uint,                 ; rekey cadence: messages between rekeys
+  5 => uint,                 ; shaping level: 0 off, 1 minimal,
+                             ;   2 reduced, 3 full
+  ? 6 => uint,               ; rekey cadence: most days between rekeys
 }
 
 ; deposit-ack is defined in envelope.cddl ({seq, sig}); the relay

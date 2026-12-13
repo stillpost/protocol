@@ -13,11 +13,12 @@ home-finish = {
   1: bytes .size 16,         ; home nonce
   2: hybrid-kem-ct,          ; KEM ciphertext to the client ephemeral key
   3: hybrid-sig,             ; home composite signature over channel-input
+  4: time-bucket,            ; the home's minute: Unix time divided by 60
 }
 
 ; signature input for home-finish.3; deterministic CBOR
 channel-input = {
-  1: "pamp/channel/1",
+  1: "pamp/channel/sig/1",
   2: uint,                   ; version
   3: uint,                   ; suite id
   4: bytes .size 16,         ; client nonce

@@ -20,7 +20,6 @@ author:
 normative:
   RFC8949:
   RFC9420:
-  RFC9750:
   FIPS203:
     title: "Module-Lattice-Based Key-Encapsulation Mechanism Standard"
     author:
@@ -47,28 +46,34 @@ informative:
 --- abstract
 
 This document defines rooms and channels in the Private Asynchronous
-Messaging Protocol (PAMP). A room is an MLS group with the PAMP profile:
-a private-use hybrid ciphersuite, a MAC-only application profile that is
-the default, and a signed profile offered as the alternative. Membership
-is hidden from the delivery service. A channel is a broadcast with signed
-posts. The document carries ROOM-1, ROOM-2, META-2 and DENY-2.
+Messaging Protocol (PAMP). A room is a group on the epoch tree of the
+groups document, with a MAC-only application profile as the default and
+a signed profile as the alternative, and an MLS (Messaging Layer
+Security) interop profile through which deployed MLS clients can join a
+bridged room. Membership is hidden from the delivery service. A channel
+is a broadcast with signed posts. The document carries ROOM-1, ROOM-2,
+ROOM-3, ROOM-4, META-2 and DENY-2.
 
 --- middle
 
 # Introduction
 
 A 1:1 conversation in PAMP is a ratchet. A room is a group, and groups
-need a different tool. PAMP uses MLS ({{RFC9420}}) for rooms, with a
-profile that fixes the ciphersuite, the application protection level and
-the delivery-service contract. The profile is not interoperable with
-other MLS {{RFC9420}} deployments, and this document says so rather than implying
-otherwise.
+need a different tool. PAMP rooms run on the epoch tree of the groups
+document, a tree-based group key agreement in the style of MLS
+{{RFC9420}}. This document fixes the room's application protection
+level and the delivery-service (DS) contract, and defines an MLS
+interop profile. A deployed MLS client cannot join a PAMP room
+directly, because the profile's ciphersuite is in the MLS private-use
+range; it joins through a bridge, as the groups document describes,
+with the limits stated there.
 
 The largest design decision in this document is the MAC-only application
 profile. It replaces the per-message signature that standard MLS uses
 with a MAC under a group key, which gives deniability at the cost of
-in-room forgery. The trade-off is stated in Section 4 and the property
-catalogue scopes ROOM-1 accordingly.
+in-room forgery. The trade-off is stated in the section on the MAC-only
+profile and its cost, and the property catalogue scopes ROOM-1
+accordingly.
 
 Messages inside a room are ordinary PAMP content items: deterministic
 CBOR {{RFC8949}}, sealed under the room's epoch protection.
@@ -103,27 +108,33 @@ normative for PAMP rooms.
 
 ## Ciphersuite
 
-PAMP registers a private-use MLS ciphersuite. It combines:
+The MLS interop profile uses a ciphersuite from the private-use range
+of the MLS ciphersuite registry {{RFC9420}}; private-use values are
+chosen by the deployment and not assigned by IANA. It combines:
 
 - a hybrid KEM for key agreement: X448 {{RFC7748}} plus ML-KEM-1024 {{FIPS203}}, with the dual-PRF
-  combiner of the core document but the label `pamp/room/1` in place of
-  `pamp/intro/1`, so a room secret and an intro secret cannot collide;
+  combiner of the core document but the label `pamp/room/kem/1` in
+  place of `pamp/intro/1`, so a room secret and an intro secret cannot
+  collide;
 - a hybrid signature for authentication: Ed448 {{RFC8032}} plus ML-DSA-87 {{FIPS204}}, combined
   as a composite signature under the PAMP COSE profile;
 - AES-256-GCM or ChaCha20-Poly1305 for the AEAD, chosen at room
   creation and fixed for the room's life.
 
-No registered MLS ciphersuite has both a hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} and a post-quantum
-signature at the 1024/87 level. PAMP is therefore deliberately not
-interoperable with other MLS deployments. The code point is in the
-private-use range and is stable within an edition.
+This profile does not depend on whether a registered or proposed suite
+{{I-D.ietf-mls-pq-ciphersuites}} pairs a hybrid KEM
+{{I-D.irtf-cfrg-hybrid-kems}} with a post-quantum signature at the
+ML-KEM-1024 and ML-DSA-87 level; it fixes its own. The code point is
+stable within an edition and is used only between PAMP members and on
+the PAMP side of a bridge.
 
 ## Key schedule
 
 In the interop profile, the MLS key schedule is used as {{RFC9420}}
 specifies, with the PAMP ciphersuite's hash (SHA-512) and the exporter
-label `pamp/room/1` for any key exported from a room (for example,
-SFrame {{RFC9605}} key material for calls). Native rooms use the epoch
+label `pamp/room/1` for any key exported from a room. Call keys are
+exported from it under `pamp/call/1` (calls document), in both the
+native media frames and the SFrame {{RFC9605}} interop profile. Native rooms use the epoch
 key schedule of the groups document.
 
 ## Application protection
@@ -146,26 +157,29 @@ Stock MLS TreeKEM leaves three things to deployment policy that PAMP
 makes normative. Together they are the improvements PAMP claims over
 the stock tree:
 
-## Automatic blinded self-update
+## Automatic self-update
 
 A member whose device triggers the 1:1 heal-on-send cadence (the core
-document, on send) also publishes a blinded self-update for the room
-tree. Group state heals on the same automatic schedule as pairwise
-state: no user action, no admin, no waiting for an epoch boundary. A
-compromised member's exposure is bounded by the cadence in both the
-1:1 and the group direction, and the update is blinded, so the tree
-reveals no new key material to members outside the update path.
+document, on send) also publishes a self-update for the room tree: an
+ordinary path update of the groups document. Group state heals on the
+same automatic schedule as pairwise state: no user action, no admin,
+no waiting for an epoch boundary. A compromised member's exposure is
+bounded by the cadence in both the 1:1 and the group direction
+(ROOM-4). As with any path update, the members of each copath subtree
+receive new path secrets and every member receives the new epoch
+secret.
 
 ## Deniable commits
 
-In the MAC-only profile, tree commits are authenticated with the epoch
-MAC key, not with a long-term signature: a commit is as deniable as a
+In the MAC-only profile, in both of its modes, tree commits are
+authenticated with the epoch MAC key, not with a long-term signature: a commit is as deniable as a
 message. The cost carries over: any member could have produced a
 commit, so group-management actions are collectively authored, and a
 hostile member can forge a membership change it could also have
 requested honestly. Rooms that need attributable group management use
-the signed profile. The proof MUST show that deniable commits do not
-weaken the tree's confidentiality or the takeover safety of ROOM-2.
+the signed profile. The proof is required to show that deniable
+commits do not weaken the tree's confidentiality or the takeover safety
+of ROOM-2.
 
 ## Delivery-service-blind, shaped tree storage
 
@@ -203,17 +217,16 @@ This yields the **authorship-equals-readership** property for bounded
 rooms: for every message, the set of principals who could have produced
 its authenticator is exactly the set of members who can read it.
 Deniability is unchanged (no signatures exist), in-epoch forgery by
-co-members remains and is stated, and the proof MUST show the
-post-join-non-forgeability lemma. If the proof fails, the signed profile
-becomes the default and the deniability claim is withdrawn.
+co-members remains and is stated, and the proof is required to show the
+post-join non-forgeability lemma.
 
 The client shows which profile and mode a room uses, and a user who
 joins a MAC-only room is told about the forgery risk before they send
 their first message. The cost of bounded mode is one extra sealed
 message per sender per epoch, which lands in the smallest size bucket.
 
-This is the largest research risk in the document set. The proof MUST
-show which properties survive (confidentiality, forward secrecy, healing,
+This is the largest research risk in the document set. The proof is
+required to show which properties survive (confidentiality, forward secrecy, healing,
 membership hiding) and which do not (in-room authenticity, in the
 forgery sense). If the proof cannot separate them, the signed profile
 becomes the default and the deniability claim is withdrawn.
@@ -236,18 +249,21 @@ needs size hiding must batch fetches so that the count carries no signal.
 
 # Delivery-service takeover
 
-A DS that fails is replaced by a candidate list signed by the room owner,
-then by seniority. A takeover is a signed commit. A commit below the
-member's own epoch is rejected. A split brain resolves by the lowest
+A DS that fails is replaced by the next DS on a candidate list signed by
+the room owner. A takeover is a commit naming that candidate,
+authenticated as every commit of the room is: by signature in the
+signed profile, by the epoch MAC in the MAC-only profile. The owner's
+signature on the list is what authorises the candidate. A commit below
+the member's own epoch is rejected. A split brain resolves by the lowest
 sequence number, then by candidate order. The property is ROOM-2.
 
 ## Candidate list
 
 The room owner signs a candidate list at room creation. The list names
 the DS candidates in priority order. A member that detects DS failure
-proposes the next candidate; the proposal is an MLS commit that all
-members MUST accept. A member that receives a commit from a candidate
-not on the list rejects it.
+proposes the next candidate in a commit. Every member MUST accept it if
+the candidate is the next one on the signed list, and rejects it
+otherwise.
 
 ## Epoch floor
 
@@ -311,8 +327,9 @@ signed them) and ordering (the sequence numbers), not confidentiality.
 | ROOM-1 | MLS room security under the PAMP profile | target |
 | ROOM-2 | No split brain under DS takeover | target |
 | ROOM-3 | Bounded authenticity: authorship equals readership | target |
-| META-2 | Hidden room membership and size | target |
-| DENY-2 | Room deniability under the MAC-only profile | target |
+| ROOM-4 | Automatic post-compromise recovery for group state | target |
+| META-2 | Hidden room membership (size is not hidden when a room is small) | target |
+| DENY-2 | Room deniability under the MAC-only profile, with its stated cost | target |
 
 "target" means the statement exists and the artifact does not.
 
@@ -321,19 +338,22 @@ signed them) and ordering (the sequence numbers), not confidentiality.
 This section follows {{RFC3552}}.
 
 **The DS can withhold commits.** A member that does not receive a commit
-within the room's timeout asks a peer for it. A DS that withholds
-selectively is detected. A DS that withholds from everyone is a
+within the room's timeout asks another member for it, through that
+member's own mailbox, which needs no DS. Selective withholding delays
+the affected member; it is noticed only if that member reaches another
+member who has the commit. A DS that withholds from everyone is a
 denial of service, which is out of scope.
 
-**The MAC-only profile allows in-room forgery.** Section 4 states it. The
+**The MAC-only profile allows in-room forgery.** The section on the
+MAC-only profile states it. The
 client shows it. ROOM-1 is scoped accordingly. In bounded mode the
 forgery is bounded by readership (ROOM-3): a member can forge only what
 it can read.
 
-**A member can be removed.** Removal is an MLS commit. The removed member
+**A member can be removed.** Removal is a commit. The removed member
 loses the group key and cannot read new messages. It keeps what it
-already has. The DS learns that a removal happened (an epoch advanced)
-but not who was removed.
+already has. The DS learns that an epoch advanced, not whether a member
+was removed or who.
 
 **A compromised member is a compromised room.** A member holds the group
 key and can forge messages under the MAC-only profile in collective
@@ -347,8 +367,9 @@ compromised member on its own.
 This section follows {{RFC6973}}.
 
 **Hidden membership.** The DS sees a room identifier, an epoch and opaque
-commits. It does not see members, count, or content. The property is
-META-2.
+commits. It does not see members or content. It can count the fetches
+of each epoch, which gives the size of a small room (see Hidden
+membership). The property is META-2.
 
 **Unlinkability of rooms.** A room identifier is derived from a random
 salt at creation and is not linked to its members' accounts. A home that
@@ -357,10 +378,11 @@ to the same room.
 
 # IANA considerations
 
-This document asks for a private-use MLS ciphersuite code point {{I-D.ietf-mls-pq-ciphersuites}}, following MLS {{RFC9420}} and its extensions {{RFC9750}}, in the
-MLS registry, as described in Section 3.1, and for the channel post
-content type (value 16) and the sender epoch key content type (value 18)
-to be registered in the PAMP Content Types registry.
+This document requests no MLS code point: the interop profile uses a
+value from the private-use range, which IANA does not assign. It asks
+for the channel post content type (value 16) and the sender epoch key
+content type (value 18) to be registered in the PAMP Content Types
+registry created by the architecture document.
 
 # Implementation status
 
@@ -369,8 +391,9 @@ This section follows {{RFC7942}}.
 The `pamp` crate defines the room create, commit and channel post types
 and their CBOR. No MLS stack, private-use ciphersuite, DS, candidate list
 or channel feed is implemented. `stillpost-client` stores room objects but
-cannot create or run a room. ROOM-1, ROOM-2, META-2 and DENY-2 remain
-"target", and META-2 is scoped to membership as Section 6 says.
+cannot create or run a room. Every property in this document remains
+"target", and META-2 is scoped to membership as the hidden-membership
+section says.
 
 --- back
 

@@ -42,7 +42,6 @@ informative:
   RFC6973:
   RFC7942:
   RFC9420:
-  RFC9750:
   RFC9605:
   RFC10073:
   I-D.irtf-cfrg-hybrid-kems:
@@ -225,37 +224,66 @@ of a bare concatenation, where two adjacent byte strings can be re-split.
 
 ## Domain separation
 
-Every HKDF call carries a distinct label. The labels are:
+Every derivation, hash input and signed structure in the document set
+carries a domain label, and no label serves two purposes. This table is
+the complete list for all PAMP documents; a document that needs a new
+label adds it here.
 
-| Label | Use |
-|---|---|
-| `pamp/salt0/1` | initial salt |
-| `pamp/root/1` | root session key |
-| `pamp/chain/1` | chain key, ratcheted |
-| `pamp/msg/1` | message key (AEAD) |
-| `pamp/mac/1` | per-message MAC key |
-| `pamp/ck/next/1` | chain-key advancement |
-| `pamp/rekey/1` | rekey input |
-| `pamp/rekey/salt/1` | rekey salt (domain label, hashed) |
-| `pamp/sync/1` | sync blob key |
-| `pamp/backup/1` | backup container key |
-| `pamp/room/1` | room secret label (epoch tree; MLS interop profile exporter) |
-| `pamp/call/1` | call media key exporter |
-| `pamp/contact-token/1` | contact token |
-| `pamp/mailbox/1` | mailbox token |
-| `pamp/pair/commit/1` | pairing commitment |
-| `pamp/pair/salt/1` | pairing salt (domain label, hashed) |
-| `pamp/pair/cap/1` | pairing delivery capability |
-| `pamp/pair/mailbox/1` | pairing mailbox token |
-| `pamp/pair/bundle/1` | pairing bundle key |
-| `pamp/locator-commit/1` | locator commitment in the log |
-| `pamp/root-derive/1` | recovery phrase to root seed |
-| `pamp/device-id/1` | device identifier |
-| `pamp/account-id/1` | account identifier |
+| Label | Use | Defined in |
+|---|---|---|
+| `pamp/salt0/1` | initial salt | core |
+| `pamp/root/1` | root session key | core |
+| `pamp/chain/1` | chain key, ratcheted | core |
+| `pamp/msg/1` | message key (AEAD) | core |
+| `pamp/mac/1` | per-message MAC key | core |
+| `pamp/ck/next/1` | chain-key advancement | core |
+| `pamp/rekey/1` | rekey input | core |
+| `pamp/rekey/salt/1` | rekey salt (hashed) | core |
+| `pamp/intro/1` | hybrid KEM combiner, sessions | core |
+| `pamp/sync/1` | sync blob key | core, devices |
+| `pamp/contact-token/1` | contact token | core |
+| `pamp/mailbox/1` | mailbox token | core, relay |
+| `pamp/pair/commit/1` | pairing commitment | core |
+| `pamp/pair/salt/1` | pairing salt (hashed) | core |
+| `pamp/pair/cap/1` | pairing delivery capability | core |
+| `pamp/pair/mailbox/1` | pairing mailbox token | core |
+| `pamp/pair/bundle/1` | pairing bundle key | core |
+| `pamp/root-derive/1` | recovery phrase to root seed | core |
+| `pamp/device-id/1` | device identifier | core |
+| `pamp/account-id/1` | account identifier | core |
+| `pamp/locator-commit/1` | locator commitment in the log | locator |
+| `pamp/ack/1` | signed deposit receipt | relay |
+| `pamp/canary/1` | signed canary | relay |
+| `pamp/channel/sig/1` | direct channel signature input | direct |
+| `pamp/channel/1` | direct channel key | direct |
+| `pamp/channel/c2h/1` | direct channel, client to home | direct |
+| `pamp/channel/h2c/1` | direct channel, home to client | direct |
+| `pamp/onion/1` | onion layer key | onion |
+| `pamp/ble/hint/1` | BLE advertisement hint | ble |
+| `pamp/room/1` | keys exported from a room | rooms, groups |
+| `pamp/room/kem/1` | hybrid KEM combiner, MLS interop profile | rooms |
+| `pamp/tree/1` | epoch tree path secret | groups |
+| `pamp/tree/kem/1` | node ML-KEM seed | groups |
+| `pamp/tree/x448/1` | node X448 key | groups |
+| `pamp/treehash/1` | epoch tree node hash | groups |
+| `pamp/tree/root/1` | epoch tree root binding | groups |
+| `pamp/epoch/1` | epoch secret | groups |
+| `pamp/epoch/aead/1` | room application AEAD key | groups |
+| `pamp/epoch/mac/1` | room MAC key | groups |
+| `pamp/epoch/member/1` | room membership key | groups |
+| `pamp/epoch/exporter/1` | room exporter secret | groups |
+| `pamp/sync-mailbox/1` | sync mailbox token | devices |
+| `pamp/search-index/1` | local search index key | devices |
+| `pamp/custody/shards/1` | commitment to a shard set | threshold |
+| `pamp/custody/custodians/1` | commitment to a custodian set | threshold |
+| `pamp/franking/1` | abuse-report franking key | content |
+| `pamp/call/1` | call key exported from a room | calls |
+| `pamp/call/send/1` | per-sender call send key | calls |
+| `pamp/call-media/1` | blind media token | calls |
 
-The room label keys the epoch tree of the groups document and, in the
-MLS interop profile, the MLS {{RFC9420}} exporter and its extensions
-{{RFC9750}}. The call label keys native media frames and, in the SFrame
+The room label keys any key exported from a room: the exporter of the
+epoch tree in the groups document and, in the MLS interop profile, the
+MLS {{RFC9420}} exporter. The call label keys native media frames and, in the SFrame
 interop profile, the SFrame {{RFC9605}} key material. Every exported key in this
 table follows the TLS 1.3 exporter discipline {{RFC9846}}: one
 HKDF-Expand from a labelled key, with the label and the purpose in the
@@ -462,7 +490,7 @@ nonce is not in the cache. An envelope is rejected if its counter is
 below the window, its key was already consumed, or its nonce was seen.
 A counter below the window is not rejected merely for being out of
 order: the skipped-key window exists to accept messages that arrive out
-of order (Section 7.4). REPL-1.
+of order (see Skipped keys). REPL-1.
 
 # Pairing
 
@@ -523,8 +551,10 @@ pairing mailbox cannot be, because the new device knows no account yet.
    bundle does not open, it aborts and shows an error.
 7. Both devices run the key schedule with the PSK and the intro KEM
    secret. The first message is already post-quantum secure.
-8. The new device is added to the roster by the existing device's root
-   key, with a 30-day lease.
+8. The new device is added to the roster with a 30-day lease, by a
+   roster update signed either by the root key, derived from the
+   recovery phrase for that one signature and then erased, or by the
+   existing device under the signer rules of the devices document.
 9. The PSK is consumed and never used again. The existing device deletes
    the pairing mailbox.
 
@@ -617,17 +647,17 @@ they are fixed by this document.
 
 This section follows {{RFC7942}}.
 
-The reference implementation is the `pamp` crate 0.4.3 (0.4.2 is the
-published release). It implements the
+The reference implementation is the `pamp` crate 0.4.3. It implements
+the
 wire types in this document, the hybrid root and device keys, the X448 plus
 ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
 phrase encoding and derivation, the backup container, and the sealed body
 with its random nonce and per-message MAC. The client advances its chain,
 keeps a 64-counter skipped-key window, rejects a replay by counter and
 nonce, and mixes a rekey secret when healing is requested. The automatic healing
-triggers of Section 8 are not yet in the code, and every property that
-depends on them remains "target". The `stillpost-client` crate (0.5.3,
-0.5.2 published) is the first consumer.
+triggers of the Ratchet section are not yet in the code, and every property that
+depends on them remains "target". The `stillpost-client` crate
+(0.5.3) is the first consumer.
 
 --- back
 
@@ -650,4 +680,6 @@ depends on them remains "target". The `stillpost-client` crate (0.5.3,
 
 The normative schema is `cddl/crypto.cddl`, `cddl/identity.cddl` and
 `cddl/session.cddl` in the `pamp-spec` repository. The types in this
-document are the human-readable form; the CDDL {{RFC8610}} wins on any disagreement.
+document are also given in CDDL {{RFC8610}} in those modules. On any
+disagreement between a module and this document, this document is
+authoritative and the module is a defect.

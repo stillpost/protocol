@@ -25,6 +25,23 @@ informative:
   RFC6973:
   RFC7942:
   RFC8610:
+  RFC9106:
+  BIP39:
+    title: "Mnemonic code for generating deterministic keys"
+    author:
+      - name: Marek Palatinus
+      - name: Pavol Rusnak
+      - name: Aaron Voisine
+      - name: Sean Bowe
+    date: 2013-09
+    seriesinfo:
+      "Bitcoin Improvement Proposal": "39"
+  STILLPOST-1.1:
+    title: "Stillpost Protocol 1.1"
+    target: https://stillpost.dev/spec/v1.1/
+    author:
+      - name: Rajdeep Malakar
+    date: 2026-12
 --- abstract
 
 This document defines device management, backup and migration in the
@@ -32,7 +49,8 @@ Private Asynchronous Messaging Protocol (PAMP). It covers the lease, the
 two revocation flavours, the sync blob under its rotating key, the
 recovery phrase as the root of trust, the backup container and the
 one-way migration from the Stillpost Protocol 1.x line with its signed
-succession statement. It carries DEV-1, DEV-2, DEV-3 and SYNC-1.
+succession statement, and local encrypted search. It carries DEV-1,
+DEV-2, DEV-3, SYNC-1 and SEARCH-1.
 
 --- middle
 
@@ -69,8 +87,11 @@ loses the phrase and every device loses the account.
 
 ## Joining
 
-A new device joins by pairing, as defined in the core document. The
-existing device's root key signs a roster entry with a 30-day lease. The
+A new device joins by pairing, as defined in the core document. Its
+roster entry, with a 30-day lease, is signed either by the root key,
+derived from the recovery phrase for that one signature and then
+erased, or by a current device under the signer rules below. Neither
+path leaves the root key on a device (DEV-2). The
 new device receives no history by default; the user may choose none, the
 last 30 days, or everything at pairing time. History never travels
 through a stored relay blob.
@@ -123,17 +144,17 @@ key: a device never holds the root key (DEV-2), so a root-derived key
 would make the sync blob unreadable by every device.
 
 ~~~
-sync-key = HKDF-Expand(sync-secret, "pamp/sync/1", 32)
+sync-key = HKDF-Expand(HKDF-Extract("", sync-secret), "pamp/sync/1", 32)
 ~~~
 
 `sync-secret` is 32 random bytes generated at account setup and shared
 with every new device at pairing. It is stored in the account state, not
 in the root. It rotates when a device is removed: the rotating device
-picks a new secret, re-encrypts the blob and publishes a
-`sync-key-rotation` record signed by a current roster device, which names
-the new secret to every remaining device through its own sealed session.
-A removed device keeps the old secret and cannot read the new blob even
-if it still holds an old copy (SYNC-1).
+picks a new secret, re-encrypts the blob and sends the new secret to
+every remaining device in a `sync-key-rotation` record, signed by a
+current roster device and sealed to each remaining device's KEM key. A
+removed device keeps only the old secret, so it can read old copies of
+the blob but not the new one (SYNC-1).
 
 ## Storage
 
@@ -144,6 +165,10 @@ mailbox token:
 sync-token = SHA-512("pamp/sync-mailbox/1" || account_id || home_id
                      || epoch)[0:32]
 ~~~
+
+`home_id` and `epoch` are as in the mailbox token of the relay
+document; the sync token is that construction with the account as its
+own peer and its own label.
 
 It is fetched on device startup and on manual sync. A device that cannot
 reach either home uses its last cached copy and marks the sync state
@@ -176,12 +201,14 @@ backup-container = {
 }
 ~~~
 
-The key is the 32-byte output of Argon2id over the 24-word phrase (UTF-8,
-NFKD) and the salt, with m = 64 MiB, t = 3, p = 1. These parameters are
-part of edition 0 and MUST NOT change within it. The payload is
-deterministic CBOR {{RFC8949}}. A backup is portable: it can be stored on paper, on
-a stick, or in a cloud the user trusts. A backup is useless without the
-phrase, and the phrase alone does not need a backup.
+The key is the 32-byte output of Argon2id {{RFC9106}} over the 24-word
+phrase (UTF-8, NFKD) and the salt, with m = 64 MiB, t = 3, p = 1. These
+parameters are part of the first edition (PAMP 1.0) and MUST NOT
+change within it. The payload is deterministic CBOR {{RFC8949}}. A
+backup is portable: it can be stored on paper, on a stick, or in a
+cloud the user trusts. A backup is useless without the phrase. The
+phrase without a backup restores the account's identity and keys, but
+not its contacts and conversations.
 
 ## Restore
 
@@ -192,11 +219,12 @@ if the loss was a theft.
 
 # Recovery phrase
 
-The recovery phrase is 24 words from the fixed BIP-39 English list,
-encoding 256 bits of entropy with an 8-bit checksum. It derives the 153
-byte root seed through Argon2id and the label `pamp/root-derive/1`, with
-m = 64 MiB, t = 3, p = 1 and the label as the salt. Those parameters are
-part of edition 0. The phrase is never stored on a device. A client
+The recovery phrase is 24 words from the fixed BIP-39 {{BIP39}} English
+list, encoding 256 bits of entropy with an 8-bit checksum. It derives
+the 153-byte root seed (a 57-byte Ed448 seed, a 32-byte ML-DSA-87 seed
+and a 64-byte ML-KEM-1024 seed) through Argon2id {{RFC9106}} and the
+label `pamp/root-derive/1`, with m = 64 MiB, t = 3, p = 1 and the label
+as the salt. Those parameters are part of the first edition. The phrase is never stored on a device. A client
 shows it once at setup, asks the user to write it down, and never shows
 it again unless the user explicitly requests it.
 
@@ -206,9 +234,11 @@ keychain or password manager on the user's behalf.
 
 # Migration from 1.x
 
-Migration from the Stillpost Protocol 1.x line is one-way and
-deliberate. A 1.x backup container imports into a PAMP client. Keys are
-re-derived under the new domain labels. A signed succession statement is
+Migration from the Stillpost Protocol 1.x line {{STILLPOST-1.1}} is
+one-way and deliberate. A 1.x backup container imports into a PAMP
+client. No 1.x key is reused: the PAMP account has its own root and
+keys, and its only link to the old account is the succession statement.
+A signed succession statement is
 published: it names the old account root and the new one, and it travels
 over 1.x as an ordinary message so old contacts can see where the account
 went.
@@ -219,13 +249,15 @@ went.
 succession-statement = {
   1 => account-id,            ; old account identifier (48 bytes)
   2 => account-id,            ; new account identifier (48 bytes)
-  3 => hybrid-sig,            ; signed by the old root
+  3 => bstr,                  ; signature by the old 1.x root key
   4 => unix-seconds,          ; issued at
 }
 ~~~
 
-The statement is signed by the old root key, so a 1.x client can verify
-it with the old account's public key. It is published on the 1.x relay
+Field 3 is a signature by the old 1.x root key, in the 1.x signature
+algorithm, over the deterministic CBOR encoding of the map without
+field 3. A 1.x client can therefore verify it with the old account's
+public key and needs no PAMP algorithm. It is published on the 1.x relay
 as a normal message to each contact, and it is also published in the
 PAMP locator log as a migration record.
 
@@ -244,11 +276,14 @@ query is a local computation. This is deliberate: a searchable index on
 a server would be a metadata channel that no shaping profile can close,
 so the protocol does not create one.
 
-The index format is normative CDDL {{RFC8610}} (`cddl/search.cddl` in the
-`pamp-spec` repository) so that a backup restore can rebuild or carry
-an index deterministically:
+The index format is CDDL {{RFC8610}} (`cddl/search.cddl` in the
+`pamp-spec` repository) so that a device can rebuild its own index
+deterministically, for example after an update:
 
-- The index key is `HKDF {{RFC5869}}(device-key, "pamp/search-index/1")`. Each
+- The index key is `HKDF-Expand(HKDF-Extract("", vault-key),
+  "pamp/search-index/1", 32)`, with HKDF as in {{RFC5869}}, where
+  `vault-key` is the device's local storage key, which never leaves
+  the device. Each
   conversation gets a subkey derived from the index key and the
   conversation identifier.
 - A token is the UTF-8 text normalised with NFKC and lowercased, then
@@ -279,7 +314,7 @@ the cryptography.
 This section follows {{RFC3552}}.
 
 **The recovery phrase is a single point of failure.** It is also the only
-way back from a lost device. Clients must explain this and must not store
+way back from a lost device. Clients MUST explain this and MUST NOT store
 the phrase.
 
 **A stolen unlocked device is lost.** No protocol fixes that. The
@@ -289,7 +324,8 @@ recover what the thief already read.
 **Backup containers are valuable.** A backup container holds the whole
 account. It must be stored where the phrase is stored, or where the user
 accepts the risk. A backup without the phrase is useless; a phrase
-without a backup leaves the user starting over.
+without a backup keeps the identity but loses the contacts and
+conversations.
 
 **Migration is one-way.** A user who migrates cannot un-migrate. The
 succession statement is permanent and is published to every contact. The
@@ -309,8 +345,9 @@ sealed under a key derived from the phrase.
 
 # IANA considerations
 
-This document asks for the backup container format and the succession
-statement to be documented in the PAMP registry.
+This document requires no IANA actions. The backup container and the
+succession statement are defined here and in the CDDL of this document
+set.
 
 # Implementation status
 
@@ -321,8 +358,10 @@ container, and the roster, revocation and succession types. The
 `stillpost-client` crate implements setup, join and recover, and asserts
 that the root seed is not written to the device store. Leases, renewal,
 sync blobs, the sync-key rotation record and remote wipe are not
-implemented. The root-is-absent invariant is tested; the other properties
-in this document remain "target".
+implemented. The client asserts that the root seed is never written to
+its store, which is one part of the DEV-2 invariant; the artifact the
+properties document names for DEV-2 does not exist yet, so every
+property in this document remains "target".
 
 --- back
 

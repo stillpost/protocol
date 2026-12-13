@@ -104,16 +104,22 @@ A bearer reports its capabilities as:
 
 ~~~
 bearer-capabilities = {
-  1 => uint,                 ; max frame size
+  1 => uint,                 ; max frame size in bytes, 0 = no limit
   2 => bool,                 ; supports resume
   3 => bool,                 ; supports push wake-up
-  4 => uint,                 ; rekey cadence (messages)
-  5 => uint,                 ; shaping budget (bytes per minute)
+  4 => uint,                 ; rekey cadence: messages between rekeys
+  5 => uint,                 ; shaping level: 0 off, 1 minimal,
+                             ;   2 reduced, 3 full
+  ? 6 => uint,               ; rekey cadence: most days between rekeys
 }
 ~~~
 
-A sender that exceeds the frame size fragments the envelope according to
-the bearer's profile. A bearer that does not support resume requires the
+A rekey happens after field 4 messages or field 6 days, whichever comes
+first. The shaping level selects how much of the shaping profile a
+bearer applies: full is every rule of the shaping document, reduced
+keeps size classes and drops cover traffic, minimal keeps size classes
+only, off applies none. A sender that exceeds the frame size fragments
+the envelope according to the bearer's profile. A bearer that does not support resume requires the
 sender to restart the deposit.
 
 ## Errors
@@ -142,6 +148,9 @@ relay-op = &(
   push-subscribe: 11,
 )
 ~~~
+
+The onion document adds a twelfth operation, `onion-forward: 12`, for
+relays that forward onion layers.
 
 ## deposit
 
@@ -209,7 +218,7 @@ cannot produce one.
 A home treats an envelope as a duplicate when the whole envelope body is
 byte-identical to an envelope it already holds under the same token. It
 then returns the original sequence number without storing a second copy
-(REPL-1, see Section 8).
+(REPL-1; replay rejection itself is defined in the core document).
 
 ## fetch
 
@@ -593,8 +602,7 @@ the shared wire types.
 # Appendix A. CDDL module
 
 The normative schema is `cddl/relay.cddl` in the `pamp-spec` repository.
-The types in this document are the human-readable form; the CDDL wins on
-any disagreement.
+On any disagreement between the module and this document, this document is authoritative and the module is a defect.
 
 # Appendix B. Constants
 

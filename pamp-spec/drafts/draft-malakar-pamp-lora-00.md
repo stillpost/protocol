@@ -1,5 +1,5 @@
 ---
-title: "PAMP over LoRa"
+title: "Private Asynchronous Messaging Protocol (PAMP) over LoRa"
 abbrev: "PAMP LoRa"
 docname: draft-malakar-pamp-lora-00
 category: info
@@ -30,24 +30,28 @@ informative:
     seriesinfo:
       FIPS: "203"
   RFC7748:
+  LORAWAN-RP:
+    title: "RP002-1.0.4 LoRaWAN Regional Parameters"
+    author:
+      - org: LoRa Alliance
+    date: 2022-09
 --- abstract
 
 This document defines the LoRa binding of the Private Asynchronous
 Messaging Protocol (PAMP). LoRa is the long-range, low-bandwidth bearer:
 it reaches kilometres on milliwatts, at the cost of bytes and duty cycle.
-It carries envelopes of 51 to 222 usable bytes, rekeys every 4 messages
-and shapes traffic minimally. It carries no first contact: a session must
-exist before a LoRa link is useful. This is a stated limit, not a bug.
+It carries envelopes in frames of 51 to 222 bytes, rekeys every 4
+messages and shapes traffic at the minimal level. It carries no first
+contact: a session must exist before a LoRa link is useful.
 
 --- middle
 
 # Introduction
 
-LoRa reaches where nothing else does: a field, a valley, a ship at sea.
-It does so at 50 bytes per packet and a duty cycle measured in
-percent. PAMP does not pretend otherwise. It puts LoRa last in the
-bearer list, gives it the smallest envelopes and the sparsest rekey, and
-refuses to carry a first contact over it, because an ML-KEM-1024 {{FIPS203}}
+LoRa reaches places the other bearers do not: a field, a valley, a ship
+at sea. It does so at 51 to 222 bytes per packet and a duty cycle
+measured in percent. PAMP puts LoRa last in the bearer list, gives it
+the smallest frames and the most frequent rekey, and refuses to carry a first contact over it, because an ML-KEM-1024 {{FIPS203}}
 ciphertext is 1568 bytes and a single introduction would consume dozens
 of packets and most of a duty cycle.
 
@@ -63,16 +67,20 @@ attachments. The envelope itself is deterministic CBOR {{RFC8949}}, carried in t
 
 | Term | Meaning |
 |---|---|
-| Usable bytes | The bytes available for an envelope after LoRa overhead. |
+| Frame | The bytes of one LoRa packet available to a fragment. |
 | Duty cycle | The fraction of time a transmitter may occupy the channel. |
 | Fragment | A piece of an envelope carried in one LoRa packet. |
 
 # Frame and fragmentation
 
-The usable frame size is 51 to 222 bytes depending on the spreading
-factor and the region. A client MUST fragment every envelope into pieces
-no larger than the negotiated usable size for the link. Each fragment
-carries a small header:
+This binding runs over raw LoRa between two radios; it does not use a
+LoRaWAN network server. The frame size is a per-link constant taken
+from the maximum application payload of the region and data rate in the
+LoRaWAN regional parameters {{LORAWAN-RP}}: 51 bytes at the slowest
+data rates up to 222 bytes at the fastest. Both ends of a link are
+configured with the same frame size; nothing is negotiated. A client
+MUST fragment every envelope into encoded fragments no larger than the
+frame. Each fragment is:
 
 ~~~
 fragment = {
@@ -83,8 +91,15 @@ fragment = {
 }
 ~~~
 
-The receiver reassembles by set id and sequence number and rejects the
-envelope if any fragment is missing or duplicated. A link-layer CRC, if
+The fragment map costs about 28 bytes, so a fragment carries about 23
+envelope bytes in a 51-byte frame and about 194 in a 222-byte frame.
+The receiver reassembles by set id and sequence number. Radios
+retransmit, so the receiver keeps the first copy of each fragment and
+discards repeats; it drops the envelope if any fragment is still
+missing when the retry window closes. This revision does not
+erasure-code LoRa fragments; the erasure coding of the performance
+document (PERF-4) is a target that a later revision of this binding
+adopts. A link-layer CRC, if
 the radio provides one, catches corruption; the protocol does not add a
 second CRC inside the sealed envelope, because the AEAD already
 authenticates the plaintext and a CRC over ciphertext adds nothing.
@@ -98,10 +113,10 @@ sender asked for one.
 A LoRa transmitter may occupy the channel for only a fraction of time,
 defined by the region: 1% in most of Europe, 10% in some sub-bands, and
 similar limits elsewhere. A client MUST track its own airtime and MUST
-NOT transmit when it would exceed the limit. The protocol does not enforce
-the limit; the radio firmware does, and the protocol must not fight it.
+NOT transmit when it would exceed the limit. Radio firmware may enforce
+the limit as well; a client does not rely on it.
 
-The shaping budget on LoRa is minimal: a client sends when it has
+The shaping level on LoRa is minimal: a client sends when it has
 airtime and a message, and does not batch beyond what the duty cycle
 already imposes.
 
@@ -110,7 +125,8 @@ already imposes.
 There is no discovery over LoRa. A device learns its peer's LoRa address
 out of band, by pairing over a richer bearer or by an envelope file. The
 address is stored in the session state and is not rotated by the
-protocol.
+protocol. A long-lived address on a broadcast medium is a linkable
+identifier; see the privacy considerations.
 
 # No first contact
 
@@ -122,12 +138,20 @@ attempt it.
 
 A session must exist before a LoRa link is useful. The session is
 established over HTTPS, an envelope file or BLE, and then LoRa takes over
-for short messages. This is a stated limit and the user is told so.
+for short messages. The user is told this before relying on a LoRa
+link.
+
+The same arithmetic makes rekeying the costly part of a LoRa link: a
+rekey carries a hybrid KEM ciphertext of about 1.6 KiB, which is about 9
+fragments at 222 bytes and about 70 at 51 bytes. The cadence of 4
+messages is a security choice for a broadcast medium, and its airtime
+cost is stated here rather than hidden.
 
 # Shaping
 
-Shaping is minimal. The size class still applies, but the 51-to-222-byte
-cap means most envelopes are one or two fragments. The time class is not
+Shaping is at the minimal level. The size class still applies: a class
+0 envelope (256 bytes) is 2 fragments at 222 bytes and about 12 at 51
+bytes, and a class 1 envelope (1 KiB) is 6 and about 45. The time class is not
 applied: LoRa's duty cycle is the time shaper, and adding another would
 only delay messages without hiding anything.
 
@@ -138,21 +162,26 @@ travel only on richer bearers.
 
 ~~~
 bearer-capabilities = {
-  1 => uint,                 ; max frame size: 51 to 222 bytes
-  2 => bool,                 ; supports resume: false
-  3 => bool,                 ; supports push wake-up: false
-  4 => uint,                 ; rekey cadence: 4 messages or 30 days
-  5 => uint,                 ; shaping budget: minimal
+  1 => uint,                 ; max frame: the link's, 51 to 222
+  2 => false,                ; supports resume
+  3 => false,                ; supports push wake-up
+  4 => 4,                    ; rekey cadence: 4 messages
+  5 => 1,                    ; shaping level: minimal
+  6 => 30,                   ; or 30 days
 }
 ~~~
 
 There is no resume: a fragment set is atomic. There is no push: the
-recipient polls the channel or is told by the carrier.
+recipient polls the channel or is told by the carrier. The day limit is
+longer than on other bearers because a LoRa link may carry a message a
+week and a rekey costs dozens of packets; the message cadence still
+bounds how much any one key protects.
 
 # Properties carried by this document
 
-The LoRa binding carries no property of its own; it inherits CONF-1, FS-1
-and AUTH-1 from the core document.
+The LoRa binding carries no property of its own. It inherits CONF-1,
+FS-1 and AUTH-1, which the properties document defines and the core
+document carries, at target status.
 
 # Security considerations
 
@@ -165,22 +194,25 @@ Shaping does not help much on LoRa; the defence is the seal.
 
 **LoRa addresses are long-lived.** Because there is no discovery, an
 address stored in a session stays there. A user who changes devices
-without re-pairing keeps the old address. This is a usability limit, not
-a security one.
+without re-pairing keeps the old address.
 
 # Privacy considerations
 
 This section follows {{RFC6973}}.
 
-**Minimisation.** A LoRa packet carries a fragment of a sealed envelope.
-No sender, no recipient, no content. The fragment header carries a
-sequence number and a total count, which is metadata about the message
-size but not about its content.
+**What a listener learns.** A LoRa packet carries a fragment of a
+sealed envelope and no content. A listener in range learns the link
+addresses, which are long-lived and therefore link every packet of a
+device over time; the fragment-set id, which ties the fragments of one
+envelope together; and the sequence number and total count, which give
+the envelope's size class. It learns timing. It does not learn the
+account behind an address unless it learns that elsewhere.
 
 # IANA considerations
 
-This document asks for the LoRa parameters above to be documented in the
-PAMP registry. No new registry is requested.
+The architecture document lists "LoRa" in the PAMP Bearer Identifiers
+registry it creates; this document defines that entry. It requests no
+other IANA action.
 
 # Implementation status
 
@@ -198,7 +230,7 @@ implement.
 
 | Constant | Value |
 |---|---|
-| Usable frame size | 51 to 222 bytes |
+| Frame size | 51 to 222 bytes, per region and data rate |
 | Rekey cadence | 4 messages or 30 days |
 | Typing indicators | not sent |
 | Read state | not sent |

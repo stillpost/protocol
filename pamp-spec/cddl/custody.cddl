@@ -4,13 +4,14 @@
 root-custody = {
   1: uint,                   ; t
   2: uint,                   ; n
-  3: bytes .size 64,         ; commitment to the shard set, domain pamp/custody/1
+  3: bytes .size 64,         ; commitment to the shard set, domain pamp/custody/shards/1
   4: bytes .size 64,         ; root key commitment
 }
 
 home-custody = {
   1: uint,                   ; t
   2: uint,                   ; n
-  3: bytes .size 64,         ; commitment to the custodian set, domain pamp/custody/1
+  3: bytes .size 64,         ; commitment to the custodian set, domain pamp/custody/custodians/1
   4: bytes .size 64,         ; home key commitment
+  5: bool,                   ; key kept assembled continuously (self-declared)
 }

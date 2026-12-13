@@ -205,8 +205,9 @@ This section is the definition that the rest of the document assumes.
 mailbox token and a delivery capability, and any bearer that can carry an
 envelope may carry it. The same account is reachable over HTTPS, a file
 handed over on removable media, Bluetooth LE in a room with no internet,
-and a LoRa link at 50 bytes per packet. Section 5 defines the bearer
-interface; Section 5.3 lists the four normative bindings.
+and a LoRa link at 51 bytes per packet. The section on the bearer
+abstraction defines the bearer interface and lists the normative
+bindings.
 
 **Asynchrony of trust.** No service holds an account. Identity is a key
 pair, not a registration. A relay stores ciphertext under a token it
@@ -257,8 +258,8 @@ times at which envelopes arrive. They do not learn which tokens belong to
 one account unless the client links them by timing, which the shaping
 profile bounds. A log operator that colludes with a home can hide a record
 from one client; the witness co-signing and the gossip rule in the key
-transparency document are the defence, and Section 9 states the exact
-limit.
+transparency section of the locator document are the defence, and its
+split-view section states the exact limit.
 
 # The hostile middle
 
@@ -338,8 +339,9 @@ many tokens and rotate them; blocking a token does not reveal an account.
 
 The roster is a signed, ordered list of devices. Each entry holds a device
 public key, a lease start and end, a role and a status. The roster is
-signed by the root key for a new device and by a current device for a
-renewal. A device that is offline past its lease end loses authority: homes
+signed by the root key, derived from the recovery phrase for that one
+signature and then erased, or by a current device under the devices
+document's signer rules. A device that is offline past its lease end loses authority: homes
 refuse its envelopes and rooms remove it. The default lease is 30 days and
 the user may change it.
 
@@ -409,17 +411,19 @@ sees only a queue of frames of bounded size.
 
 Four bindings are normative in PAMP 1.0:
 
-| Binding | Frame size | Rekey cadence | Shaping budget | First contact |
+| Binding | Frame size | Rekey cadence | Shaping level | First contact |
 |---|---|---|---|---|
-| HTTPS | up to 1 MiB (size class 6) | 32 rounds | on | yes |
-| Envelope file | unbounded | 32 rounds | on | yes, by file |
-| Bluetooth LE | 182 bytes usable | 8 rounds | reduced | yes, in person |
-| LoRa | 51 to 222 bytes | 4 rounds | minimal | no (pairing only) |
+| HTTPS | up to 1 MiB (size class 6) | 32 messages or 7 days | full | yes |
+| Envelope file | unbounded | 32 messages or 7 days | full | yes, by file |
+| Bluetooth LE | 182 bytes | 8 messages or 7 days | reduced | yes, in person |
+| LoRa | 51 to 222 bytes, by region | 4 messages or 30 days | minimal | no (pairing only) |
+
+The direct channel of the direct document is a transport for the HTTPS
+binding's operation bodies, with the same parameters.
 
 LoRa carries no first contact: an ML-KEM-1024 ciphertext is 1568 bytes and
 a single introduction would consume dozens of packets and most of a duty
-cycle. A session must exist before a LoRa link is useful. This is a stated
-limit, not a bug.
+cycle. A session must exist before a LoRa link is useful.
 
 # Message flow
 
@@ -708,9 +712,11 @@ initial contents defined by the companion documents:
 
 1. **PAMP Algorithm Identifiers**: hybrid KEM, signature, AEAD and hash
    identifiers, with a "Private Use" range.
-2. **PAMP Content Types**: text, attachment, reaction, reply, edit, poll,
-   view-once, thread, sticker, receipt, typing, read state, room control.
-3. **PAMP Bearer Identifiers**: HTTPS, envelope-file, BLE, LoRa.
+2. **PAMP Content Types**: the content types of the content document,
+   with call control, channel post, key transparency head and
+   sender-epoch key from the calls, rooms and locator documents.
+3. **PAMP Bearer Identifiers**: HTTPS, direct channel, envelope-file,
+   BLE, LoRa.
 4. **PAMP Envelope Versions**.
 5. **PAMP Key Transparency Log Modes**.
 
@@ -719,19 +725,21 @@ It also requests:
 - a URI scheme `pamp:` for contact tokens, pairing codes and locator
   hints;
 - an ALPN identifier `pamp/1` for the HTTPS binding;
-- a media type `application/pamp-envelope` for the envelope-file binding;
-- a private-use MLS ciphersuite code point in the MLS registry, for the
-  MLS interop profile described in the rooms document.
+- a media type `application/vnd.pamp.envelope` for the envelope-file
+  binding, in the vendor tree.
+
+It requests no MLS code point: the MLS interop profile of the rooms
+document uses a private-use value, which IANA does not assign.
 
 # Implementation status
 
 This section follows {{RFC7942}}.
 
-Three artifacts exist. `pamp` 0.4.3 (0.4.2 published) implements the
+Three artifacts exist. `pamp` 0.4.3 implements the
 wire types, hybrid root and device keys, the hybrid KEM, the key
 schedule, the recovery phrase, the backup container, the per-message
 MAC, BLE and LoRa fragmentation and the signed-ack input.
-`stillpost-client` 0.5.3 (0.5.2 published) is a PAMP-only client
+`stillpost-client` 0.5.3 is a PAMP-only client
 library with setup, join, recover, a local store, 1:1 sealing, a
 skipped-key window, a replay check, an HTTPS transport and signed-ack
 verification. `pamp-relay` 0.2.0 is a Rust relay that serves six of the

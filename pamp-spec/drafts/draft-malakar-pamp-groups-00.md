@@ -18,8 +18,10 @@ author:
     organization: Stillpost
     email: "raj@stillpost.dev"
 normative:
+  RFC5869:
   RFC8949:
 informative:
+  I-D.ietf-mls-pq-ciphersuites:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -48,9 +50,8 @@ the leaves of a padded binary tree whose every node holds a hybrid
 post-quantum key pair; a commit rotates a member's path with a ladder
 of hashed secrets, delivers it with one hybrid KEM wrap per level, and
 derives the epoch secret at the root. Commits authenticate under the
-room's chosen profile (a composite signature, a deniable epoch MAC, or
-bounded sender-epoch keys), and the delivery service stores the tree as
-opaque, shaped blobs. MLS remains as an interop profile with
+room's profile (a composite signature, or a deniable epoch MAC), and the
+delivery service stores the tree as opaque, shaped blobs. MLS remains as an interop profile with
 a mapping and a bridge: deployed MLS clients can join a bridged room
 and get MLS semantics, which is less than PAMP semantics. The native
 tree is normative; MLS is not the foundation.
@@ -60,20 +61,22 @@ tree is normative; MLS is not the foundation.
 # Introduction
 
 The rooms document defines what a room is, its two protection profiles
-and its channels. It frames the machinery as a profile of MLS. This
-document defines the machinery natively.
+(signed, and MAC-only with a collective and a bounded mode) and its
+channels, and defers the group machinery to this document.
 
 Three things were inherited with MLS that PAMP pays for:
 
 1. **HPKE-shaped path updates.** Stock TreeKEM wraps path secrets with
-   classical Diffie-Hellman HPKE. A post-quantum MLS is a draft with
-   suites that give PQ confidentiality or PQ signatures, not both, and
-   none at the level this protocol requires.
+   classical Diffie-Hellman HPKE. Post-quantum MLS suites are still
+   being specified {{I-D.ietf-mls-pq-ciphersuites}}, and this protocol
+   does not want its group security to depend on which suite a room
+   selects.
 2. **Signature-shaped commits.** MLS commits are signed, so the
    MAC-only deniable room profile reads as a fight against the commit
    machinery rather than a first-class mode.
-3. **A ciphersuite compromise.** The rooms document had to register a
-   private-use suite to be as strong as the rest of the protocol.
+3. **A ciphersuite choice.** An MLS profile as strong as the rest of
+   the protocol needs a private-use suite, which deployed MLS clients
+   do not implement.
 
 The epoch tree keeps the logarithmic update structure, the most
 analyzed part of MLS, and defines the rest natively:
@@ -83,16 +86,17 @@ analyzed part of MLS, and defines the rest natively:
   so a path update is post-quantum by construction, not by suite
   selection;
 - commits authenticate under the room's profile: a composite signature
-  (Ed448 {{RFC8032}} plus ML-DSA-87 {{FIPS204}}), a deniable epoch MAC,
-  or bounded sender-epoch keys, the three profiles of the rooms
-  document, each native to the commit;
+  (Ed448 {{RFC8032}} plus ML-DSA-87 {{FIPS204}}) in the signed profile,
+  or a deniable epoch MAC in the MAC-only profile, each native to the
+  commit;
 - the tree the delivery service stores is opaque, encrypted and padded
   to the room's size bucket, so group state has a shape and the shape
   is the message shape.
 
 The research risk stated in the rooms document carries over: the
 MAC-only profile lets any member forge a commit any member could
-honestly have proposed, and the bounded profile bounds exactly that.
+honestly have proposed. The bounded mode bounds message forgery, not
+commit forgery.
 No row here is claimed proved; every property is target status.
 
 ## Requirements language
@@ -130,15 +134,18 @@ secret, never chosen directly, so that one decapsulation is enough to
 climb a whole path:
 
 ~~~
-path-secret[v] = HKDF-SHA-512(
-    ikm  = path-secret[child(v)],
-    salt = room-id || epoch,
-    info = "pamp/tree/1" || node-index(v))
+path-secret[v] = HKDF-Expand(
+    HKDF-Extract(room-id || epoch, path-secret[child(v)]),
+    "pamp/tree/1" || node-index(v), 64)
 node-keypair[v] = DeriveKeypair(path-secret[v])
 ~~~
 
-`DeriveKeypair` expands the secret into the ML-KEM seed pair and the
-X448 seed of the core document's hybrid KEM. The leaf's own secret is
+`DeriveKeypair(s)` returns the hybrid KEM key pair of the core
+document: the ML-KEM-1024 key pair is generated deterministically from
+the 64-byte seed `HKDF-Expand(s, "pamp/tree/kem/1", 64)` (the `d || z`
+seed of {{FIPS203}}), and the X448 private key is
+`HKDF-Expand(s, "pamp/tree/x448/1", 56)`. HKDF is {{RFC5869}} with
+SHA-512 throughout. The leaf's own secret is
 random at member add; every secret above it is a ladder step.
 
 ## Tree hash
@@ -150,7 +157,7 @@ the root hash chains the roster version and the epoch:
 node-hash[v] = SHA-512("pamp/treehash/1" || node-index(v)
                       || node-public[v]
                       || node-hash[l] || node-hash[r])
-root-binding  = SHA-512("pamp/treehash/1" || room-id || epoch
+root-binding  = SHA-512("pamp/tree/root/1" || room-id || epoch
                         || roster-version || node-hash[root])
 ~~~
 
@@ -169,7 +176,7 @@ tree-commit = {
   3: uint,          ; roster version this commit is made against
   4: bstr,          ; root binding after the update
   5: [+ tree-wrap],      ; path wraps, one per tree level
-  6: bstr,          ; auth: composite signature, epoch MAC, or empty
+  6: bstr,          ; auth: composite signature or epoch MAC
   7: uint,          ; sequence, the split-brain tie-break
 }
 
@@ -188,10 +195,15 @@ every node above the leaf, it wraps the new path secret to the public
 key of the sibling on its copath. Every member of that sibling's
 subtree holds the sibling's private half, so every member of that
 subtree can unwrap the one secret it needs and derive the rest of its
-own path with the ladder above. One wrap per level reaches the whole
-tree; nobody learns a secret outside its subtree; and the wraps are
-hybrid KEM ciphertexts, so the delivery is post-quantum everywhere,
-not on a chosen suite.
+own path with the ladder above. A copath node may be blank: it holds no
+key pair, after a removal or in padding. The committer then wraps to
+every node in that node's resolution, its nearest non-blank
+descendants, as MLS does. In a full tree one wrap per level reaches the
+whole tree; a tree with blank nodes needs more wraps, up to one per
+member below a blank node. Each member of a subtree receives only the
+secrets on its own path to the root, and the wraps are hybrid KEM
+ciphertexts, so the delivery is post-quantum everywhere, not on a
+chosen suite.
 
 Receivers unwrap the single wrap addressed to their copath node,
 derive their path to the root, check the root binding against the
@@ -199,8 +211,9 @@ commit, and only then accept the epoch secret.
 
 ## Cost
 
-The cost is one hybrid wrap per level. With the default KEM a wrap is
-about 1.7 KiB:
+In a full tree the cost is one hybrid wrap per level; blank nodes add
+wraps, as above. With the default KEM a wrap is about 1.7 KiB. For a
+full tree:
 
 | Members (padded) | Levels | Path wraps | Commit size |
 |---|---|---|---|
@@ -218,26 +231,27 @@ metadata and the rooms document states the choice at creation.
 The root secret of an epoch becomes one secret with named children:
 
 ~~~
-epoch-secret = HKDF-SHA-512(path-secret[root],
-                            room-id || epoch,
-                            "pamp/epoch/1")
-K_aead      = HKDF-SHA-512(epoch-secret, "pamp/epoch/aead")
-K_mac       = HKDF-SHA-512(epoch-secret, "pamp/epoch/mac")
-K_member    = HKDF-SHA-512(epoch-secret, "pamp/epoch/member")
-K_exporter  = HKDF-SHA-512(epoch-secret, "pamp/epoch/exporter")
+epoch-secret = HKDF-Expand(
+    HKDF-Extract(room-id || epoch, path-secret[root]),
+    "pamp/epoch/1", 64)
+K_aead      = HKDF-Expand(epoch-secret, "pamp/epoch/aead/1",     32)
+K_mac       = HKDF-Expand(epoch-secret, "pamp/epoch/mac/1",      32)
+K_member    = HKDF-Expand(epoch-secret, "pamp/epoch/member/1",   32)
+K_exporter  = HKDF-Expand(epoch-secret, "pamp/epoch/exporter/1", 64)
 ~~~
 
 `K_aead` seeds the room's application AEAD; `K_mac` is the group MAC
-key of the MAC-only profile; `K_member` keys the membership sync
-material of the rooms document; `K_exporter` is the only surface a
-room ever exports, and the calls document draws its media keys from
-it. Every child is domain-separated and none is ever used outside its
+key of the MAC-only profile; `K_member` keys the encrypted member list
+that the delivery service stores as an opaque blob, which is how
+membership stays hidden from it (rooms document); `K_exporter` is the
+only surface a room ever exports, under the label `pamp/room/1`, and
+the calls document draws its media keys from it under `pamp/call/1`. Every child is domain-separated and none is ever used outside its
 label.
 
 # Authentication profiles
 
-A commit carries one of the rooms document's three profiles, recorded
-at room creation:
+A room uses one of the rooms document's two profiles, recorded at room
+creation:
 
 1. **Signed.** The committer signs the deterministic CBOR {{RFC8949}}
    encoding of the commit with its composite key. Group management is
@@ -246,12 +260,12 @@ at room creation:
    Any member could have produced it, so a commit is as deniable as a
    message. The cost is the rooms document's stated cost: any member
    can forge a membership change it could honestly have proposed.
-3. **Bounded.** The commit publishes one sender-epoch key per sender
-   (content type 18 of the content document). A message's
-   authenticator can be produced only by members who could read the
-   epoch in which it was sent: authorship equals readership, the
-   bounded property ROOM-3, and post-join members cannot forge
-   history.
+   This holds in both of the profile's modes. In the bounded mode,
+   messages, not commits, are bounded: each sender publishes its own
+   sender-epoch key (content type 18) in its first message of an
+   epoch, as the rooms document specifies, so a message's authenticator
+   can be produced only by members who could read that epoch
+   (authorship equals readership, ROOM-3).
 
 The profile cannot change after creation. A room that needs another
 profile is a new room.
@@ -271,12 +285,11 @@ profile is a new room.
 # Healing
 
 A member whose device triggers the 1:1 heal-on-send cadence of the core
-document also publishes a blinded self-update for the tree: a commit
-with no membership change that rotates its own path. Group state heals
-on the same automatic schedule as pairwise state, no user action, and
-the update is blinded, so no member outside the path learns new key
-material. The property is ROOM-4 and its honest bound is the same as
-PCS-1: healing is claimed after the cadence, not after one message.
+document also publishes a self-update for the tree: a commit with no
+membership change that rotates its own path. Group state heals on the
+same automatic schedule as pairwise state, with no user action. The
+property is ROOM-4, and its bound is the same as PCS-1: healing is
+claimed after the cadence, not after one message.
 
 # Interop: the MLS profile
 
@@ -286,40 +299,43 @@ need to bridge to deployed MLS clients.
 | PAMP native | MLS 9420 | Note |
 |---|---|---|
 | Epoch | Epoch | Same meaning |
-| Commit | Commit | Same structure |
+| Commit | Commit | Same role; CBOR here, the TLS presentation language in MLS |
 | Path wraps | UpdatePath | KEM wraps in place of HPKE |
 | Node key pairs | Ratchet Tree node keys | Hybrid KEM, not DH |
 | Roster version | Credential group / tree hash | PAMP binds the roster |
 | Epoch MAC profile | (no equivalent) | The deniability gap MLS cannot bridge |
 | Sender-epoch keys | (no equivalent) | Bounded authenticity is native |
-| Private-use suite | Ciphersuite | Used only inside the bridge |
+| Private-use suite | Ciphersuite | PAMP side of the bridge only; the MLS side uses a suite the MLS clients implement |
 
 A bridge is a member of both rooms that translates commits both ways.
 The limits are stated once: MLS members of a bridged room get
 MLS semantics (signed commits, no deniability through the bridge, no
 bounded mode), and the bridge is a trusted member of both rooms whose
 compromise is a member compromise, bounded by the same profile rules
-as any member. PAMP members of a bridged room lose the MAC-only profile
-for the epochs the bridge signs, and the room's metadata says so at
-creation.
+as any member. Because MLS commits are signed, a bridged room is
+created with the signed profile; a MAC-only room cannot be bridged, and
+the room's metadata says so at creation.
 
 What the mapping buys: the analyzed logarithmic structure carries its
 analyses over for the parts the two share, and that support is claimed
 for exactly those parts and nothing else. The ROOM-1 artifact models
-the deltas: hybrid node keys, KEM path wraps, the three native commit
-profiles.
+the deltas: hybrid node keys, KEM path wraps, the two native commit
+authenticators.
 
 # Properties carried by this document
 
 | ID | Property | Status in this draft |
 |---|---|---|
-| ROOM-1 | Room security under the native tree, with the MLS-analyses credit stated exactly | target |
+| ROOM-1 | MLS room security under the PAMP profile | target |
 | ROOM-2 | No split brain under DS takeover | target |
 | ROOM-3 | Bounded authenticity: authorship equals readership | target |
-| ROOM-4 | Automatic group recovery on the 1:1 cadence | target |
-| DENY-2 | Deniable commits under the MAC-only profile, with the stated cost | target |
-| META-2 | Membership and size hidden to the tree's size bucket | target |
-| SEIZ-1 | A DS dump of the shaped tree blobs yields neither structure nor membership | target |
+| ROOM-4 | Automatic post-compromise recovery for group state | target |
+| DENY-2 | Room deniability under the MAC-only profile, with its stated cost | target |
+| META-2 | Hidden room membership (size is not hidden when a room is small) | target |
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage | target |
+
+ROOM-1 is named for the MLS profile in the properties document; its
+artifact covers the native tree and the deltas from MLS listed above.
 
 "target" means the statement exists and the artifact does not.
 
@@ -337,8 +353,8 @@ restated as strengths here. The epoch floor and the sequence tie-break
 are the rollback and split-brain defences; a commit below a member's
 floor is refused without exception.
 
-A member that unwraps a wrap addressed to another member's copath
-cannot: the wrap is a KEM ciphertext to a public key whose private half
+A member cannot unwrap a wrap addressed to a copath node outside its
+own path: the wrap is a KEM ciphertext to a public key whose private half
 only that subtree holds, and the tree hash binds the public keys the
 wrap is addressed to, so a wrap re-aimed at a forger's node fails the
 root binding check.
@@ -351,31 +367,28 @@ The delivery service stores node blobs that are opaque, encrypted and
 padded to the room's size bucket, and learns the tree shape only to the
 bucket. Commit traffic is shaped with the message traffic of the rooms
 document. What remains for the delivery service to see is commit
-frequency, and the fetch-cadence rule of the shaping document covers
-fetch rhythm; commit rhythm carries the same honest limit there.
+frequency. The fetch-cadence rule of the shaping document covers fetch
+rhythm; commit rhythm is visible to the delivery service and is not
+hidden by this revision.
 
 # IANA considerations
 
-This document requires no IANA actions. The private-use MLS
-ciphersuite of the rooms document's interop profile is registered by
-that document's considerations.
+This document requires no IANA actions. The MLS interop profile uses a
+private-use ciphersuite value (rooms document), which needs no
+assignment.
 
 # Implementation status
 
 This section follows {{RFC7942}}.
 
-No implementation exists. The epoch tree is target status: the rooms
-document's MLS profile is the substrate its drafters worked against,
-and the bridge profile of this document has no implementation either.
-The hybrid KEM, the DeriveKeypair construction and the domain-separator
-style are the existing definitions of the core document, so an
-implementation of the tree is mostly an assembly of parts the
-reference crates already carry.
+No implementation exists. The epoch tree and the bridge are target
+status. The hybrid KEM and the domain-separation style are existing
+definitions of the core document and are implemented in the `pamp`
+crate; `DeriveKeypair` is defined here.
 
 --- back
 
 # Appendix A. CDDL module
 
 The normative schema is `cddl/groups.cddl` in the `pamp-spec` directory,
-checked together with the other modules. The types in this document
-are the human-readable form; the CDDL wins on any disagreement.
+checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.

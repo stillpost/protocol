@@ -20,6 +20,15 @@ author:
 normative:
   RFC8949:
 informative:
+  TOR:
+    title: "Tor: The Second-Generation Onion Router"
+    author:
+      - name: Roger Dingledine
+      - name: Nick Mathewson
+      - name: Paul Syverson
+    date: 2004-08
+    seriesinfo:
+      "13th USENIX Security Symposium": ""
   RFC3552:
   RFC6973:
   RFC7942:
@@ -30,10 +39,10 @@ Asynchronous Messaging Protocol (PAMP). Because a deposit is one-way
 store-and-forward, the onion needs no circuits, no negotiation and no
 session state: each layer is a hybrid post-quantum KEM wrap around the
 next, each hop peels one layer and forwards, and nothing at any hop
-persists. Acknowledgements need no reply path at all; they return to the
-sender's own mailbox as ordinary asynchronous messages. Tor remains an
-optional profile: the last hop MAY be a Tor bridge, and a client MAY
-send the whole deposit inside a Tor circuit where one exists. The
+persists. There is no reply path: an onion deposit trades the home's
+signed receipt for hiding the sender's address. Tor remains an optional
+profile: the last leg MAY ride a Tor circuit, and a client MAY send the
+whole deposit inside a Tor circuit where one exists. The
 native design exists for where Tor cannot go: bearers that carry
 store-and-forward bytes, not interactive TCP.
 
@@ -48,7 +57,7 @@ It fits asynchronous messaging badly: a deposit is one way, may wait
 hours in a mailbox, and may ride a bearer with no return path at the
 moment of deposit.
 
-PAMP's asynchronity removes the problem. A deposit needs no session,
+PAMP's asynchrony removes the problem. A deposit needs no session,
 so the onion is not a circuit: it is a layered wrap around the
 envelope. The sender seals the deposit for the last hop, seals that
 for the middle hop, seals that for the first hop, and sends once. Each
@@ -73,22 +82,24 @@ transparency log.
 | Onion hop | A relay that peels one layer and forwards. |
 | Peel | Decapsulate a layer, read the next hop, forward the inner bytes. |
 | Onion capability | A delivery capability for the hop a layer enters. |
-| Onion id | A random 16-byte value binding the layers of one deposit. |
+| Hop record | A relay's statement that it forwards onions, with its channel key. |
 
 # The onion format
 
-A deposit of n layers is built outside in, and every layer map is
-deterministic CBOR {{RFC8949}}. For each hop h_i, counted
-from the first, the sender wraps what it already has:
+A deposit of n layers is built outside in, and every map is
+deterministic CBOR {{RFC8949}}. For each hop h_i, counted from the
+first, the sender wraps what it already has:
 
 ~~~
 onion-layer = {
-  1: bstr,     ; next hop address (the final layer: the recipient home)
-  2: bstr,     ; KEM ciphertext to h_i's channel key
-  3: bstr,     ; onion capability for h_i
-  4: bstr,     ; onion id, 16 bytes
-  5: uint,     ; layer index, n - i
-  6: bstr,     ; inner: the next onion-layer, or the deposit request
+  1: bstr,     ; KEM ciphertext to h_i's channel key
+  2: bstr,     ; AEAD ciphertext of onion-inner under K_i
+  3: bstr,     ; fill: random bytes to the size class
+}
+onion-inner = {
+  1: bstr,     ; onion capability for h_i
+  2: bstr,     ; next hop address (the final layer: the recipient home)
+  3: bstr,     ; the next onion-layer, or the deposit request
 }
 ~~~
 
@@ -96,90 +107,117 @@ The KEM is the protocol's hybrid, ML-KEM-1024 plus X448, to the hop's
 channel key. The layer key is:
 
 ~~~
-K_i = HKDF-SHA-512(ikm = kem(h_i),
-                  salt = onion-id || layer-index,
-                  info = "pamp/onion/1" || hop-id)
+K_i = HKDF-Expand(HKDF-Extract("", kem(h_i)),
+                  "pamp/onion/1" || hop-id, 32)
 ~~~
 
-and the inner bytes are AEAD-sealed under K_i. A hop that peels learns
-the onion id, its own layer index, the next hop address, and the
-ciphertext of the rest. It learns nothing about the deposit inside,
-the sender, or the recipient beyond the next address.
+`hop-id` is SHA-512 over the hop's canonical public key encoding, cut
+to 32 bytes. Each K_i comes from a fresh encapsulation and seals one
+message, so the AEAD nonce is zero.
+
+Only the KEM ciphertext and the sealed bytes are on the wire. No value
+repeats from one layer to the next: the KEM ciphertext, the sealed
+bytes and the fill differ at every link, so two hops, or an observer
+of two links, cannot match a layer to its parent by content. A hop
+that peels learns its capability, the next hop address and the sealed
+rest. It learns nothing about the deposit inside, the sender, or the
+recipient beyond the next address.
 
 The innermost layer wraps an ordinary deposit request exactly as the
 relay document defines it. The recipient home treats it as a deposit
 from the last hop: it checks the delivery capability, stores under the
-mailbox token, and signs the acknowledgement to the sender's mailbox
-token, as always. The home never sees the sender's network address.
+mailbox token and returns its acknowledgement to the last hop, which
+drops it. The home never sees the sender's network address.
 
 ## Sizing
 
-One layer costs its KEM ciphertexts plus framing. With the default
-suite, a layer is about 1.7 KiB before the inner bytes, and the whole
-onion is padded to one size class, the class of the outer frame:
+One layer costs its KEM ciphertexts, the capability, an address and
+framing: about 2 KiB with the default suite. The sender pads the outer
+layer to a size class of the shaping profile, and every hop restores
+that size before it forwards (see Peeling), so the onion is the same
+class on every link. The class needed for an envelope of a given class:
 
-| Hops | Overhead | Envelope class 4 fits |
-|---|---|---|
-| 1 | ~1.7 KiB | class 3 envelope (16 KiB) or above |
-| 2 | ~3.4 KiB | class 3 or above |
-| 3 | ~5.1 KiB | class 4 (16 KiB) or above |
+| Envelope class | 1 hop | 2 hops | 3 hops |
+|---|---|---|---|
+| 0 (256 bytes) | 2 (4 KiB) | 3 (16 KiB) | 3 |
+| 1 (1 KiB) | 2 | 3 | 3 |
+| 2 (4 KiB) | 3 | 3 | 3 |
+| 3 (16 KiB) | 4 (64 KiB) | 4 | 4 |
+| 4 (64 KiB) | 5 (256 KiB) | 5 | 5 |
+| 5 (256 KiB) | 6 (1 MiB) | 6 | 6 |
+| 6 (1 MiB) | does not fit | does not fit | does not fit |
 
-The profile MAY select ML-KEM-768 for hop keys under the core
-document's constrained-bearer parameter rule; the default is 1024 and
-the choice is stated in the profile, never negotiated.
+A class 6 envelope cannot be onion-wrapped; it is sent as an attachment
+transfer, as the shaping document already requires for anything above
+class 6.
 
 # Peeling
 
-A hop receives a layer, verifies the onion capability against its
-stored hash, decapsulates, reads the next address and the inner bytes,
-and forwards. It keeps nothing: no session, no circuit table, no
-record of the onion id beyond its rate-limit window. A hop dump holds
-nothing about any onion that has passed, which is the same
+A hop accepts a layer through one relay operation, `onion-forward`,
+which this document adds to the relay operations as number 12. It
+decapsulates, opens the sealed bytes, checks the onion capability
+against its stored hash, reads the next address and the inner layer,
+replaces the inner layer's fill with fresh random bytes so the
+forwarded bytes are exactly the size class it received, and forwards.
+It keeps nothing: no session, no circuit table, no record of the onion
+beyond a per-capability rate-limit counter that lasts one minute. A hop
+dump holds nothing about any onion that has passed, which is the same
 seizure-inventory discipline the relay document applies to homes.
 
-A layer whose capability fails is refused. A layer whose AEAD fails
-is dropped. Neither failure produces a report to the sender: the
-sender's deposit times out and is retried on a fresh onion with fresh
-hops. Per-hop failure attribution is deliberately absent; it would be
-a side channel through the anonymity this document exists to provide.
+A layer that does not open, or whose capability fails, is dropped.
+Neither failure produces a report to the sender: the sender's deposit
+is not confirmed and is retried on a fresh onion with fresh hops.
+Per-hop failure attribution is deliberately absent; it would be a side
+channel through the anonymity this document exists to provide. Because
+the hop decapsulates before it can check the capability, each layer
+costs it a decapsulation, so a hop MUST rate-limit by source address.
 
 # Choosing hops
 
-A hop is a relay with the hop role in its locator record, authenticated
-by the same composite key, pinned by the same transparency machinery as
-any home. Hop lists are signed, mirrorable and carried out of band like
-the relay list of the architecture document. A client SHOULD rotate its
-hop choice per deposit batch and SHOULD NOT reuse a sender-side hop for
-the recipient's return acks, which do not exist as onions at all.
+A relay that forwards onions publishes a hop record: its address and
+its channel key, signed by its home key and anchored in the key
+transparency log exactly as the locator document specifies for home
+keys. Hop lists are signed by whoever publishes them, mirrorable and
+carried out of band. A client SHOULD rotate its hop choice per deposit
+batch.
 
 The profile sets the hop count. The default is 2. Zero is permitted
 and means an ordinary direct deposit.
 
 # Capabilities and spam
 
-Every layer carries a delivery capability for the hop it enters. The
-capability is issued and revoked exactly as the relay document
-specifies for homes: an onion hop that stops honouring revocations is
-probed off the hop list. Rate limits apply at every layer, so the
-spam bound composes across the chain instead of resting on the last
-hop alone.
+Every layer carries a delivery capability for the hop it enters. A hop
+issues onion capabilities through the relay's `capability-issue`
+operation with its own hop id in place of a mailbox token, and revokes
+them the same way; a hop that stops honouring revocations is probed off
+the hop list. A capability is valid for a bounded number of forwards,
+and a sender SHOULD use each one for a single deposit, so the
+capability does not link a sender's deposits at the hop. The hop that
+issues a capability learns the address that asked for it, so a client
+SHOULD obtain onion capabilities through another hop or through the
+HTTPS or Tor profile. Rate limits apply at every layer, so the spam
+bound composes across the chain instead of resting on the last hop
+alone.
 
-# Replies and acknowledgements
+# Acknowledgements
 
-There is no reply path, and none is needed. A signed acknowledgement
-is an asynchronous message like any other: the recipient home deposits
-it to the sender's mailbox token through the sender's homes, and the
-sender fetches it on its fetch cadence. The deposit chain is strictly
-one way.
+There is no reply path. The recipient home's signed acknowledgement
+goes to the last hop and stops there. An onion deposit therefore gives
+the sender no receipt: the attribution of loss and delay that signed
+receipts provide (AVAIL-2, DELAY-1) does not cover onion deposits. A
+sender learns of delivery from the recipient's end-to-end receipt, if
+the recipient sends one, and otherwise retries. This is the cost of
+hiding the sender's address, and the profile states it.
 
 # Failure and honest limits
 
 | Limit | Statement |
 |---|---|
-| Correlation | A global passive adversary that watches every bearer link can correlate entry and exit by timing, as with any onion design. The time-class padding of the shaping profile blurs but does not remove this. |
+| Correlation | A global passive adversary (A9) that watches every bearer link can correlate entry and exit by timing, as with any onion design. The time-class padding of the shaping profile blurs but does not remove this. |
 | Hop compromise | A compromised hop learns its two neighbours and shortens the path by one. Two compromised hops out of two is the worst case for the default profile; the count is the knob. |
-| Latency | Deposit latency multiplies by the hop count. Acknowledgement latency does not; acks are ordinary mailbox messages. |
-| Size | The whole onion is one size class, visible as such. Layers do not shrink on the wire. |
+| Latency | Deposit latency multiplies by the hop count. |
+| Receipts | No signed receipt reaches the sender (see Acknowledgements). |
+| Size | The onion is one size class on every link, visible as such. |
 | Debuggability | No per-hop failure attribution exists, by design. A deposit that fails is retried on fresh hops. |
 
 # Profiles and interop
@@ -188,10 +226,10 @@ one way.
 
 Two compositions, both permitted:
 
-1. The last hop of a native onion MAY be a Tor bridge: the final
-   delivery rides a Tor circuit to the recipient home. The client
-   keeps the native layers for the bearer it is actually on and hands
-   the last leg to Tor.
+1. The last leg of a native onion, from the last hop to the recipient
+   home, MAY ride a Tor circuit {{TOR}}. The client keeps the native
+   layers for the bearer it is actually on and hands the last leg to
+   Tor.
 2. A client that already has Tor MAY send the entire deposit inside a
    Tor circuit. The native onion then adds layered wrapping inside
    the circuit, which is redundant cover, not a dependency.
@@ -210,11 +248,14 @@ the web exists, and like raw sealed bytes where it does not.
 
 | ID | Property | Status in this draft |
 |---|---|---|
-| META-1 | The recipient home does not see the sender's network address when a deposit is onion-wrapped | target |
-| CENS-1 | Onions ride every bearer, including the ones with no network | empirical |
-| SEIZ-1 | A hop dump holds nothing about onions that have passed | target |
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage (here: a hop dump holds nothing about onions that have passed) | target |
+| CENS-1 | Blocking resistance | target |
 
-"target" means the statement exists and the artifact does not.
+"target" means the statement exists and the artifact does not. The
+property this document exists for, that neither the recipient home
+nor any single hop sees both the sender's address and the recipient,
+has no catalogue entry yet; it is to be added to the properties
+document in its next revision.
 
 # Security considerations
 
@@ -236,9 +277,10 @@ original acknowledgement and stores nothing.
 
 This section follows {{RFC6973}}.
 
-The design goal is stated failure, not success: a global passive
-adversary remains above the protocol's security boundary, as the
-architecture document's non-goals say plainly. What the onion removes
+The onion does not protect against a global passive adversary (A9 in
+the architecture document), which can correlate by timing, nor against
+the global active adversary that the architecture document lists as a
+non-goal. What the onion removes
 is the recipient home's, and each hop's, knowledge of the network
 address on the other side, and any single hop's knowledge of both
 ends. The honest limits table is the contract; no claim beyond it is
@@ -246,7 +288,9 @@ made.
 
 # IANA considerations
 
-This document requires no IANA actions.
+This document requires no IANA actions. It adds relay operation 12,
+`onion-forward`, to the relay operation list of the relay document,
+which is not an IANA registry.
 
 # Implementation status
 
@@ -262,5 +306,4 @@ existing definitions of the relay and direct documents.
 # Appendix A. CDDL module
 
 The normative schema is `cddl/onion.cddl` in the `pamp-spec` directory,
-checked together with the other modules. The types in this document
-are the human-readable form; the CDDL wins on any disagreement.
+checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.

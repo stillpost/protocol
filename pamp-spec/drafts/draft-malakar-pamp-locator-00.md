@@ -153,8 +153,8 @@ not by whom or for whom.
 ## Schema
 
 A locator record is a CBOR map with the following fields. The CDDL {{RFC8610}} is in
-`cddl/locator.cddl` in the `pamp-spec` repository and wins on any
-disagreement.
+`cddl/locator.cddl` in the `pamp-spec` repository; on any disagreement,
+this document is authoritative.
 
 ~~~
 locator-record = {
@@ -227,7 +227,8 @@ record (ID-1).
 
 A new locator and a locator that changes the root-signed roster are
 signed by the root key; a locator that only rotates homes, intro key,
-contact tokens or the spool may be signed by a device (Section 3.2). A
+contact tokens or the spool may be signed by a current device, under
+the signer rules of the devices document. A
 staged update (field 12 set) is signed the same way; what differs is
 when it takes effect, not who signed it.
 
@@ -572,8 +573,7 @@ locator-resolve and 501 for locator-publish. Those properties remain
 # Appendix A. CDDL module
 
 The normative schema is `cddl/locator.cddl` in the `pamp-spec`
-repository. The types in this document are the human-readable form; the
-CDDL wins on any disagreement.
+repository. On any disagreement between the module and this document, this document is authoritative and the module is a defect.
 
 # Appendix B. Constants
 

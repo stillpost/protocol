@@ -35,8 +35,8 @@ the inherited transport stack (TLS with X.509 certificates, Encrypted
 Client Hello and ALPN) solves problems PAMP does not have and creates
 problems PAMP must then work around. The HTTPS and TLS binding
 remains, unchanged, as a camouflage profile: a censored path is not
-distinguishable from ordinary web traffic, and that cover is worth more
-than the cost of carrying two transports.
+distinguishable from ordinary web traffic, and that cover is the reason
+to carry two transports.
 
 --- middle
 
@@ -61,8 +61,8 @@ path:
 - The TLS handshake is interactive: a round trip of negotiation before
   any payload moves, on bearers that may be disrupted, proxied or
   half-duplex.
-- Negotiation is downgrade surface. Every cipher-suite dance TLS ever
-  suffered came from offering choices. PAMP fixes the suite per profile;
+- Negotiation is downgrade surface: downgrade attacks on TLS have come
+  from the choices it offers. PAMP fixes the suite per profile;
   there is nothing to negotiate and therefore nothing to downgrade.
 - Encrypted Client Hello exists to hide the name that TLS itself
   exposes. With no names in the handshake, there is nothing to hide and
@@ -112,6 +112,7 @@ home-finish = {
   1: bstr .size 16, ; home nonce
   2: bstr,          ; KEM ciphertext to the client ephemeral key
   3: bstr,          ; signature: see below
+  4: uint,          ; time bucket: Unix time divided by 60
 }
 ~~~
 
@@ -120,7 +121,7 @@ CBOR {{RFC8949}} encoding of:
 
 ~~~
 channel-input = {
-  1: "pamp/channel/1",
+  1: "pamp/channel/sig/1",
   2: version, 3: suite,
   4: client-nonce, 5: home-nonce,
   6: client-ephemeral,
@@ -129,6 +130,12 @@ channel-input = {
 }
 ~~~
 
+`home-id` is SHA-512 over the home's canonical public key encoding, cut
+to 32 bytes, as in the relay document; the client computes it from the
+pinned key. The time bucket is the one the home sends in field 4. The
+client refuses a bucket more than one minute from its own clock, which
+bounds how long a captured home finish stays usable.
+
 The client verifies the signature against the pinned home key before it
 sends anything else. A mismatch is a pin break: loud refusal, as
 everywhere else in the protocol.
@@ -136,11 +143,10 @@ everywhere else in the protocol.
 Both KEM shared secrets and both nonces feed the schedule:
 
 ~~~
-K = HKDF-SHA-512(ikm = kem-client || kem-home,
-                salt = client-nonce || home-nonce,
-                info = "pamp/channel/1" || suite)
-K_c2h = HKDF-SHA-512(K, "pamp/channel/c2h")
-K_h2c = HKDF-SHA-512(K, "pamp/channel/h2c")
+PRK   = HKDF-Extract(client-nonce || home-nonce, kem-client || kem-home)
+K     = HKDF-Expand(PRK, "pamp/channel/1" || suite, 64)
+K_c2h = HKDF-Expand(K, "pamp/channel/c2h/1", 32)
+K_h2c = HKDF-Expand(K, "pamp/channel/h2c/1", 32)
 ~~~
 
 Two AEAD keys, one per direction. The client contributes entropy and
@@ -162,13 +168,21 @@ channel-frame = {
 ~~~
 
 The AEAD is the profile's suite, the same fixed-per-profile rule as the
-envelope. A frame is padded to the profile's size class before it is
-sent. A frame that fails authentication closes the channel: the client
+envelope, keyed with `K_c2h` or `K_h2c` by direction. The nonce follows
+the core document's rule: the low 4 bytes of the counter in network
+byte order, then 8 fresh random bytes. The associated data is the
+deterministic CBOR encoding of the counter. The fill is outside the
+AEAD and carries no meaning; a receiver ignores its content. The
+counter starts at 0 and increases by one per frame. A receiver accepts
+only the next counter in sequence, because the channel runs over an
+ordered stream; any other counter closes the channel. A frame is padded
+to the profile's size class before it is sent. A frame that fails authentication closes the channel: the client
 opens a new one and treats the closure as a home event, logged loudly
 per the relay document's deviation rules.
 
-The maximum frame is 64 KiB, the same ceiling as the HTTPS binding, so
-operation bodies move unchanged between the transports.
+The maximum frame is 1 MiB (size class 6), the same ceiling as the
+HTTPS binding, so operation bodies move unchanged between the
+transports.
 
 ## No negotiation
 
@@ -185,8 +199,12 @@ A channel is cheap: two messages and one signature. Rekeying is a new
 channel on the profile's cadence. There is no resumption and no 0-RTT:
 a channel holds no long-term state, so there is nothing to resume, and
 no replay window is introduced at the transport. A replayed client
-init at worst opens a fresh channel that carries nothing until the
-replayer completes a home finish it cannot sign.
+init makes the home answer with a fresh home finish, but the replayer
+cannot derive the channel keys, because it lacks the client's
+ephemeral secret, so the channel carries nothing. Each client init
+costs the home two decapsulations, one encapsulation and one composite
+signature, so a home SHOULD rate-limit client inits per source address
+and MAY require a cheap proof of work before it signs.
 
 # Trust and pinning
 
@@ -221,8 +239,8 @@ binding keeps its certificate path for camouflage. On a
 censored path, ordinary web traffic is the best cover there is, and a
 protocol fingerprint is the one thing the shaping document refuses to
 create. The direct channel is for the paths where the cover is not
-needed or the TLS machinery cannot run: constrained devices, private
-links, store-and-forward relays of the channel itself.
+needed or the TLS machinery cannot run: constrained devices and
+private links.
 
 ## Why two transports
 
@@ -237,7 +255,7 @@ neither.
 |---|---|
 | Man in the middle | Fails against the pinned composite signature; a pin break is loud |
 | Downgrade | Nothing to negotiate; a tampered pair is a refusal |
-| Establishment replay | Opens a fresh empty channel; harmless without the home's signature |
+| Establishment replay | The home answers, but the replayer cannot derive the keys; costs the home a signature, so it is rate-limited |
 | Frame tampering | AEAD reject; the channel closes loudly |
 | Home compromise | Channel keys are session-scoped; envelopes stay sealed; the hostile-middle doctrine applies |
 | Censorship of the port or shape | The HTTPS profile provides cover; the store-and-forward bearers bypass the network entirely |
@@ -246,11 +264,13 @@ neither.
 
 | ID | Property | Status in this draft |
 |---|---|---|
-| CONF-1 | Transport half of frame confidentiality | target |
-| META-3 | Frame shaping to the profile buckets | target |
-| CENS-1 | The HTTPS profile provides web cover | empirical |
+| META-3 | Shaping bucket independence | target |
+| CENS-1 | Blocking resistance | target |
 
-"target" means the statement exists and the artifact does not.
+"target" means the statement exists and the artifact does not. The
+channel's own confidentiality and home authentication are defense in
+depth and are not catalogued properties: message confidentiality
+(CONF-1) rests on the envelope, not on the channel.
 
 # Security considerations
 
@@ -276,17 +296,20 @@ map to an account.
 This section follows {{RFC6973}}.
 
 The handshake contains no names, no certificates and no identifiers:
-two nonces and two KEM ciphertexts. A passive observer sees a fixed
-size, a time bucket, and nothing else. Frames are padded per the
+two nonces, a client ephemeral key, two KEM ciphertexts, a signature
+and the home's minute. For a given suite both messages have a fixed
+size. A passive observer learns that a channel was opened to that
+address at that minute, and nothing else. Frames are padded per the
 shaping profile. The HTTPS profile, where used, inherits that
 document's privacy considerations; ECH there protects a name the direct
 channel never had.
 
 # IANA considerations
 
-This document requires no IANA actions. It defines no registered
-identifiers; the ALPN identifier of the HTTPS binding is recorded in the
-relay document's considerations.
+The architecture document lists "direct channel" in the PAMP Bearer
+Identifiers registry it creates; this document defines that entry. The suite
+id in a client init is a value of the PAMP Algorithm Identifiers
+registry of the same document. The channel version defined here is 1.
 
 # Implementation status
 
@@ -302,5 +325,4 @@ carry are those of the relay document.
 # Appendix A. CDDL module
 
 The normative schema is `cddl/channel.cddl` in the `pamp-spec` directory,
-checked together with the other modules. The types in this document
-are the human-readable form; the CDDL wins on any disagreement.
+checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.

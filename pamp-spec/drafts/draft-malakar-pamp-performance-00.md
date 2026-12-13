@@ -167,7 +167,9 @@ envelope. A lossy bearer retransmits the missing symbols, not the
 envelope. The Reed-Solomon core is the one the stillcode document
 already specifies. Does not disturb: the code runs over sealed bytes
 and adds no trust; the bearer profile gains two constants, n and k.
-PERF-4 is the measurable statement.
+PERF-4 is the measurable statement. The BLE and LoRa bindings of this
+revision fragment without erasure coding; adopting it is a target for
+their next revision.
 
 ## Parameter ladders
 

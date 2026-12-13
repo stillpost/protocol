@@ -91,6 +91,14 @@ an appendix.
   document, wire vectors for the structures added on 2026-12-12 and
   2026-12-13 (they need the code), and the proof artifacts for the new
   property rows.
+- Also deferred to -01, found in the pre-submission review: a catalogue
+  row for onion address hiding; parent references across chains and in
+  rooms (content); erasure coding in the BLE and LoRa bindings
+  (PERF-4); onion capability issuance in the relay document's terms.
+- Code to follow the review fixes: bearer capabilities field 5 is now a
+  shaping level and field 6 the day limit; direct channel home-finish
+  carries the time bucket; onion layers seal everything but the KEM
+  ciphertext; the pairing bundle is sealed under a PSK-derived key.
 - The `pamp`, `stillpost-client` and `pamp-relay` code follows the
   2026-12-11 schema changes and predates the 2026-12-12 documents: the
   hostile-middle machinery (canary, probes, direct channel, onion,
