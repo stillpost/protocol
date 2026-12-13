@@ -805,7 +805,7 @@ checksum = "163d2799a5eccff13a45a35963de23818231fb0f8b11793aa4e09522b304f977"
 
 [[package]]
 name = "stillpost"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "aes-gcm",
  "aes-kw",

@@ -4,11 +4,11 @@ resolver = "2"
 
 [package]
 name = "stillpost"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.85"
-description = "Stillpost Protocol implementation: CBOR, COSE, CMS, envelopes, prekeys, groups, calls, pairing, profiles, and attachments."
+description = "The Stillpost protocol family: SPT/1 and SPT/1.1 (CBOR, COSE, CMS, envelopes, prekeys, groups, calls, pairing, profiles, attachments) and PAMP through the pamp crate."
 repository = "https://github.com/stillpost/protocol"
 
 [lib]
@@ -19,13 +19,18 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 # `spt1`. A strict-1.0 build (default-features = false, features =
 # ["spt1"]) refuses the 1.1 additions at the API and falls back to 1.0
 # behaviour everywhere.
+#
+# `pamp` re-exports the PAMP implementation (the `pamp` crate), so one
+# dependency covers the whole family. It is default-on and independent of
+# the SPT features.
 [features]
-default = ["spt1_1"]
+default = ["spt1_1", "pamp"]
 spt1 = []
 spt1_1 = ["spt1"]
+pamp = ["dep:pamp"]
 
 [dependencies]
-pamp = { path = "pamp" }
+pamp = { path = "pamp", version = "0.4.3", optional = true }
 stillcode = "0.1"
 aes-gcm = "0.11.1"
 aes-kw = "0.3.1"

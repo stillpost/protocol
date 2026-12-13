@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## stillpost 0.4.0 (2026-12-13)
+
+- The crate covers the whole Stillpost protocol family: SPT/1 and SPT/1.1
+  as before, and PAMP through a re-export of the `pamp` crate behind the
+  new default-on `pamp` feature. `default-features = false` with
+  `features = ["spt1_1"]` gives an SPT-only build.
+
 - `pamp` 0.4.3: `ack_input` (the single normative signed-ack encoding,
   shared by the relay and the client), the franking key and tag helpers
   for deniable abuse reporting, the `SenderEpochKey` (type 18) and
