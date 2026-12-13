@@ -12,7 +12,7 @@ keyword:
   - mls
   - rooms
   - post-quantum
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -92,6 +92,15 @@ CBOR {{RFC8949}}, sealed under the room's epoch protection.
 
 # The PAMP MLS profile
 
+The native group machinery of this protocol is the epoch tree, defined
+in the groups document: the tree, the commit format, the epoch key
+schedule and the authentication profiles are specified there, and
+every statement in this document is written against it. This section
+defines the MLS interop profile: how a PAMP room maps onto MLS {{RFC9420}}
+so that deployed MLS clients can join a bridged room, and which
+semantics they get and lose. Where the two disagree, the epoch tree is
+normative for PAMP rooms.
+
 ## Ciphersuite
 
 PAMP registers a private-use MLS ciphersuite. It combines:
@@ -162,8 +171,7 @@ The delivery service stores tree nodes as opaque encrypted blobs and
 learns neither the tree structure nor the membership beyond what the
 commit traffic shows. The tree size is padded to the room's size
 bucket, so membership cardinality leaks only through the same shaping
-buckets as message traffic. Group state has a shape, and the shape is
-the message shape.
+buckets as message traffic.
 
 # The MAC-only profile and its cost
 
@@ -245,6 +253,27 @@ A member never accepts a commit whose epoch is below its own. This
 stops a replayed or stale commit from rewinding the room state. A member
 that falls behind fetches the missing commits from a peer before it can
 participate again.
+
+## Probing the delivery service
+
+The delivery service is checked the same way a home is checked. A member MUST
+be able to check, without special traffic, that the commits it sees are
+the commits others see:
+
+1. a commit is authenticated by the room's own machinery and not by the
+   DS: MLS signatures under the signed profile, the epoch MAC under the
+   MAC-only profile;
+2. two commits that authenticate for the same room epoch but disagree
+   are equivocation evidence in the sense of the relay document: a
+   member that holds both MUST refuse the DS loudly and start the
+   takeover procedure;
+3. a commit below a member's own epoch floor is refused, as the epoch
+   floor rule states.
+
+A DS that withholds commits from one member only delays that member. It
+cannot split the room's history without producing the two-commit
+evidence of rule 2, and the takeover procedure is the known continuation
+of that evidence.
 
 # Channels
 

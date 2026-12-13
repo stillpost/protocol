@@ -11,7 +11,7 @@ keyword:
   - messaging
   - shaping
   - censorship
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -112,6 +112,31 @@ A client schedules a deposit for the time class boundary. A message with
 class 0 is sent immediately; a message with class 4 waits up to 15
 minutes so that it can be batched with other messages.
 
+## Fetch cadence
+
+Fetch rhythm is metadata. A client that fetches only when a wake-up
+arrives tells the home and the network exactly when a correspondent is
+active. A profile therefore sets a fetch cadence: the client fetches on
+the schedule whether or not a wake-up arrived, and pads the schedule
+with cover fetches up to a stated budget per window, so that an active
+hour and a quiet hour look alike within the bucket bounds. The budget is
+part of the profile's constants. On censored paths the cadence replaces
+push entirely; wake-ups remain an optimization everywhere else.
+
+## Cover mailboxes
+
+Correspondence count is a leak the mailbox design itself makes: a home
+sees one mailbox per (account, peer), so it can count a user's active
+correspondents. A profile MAY therefore set a cover mailbox count d:
+the account derives d additional mailbox tokens under a decoy domain
+label, never used for correspondence, and the client deposits and
+fetches across all of its mailboxes on the profile schedule, so that
+per-mailbox activity lands in the same buckets whether a peer is real
+or a decoy. The honest costs: storage and quota inflate by d mailboxes'
+worth of cover, bounded by the profile; and the home still sees total
+activity volume, which the size and time buckets already bound. A
+profile that sets d = 0 has no cover, which is the default.
+
 ## Bucket independence (META-3)
 
 The size class and the time class are independent: the size does not
@@ -151,11 +176,15 @@ implements these three operations can carry any bearer.
 
 ## Onion routing
 
-Onion routing is built in, not bolted on. A client that enables it
-builds a circuit of three hops and sends every bearer frame through it.
-The circuit is rotated every 10 minutes or every 1 GiB, whichever comes
-first. The home sees only the last hop's address, which is a Tor exit
-or a PAMP-run exit, not the client's.
+Onion routing is built in, not bolted on, and its native form is not a
+circuit. The onion document defines onion-wrapped deposits: each layer
+is a hybrid KEM wrap, each hop peels one layer and forwards, and no
+hop holds session state. The home sees only the last hop's address.
+The circuit form (a live three-hop path, rotated every 10 minutes or
+every 1 GiB) remains an available profile for interactive bearers,
+and its exits MAY be Tor bridges. The wrap form is the one that
+survives the bearers a circuit cannot: store-and-forward hand-offs,
+envelope files, BLE, LoRa fragments.
 
 Onion routing is optional and has a cost: latency and, on mobile,
 battery. The client shows the cost before enabling it.

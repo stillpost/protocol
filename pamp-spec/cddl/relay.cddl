@@ -45,3 +45,27 @@ bearer-capabilities = {
   4 => uint,                 ; rekey cadence (messages)
   5 => uint,                 ; shaping budget (bytes per minute)
 }
+
+; deposit-ack is defined in envelope.cddl ({seq, sig}); the relay
+; document's deposit section shows the same map in human form.
+
+; signature input for deposit-ack.2; deterministic CBOR, fixed keys
+ack-input = {
+  1: "pamp/ack/1",
+  2: uint,                   ; sequence number
+  3: bstr .size 32,          ; envelope hash
+  4: bstr .size 32,          ; home id
+  5: uint,                   ; time bucket (Unix time / 60)
+}
+
+; coercion visibility (relay document, the exposed and deviating home)
+canary = {
+  1: "pamp/canary/1",
+  2: uint,                   ; time bucket this statement covers
+}
+
+seizure-disclosure = {
+  1: "pamp/seizure/1",
+  2: [+ bstr .size 32],      ; affected mailbox tokens
+  3: uint,                   ; time bucket of the statement
+}

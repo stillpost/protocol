@@ -1,10 +1,15 @@
-# pamp-spec status (2026-12-11)
+# pamp-spec status (2026-12-12)
 
 ## Documents
 
-All fourteen drafts are complete at revision 00 after a line-by-line audit
-on 2026-12-11. The audit findings and their resolutions are recorded in the
-project's private audit notes (`.local/SPEC-AUDIT.md` in the workspace).
+Twenty drafts at revision 00. Fourteen were completed at revision 00
+after the line-by-line audit on 2026-12-11. Six were added on
+2026-12-12, carrying the hostile-middle doctrine, the de-dependency
+wave, the unmatched-security layer and the performance doctrine: the
+formal property catalogue, the direct channel, onion deposits, the
+epoch tree, threshold custody, and performance. The audit findings and their resolutions
+are recorded in the project's private audit notes (`.local/SPEC-AUDIT.md`
+in the workspace).
 
 | # | Title | File | State |
 |---|---|---|---|
@@ -22,76 +27,71 @@ project's private audit notes (`.local/SPEC-AUDIT.md` in the workspace).
 | 12 | Traffic Shaping and Transports | drafts/draft-stillpost-pamp-shaping-00.md | complete |
 | 13 | Calls | drafts/draft-stillpost-pamp-calls-00.md | complete |
 | 14 | Stillcode (informative) | drafts/draft-stillpost-pamp-stillcode-00.md | complete |
+| 15 | Security Properties and Formal Verification | drafts/draft-stillpost-pamp-properties-00.md | complete |
+| 16 | The Direct Channel | drafts/draft-stillpost-pamp-direct-00.md | complete |
+| 17 | Onion Deposits | drafts/draft-stillpost-pamp-onion-00.md | complete |
+| 18 | The Epoch Tree | drafts/draft-stillpost-pamp-groups-00.md | complete |
+| 19 | Threshold Custody | drafts/draft-stillpost-pamp-threshold-00.md | complete |
+| 20 | Performance | drafts/draft-stillpost-pamp-performance-00.md | complete |
 
-"complete" means the text is internally consistent, every schema names its
-fields and lengths, every property row names an artifact that does not yet
-exist, and the implementation status is truthful. It does not mean a proof
-exists. The rendered `.txt` files are current: `make drafts` regenerated all
-fourteen on 2026-12-11 with kramdown-rfc 1.7.43 and xml2rfc. The `.md`
+"complete" means the text is internally consistent, every schema names
+its fields and lengths, every property row names an artifact that does
+not yet exist, and the implementation status is truthful. It does not
+mean a proof exists. The first fourteen `.txt` renderings were
+regenerated on 2026-12-11 with kramdown-rfc 1.7.43 and xml2rfc; the
+2026-12-12 additions and edits were rendered the same day. The `.md`
 files are the source.
 
 ## CDDL modules
 
-All eleven modules exist under `cddl/`: common, crypto, identity, locator,
-envelope, session, content, rooms, sync, relay, search. The audit changed
-`content`, `envelope`, `crypto`, `identity`, `locator`, `relay`, `session`
-and `sync` to match the drafts:
-
-- `content.cddl`: withdraw (6), poll (7), vote (8), sticker (9),
-  view-once (10), receipt (12), typing (13), read-state (14), call (15),
-  channel (16), kt-head (17), sender-epoch-key (18), abuse-report (19);
-  thread is a field.
-- `envelope.cddl`: `fetch-request` carries a capability and a cursor,
-  `ack-request` is `{token, capability, seq}`, `deposit-ack` is
-  `{seq, sig}`, `envelope-body` is the content document's `sealed-body`.
-- `crypto.cddl`: `root-pk` (4217 bytes) and `root-sig`; the combiner is
-  named as PAMP's, not X-Wing.
-- `identity.cddl`: the roster names its signer (field 5, field 6).
-- `locator.cddl`: roster (10) and signer (11) fields, TURN URL in the home
-  entry, a 32-byte VRF label in the log entry, and an optional staged
-  update effective time (12).
-- `relay.cddl`: push-subscribe (11) and the error code enum.
-- `session.cddl`: the ratchet key is a hybrid KEM public key, not 32 bytes.
-- `sync.cddl`: the backup container matches the devices document.
-- `search.cddl`: the device-local encrypted search index (new, 2026-12-11).
+All eleven modules exist under `cddl/`: common, crypto, identity,
+locator, envelope, session, content, rooms, sync, relay, search. The
+2026-12-11 audit changed `content`, `envelope`, `crypto`, `identity`,
+`locator`, `relay`, `session` and `sync` to match the drafts. On
+2026-12-12 `relay.cddl` gained `deposit-ack`, `ack-input`, `canary` and
+`seizure-disclosure`. The 2026-12-12 documents (direct, onion, groups)
+define their structures in human-readable CDDL in place; their modules
+land with the code ripple, together with the bearer modules.
 
 ## Test vectors
 
-- `testvectors/key-schedule.txt`: 5 vectors for the core key schedule (no
-  PSK, with PSK, account pair exchanged, chain advancement, healing).
+- `testvectors/key-schedule.txt`: 5 vectors for the core key schedule
+  (no PSK, with PSK, account pair exchanged, chain advancement,
+  healing).
 - `testvectors/generate-key-schedule.rb`: generator, RFC 5869 plus
   SHA-512 only. The values were reproduced with an independent Python
   implementation.
 - Wire-format vectors: `envelope.txt`, `locator.txt`, `session.txt`,
   `rooms.txt`, `content.txt`, `sync.txt`, `identity.txt`, `relay.txt`.
   They are generated by the `pamp` crate and decode/re-encode byte for
-  byte. All were regenerated on 2026-12-11 after the schema changes above.
+  byte. All were regenerated on 2026-12-11 after the schema changes.
 
 ## Checks
 
-- `make drafts` runs kramdown-rfc and xml2rfc. `make validate` runs cddl
-  and idnits. All four tools are installed and both targets were re-run
-  after the audit.
+- `make drafts` runs kramdown-rfc and xml2rfc. `make validate` runs
+  cddl and idnits. All four tools are installed.
 - Every document has at least one RFC 2119 keyword, so the BCP 14
   boilerplate is used.
-- `make validate` is clean as of 2026-12-11: the CDDL compiles as one
-  document and idnits reports no errors and no warnings across all
-  fourteen rendered drafts.
+- `make validate` is clean as of 2026-12-12: the CDDL compiles as one
+  document and idnits reports no errors across all twenty rendered
+  drafts.
 
 ## Open
 
 - The drafts are at version 00 and are not submitted anywhere.
-- The `pamp`, `stillpost-client` and `pamp-relay` code follows the schema
-  changes: hybrid ratchet key (session and rekey), roster signer, locator
-  roster and signer, fetch and ack shapes, backup container fields, size
-  class table and the `push-subscribe` operation. Sealed bodies now carry
-  the ratchet counter, a random nonce, a per-message MAC, the content item
-  and the fill, and the client checks the MAC. The client keeps a
-  skipped-key window, rejects replays and has a healing call. `pamp`
-  0.4.2 is published on crates.io.
+- The de-dependency wave is complete: MLS, TLS, Tor, SFrame,
+  ICE/STUN/TURN, the keytrans I-D and RFC 9457 are interop profiles,
+  not foundations. Remaining in the queue: the conformance and
+  operations documents; bearer and new-document CDDL modules with the
+  code ripple.
+- The `pamp`, `stillpost-client` and `pamp-relay` code follows the
+  2026-12-11 schema changes and predates the 2026-12-12 documents: the
+  hostile-middle machinery (canary, probes, direct channel, onion,
+  epoch tree) is target status in code, as every implementation status
+  section says.
 - The relay binds a mailbox to one capability and signs deposit acks
   (home key from `PAMP_HOME_KEY`, else ephemeral; public key served at
-  `GET /pamp/v1/home-key`). It does not persist, run key transparency or
-  send push wake-ups.
+  `GET /pamp/v1/home-key`). It does not persist, run key transparency
+  or send push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.

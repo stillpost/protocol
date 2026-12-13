@@ -11,7 +11,7 @@ keyword:
   - messaging
   - https
   - bearer
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -190,7 +190,9 @@ same discipline the size and time buckets apply to envelopes.
 
 # Errors
 
-Errors are RFC 9457 problem details in CBOR, with the following fields:
+The error object of the relay document is the base: the CBOR
+`relay-error` map is defined once, for every bearer, and this binding
+renders it as an RFC 9457 problem detail with the following fields:
 
 ~~~
 relay-error = {
@@ -219,6 +221,12 @@ the client should wait. A 500 response carries no retry hint; the client
 uses its own backoff.
 
 # TLS
+
+This binding is one transport profile. The native channel of the
+protocol is the direct document: two messages, authenticated by the
+pinned home composite key, with no names and no certificates. TLS remains here for camouflage, not for authentication: the pin
+already authenticates the home, as the properties table says. The
+certificate machinery below is the cost of that camouflage.
 
 TLS 1.3 is required. A home MUST NOT accept TLS 1.2 or below. The
 client verifies the server certificate against the system trust store and

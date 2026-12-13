@@ -12,7 +12,7 @@ keyword:
   - post-quantum
   - key transparency
   - locator
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -135,6 +135,19 @@ is pseudorandom under the VRF (Section 5). The client then fetches the
 record by label and verifies it against the key.transparency log {{I-D.ietf-keytrans-protocol}} before
 it trusts the account identifier inside it.
 
+## Oblivious resolution
+
+A client that does not want the log operator to learn who is asking MAY
+resolve through an onion hop of the onion document: the request peels
+at the hop, the hop performs the resolve and the locator-get, and the
+operator sees the hop's address, not the client's. Combined with the
+VRF label, the operator then holds neither the asker nor the
+asked-about account: it sees an opaque label arrive from a hop. The
+honest limit: the hop now occupies the position the operator occupied,
+so the client treats the hop with the same probe and pinning rules as
+any relay, and the operator still learns that a lookup happened, only
+not by whom or for whom.
+
 # Locator record
 
 ## Schema
@@ -175,8 +188,9 @@ home-entry = {
 }
 ~~~
 
-`intro-key` is a map `{1: pk-x (56 bytes), 2: pk-ml (1568 bytes)}` — an X448 {{RFC7748}} key and an ML-KEM-1024 {{FIPS203}} key — the
-same encoding the identity document uses for a device KEM key. The KEM
+`intro-key` is a map `{1: pk-x (56 bytes), 2: pk-ml (1568 bytes)}`:
+an X448 {{RFC7748}} key and an ML-KEM-1024 {{FIPS203}} key, the same
+encoding the identity document uses for a device KEM key. The KEM
 combiner is the one in the core document. Field 2 of the map form carried
 one-time prekeys: `{1: intro-kem-pk, 2: [1* one-time-kem]}`. The spool is
 optional and may be empty.
@@ -296,7 +310,13 @@ rejected, even if its root signature is valid.
 
 ## Design
 
-PAMP uses the combined-tree design of draft-ietf-keytrans-protocol-06.
+The transparency log of this protocol is specified here, in full: the
+leaf format, the VRF labels, the witnesses, the gossip rule and the
+merge delay are all defined in this document and stand on their own.
+draft-ietf-keytrans-protocol-06 is the reference design the structure
+follows, and an implementation MAY share tree code with it; it is not
+a dependency, and where the two disagree this document wins for PAMP
+records.
 A single tree holds commitments to locator records. Each account's record
 is stored under a VRF-derived label, so a log operator cannot tell which
 account a lookup is for, and a client can prove that its record is in the
@@ -349,6 +369,21 @@ The merge delay is the defence against a rushed compromise: an attacker
 who steals a root key cannot silently replace the locator, because the
 old record remains visible for 24 hours and the client can detect the
 change.
+
+## Split views
+
+A log operator that equivocates serves different tree heads to different
+clients. Two tree heads that disagree for the same epoch, each validly
+signed, are machine-checkable equivocation evidence: they cannot both
+be honest, and no interpretation reconciles them. A client that holds
+two such heads, or that receives a head which disagrees with one it
+pinned or received in band, MUST:
+
+1. treat the operator as equivocating, not merely faulty;
+2. refuse the log loudly and fall back to its pinned heads and the
+   witness co-signatures;
+3. publish the two heads to its contacts in band, so the equivocation is
+   evidence anyone can verify.
 
 ## VRF labels
 

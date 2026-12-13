@@ -12,7 +12,7 @@ keyword:
   - qr
   - pairing
   - code
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost

@@ -11,7 +11,7 @@ keyword:
   - messaging
   - content
   - cbor
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -275,6 +275,27 @@ read-state-payload = {
 
 Read state travels inside the encrypted session. It is not sent to the
 relay and is not stored by the home.
+
+# Media hygiene
+
+Attachments leak before they are sealed, and hygiene is therefore
+normative at sealing time. A client MUST strip the following from
+every attachment before it enters the content item, and a receiving
+client SHOULD verify emptiness and say so in the interface when it does
+not hold:
+
+| Type | Stripped |
+|---|---|
+| Images (type 2, image/*) | EXIF and all metadata segments: GPS, device, capture time, editing history |
+| Audio and video (type 2, audio/*, video/*) | Container tags: author, tool, GPS, capture device |
+| Documents (type 2, application/*) | Author, company, revision identifiers, template paths, embedded thumbnails with their own metadata |
+| Files, general | Extended attributes, filesystem timestamps, source paths |
+
+The sender's client strips before sealing. The receiver's client checks
+after opening and reports a violation as a sender-client defect, not as
+a protocol failure. The limit is stated once: hygiene is enforced by the sealing client. A
+client that ignores it leaks what it ignores; the receiver's
+verification makes the leak visible, but cannot prevent it.
 
 # Abuse reporting (type 19)
 

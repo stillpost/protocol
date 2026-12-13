@@ -12,7 +12,7 @@ keyword:
   - relay
   - mailbox
   - asynchronous
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -358,6 +358,90 @@ requires the two homes to trust each other for routing only, not for
 content, and it is optional: a sender that knows both homes does not use
 it.
 
+# The exposed and deviating home
+
+This section states, normatively, what a home holds, what a dump of the
+home proves, what a deviating home can and cannot achieve, and what a
+coerced operator can make visible. It is written for the case where the
+home is fully exposed and fully malicious at once.
+
+## Seizure inventory
+
+A conformant home holds exactly the following, and nothing else:
+
+| State | What it is | What a dump proves |
+|---|---|---|
+| Mailbox tokens | Opaque, per account, per home, per peer, per epoch | That a mailbox existed. No account, no contact, no content |
+| Sealed envelopes | AEAD and MAC bodies under recipient keys | Nothing without the recipient's session state |
+| Size and time classes | Bucketed and padded | That bytes moved in a bucket |
+| Delivery capabilities | Stored as hashes | Which mailboxes a sender may reach, nothing more about the sender |
+| Ack state | Monotone sequences and the home's own signed receipts | The home's own signed behaviour, comparable out of band |
+| Prekey spool | Public KEM values and their ciphertexts | Public values; no secret |
+| Locator index | Public contact tokens to public VRF labels | Public values; the account stays behind the VRF |
+| Push endpoints | Device-chosen wake-up addresses | Where to send a content-free "fetch now" |
+| Home signing key | Published at `GET /pamp/v1/home-key`, anchored in the log | The home's identity; without it no receipt can be forged |
+
+A seized database contains ciphertexts, opaque tokens and the home's
+own signatures. No account identifier, no contact graph, no room
+membership and no plaintext is in it.
+
+## Behaviour a home MUST uphold
+
+A conformant home:
+
+1. enforces the delivery capability on every deposit;
+2. acknowledges each mailbox monotonically and never reuses a sequence
+   number;
+3. serves locator records only with a proof that verifies against a
+   signed tree head;
+4. treats a byte-identical envelope under the same token as a duplicate
+   and answers with the original acknowledgement;
+5. deletes an envelope once delivered and acknowledged, and applies the
+   retention bucket to what remains.
+
+Each rule is already stated where the operation is defined. This list
+exists so that a deviation from any of them is a named, probeable
+violation and not an implementation detail.
+
+## Canary and seizure disclosure
+
+A home publishes a canary: a signed statement under the domain label
+`pamp/canary/1` that as of a stated time bucket no disclosure has been
+compelled:
+
+~~~
+canary = { 1: "pamp/canary/1",
+           2: time-bucket }   ; the bucket this statement covers
+~~~
+
+The `canary` and `seizure-disclosure` types are defined in
+`cddl/relay.cddl`.
+
+Clients pin the canary with the home key. A canary that is late past the
+profile's deadline, or a home that cannot publish at all, is treated as
+dead or coerced: clients MUST refuse loudly and migrate. Silence is the
+expected case under compulsion, which is why the canary exists.
+
+A home that is free to sign while compelled MUST publish a seizure
+disclosure naming the affected mailbox tokens. The tokens are opaque;
+the disclosure burns those mailboxes and their capabilities, and the
+account rotates them on next contact. The protocol cannot force a
+coerced operator to sign; it can only make silence visible.
+
+## Probes
+
+A client SHOULD probe its homes on the profile's schedule:
+
+- deposit a canary envelope to a second device and check the ack
+  sequence and time bucket;
+- attempt a deposit with a bogus capability and expect refusal;
+- fetch a locator record and check the proof against the pinned tree
+  head and the witnesses.
+
+A violated expectation is reported loudly in the client interface and
+counts toward migration. A probe is an ordinary deposit or fetch, so a
+home cannot distinguish probes from traffic.
+
 # Errors
 
 Relay errors are reported as RFC 9457 problem details. The error object
@@ -419,6 +503,10 @@ makes the deviation visible.
 | AVAIL-1 | Delivery with two homes | target |
 | AVAIL-2 | Silent loss and ack equivocation are attributable to a home | target |
 | REPL-1 | Replay rejected without a clock | target |
+| SEIZ-1 | An exposed home's state yields no account linkage | target |
+| DELAY-1 | Delay and withholding attributable from ack sequences and time buckets | target |
+| CANARY-1 | Compelled disclosure visible; silence triggers loud refusal and migration | target |
+| PROBE-1 | Honest-home behaviour is client-observable | target |
 
 "target" means the statement exists and the artifact does not.
 
@@ -492,8 +580,10 @@ This section follows {{RFC7942}}.
 The reference relay is `pamp-relay` (Rust). It serves deposit, fetch,
 ack, prekey-count and mailbox-delete from an in-memory store, with the
 shape of this document. It binds a mailbox to the first
-capability it sees. It does not yet sign acknowledgements, implement the
-locator or key.transparency operations, send push wake-ups, or persist. It proxies the
+capability it sees. It signs deposit acknowledgements with its home key and publishes the
+key at `GET /pamp/v1/home-key`. It does not yet implement the
+locator or key.transparency operations, send push wake-ups, publish a
+canary, or persist. It proxies the
 legacy SPT/1 and SPT/1.1 relay at `/v1`, including the WebSocket stream,
 so old clients keep working while PAMP is built. The `pamp` crate holds
 the shared wire types.
@@ -517,3 +607,4 @@ any disagreement.
 | Skipped-key window | 1000 keys, 7 days |
 | Default homes | 2 |
 | Merge delay | 24 hours |
+| Canary deadline | 48 hours (a profile may tighten it) |

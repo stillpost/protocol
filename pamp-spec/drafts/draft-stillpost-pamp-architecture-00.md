@@ -12,7 +12,7 @@ keyword:
   - post-quantum
   - metadata
   - asynchronous
-date: 2026-12-10
+date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
@@ -230,6 +230,44 @@ profile bounds. A log operator that colludes with a home can hide a record
 from one client; the witness co-signing and the gossip rule in the key
 transparency document are the defence, and Section 9 states the exact
 limit.
+
+# The hostile middle
+
+This protocol assumes, from the first line, that every intermediary is
+fully exposed and fully malicious. "Exposed" means its complete state
+is public: database, memory, configuration and keys. "Malicious" means
+it deviates at will: it withholds, reorders, replays, injects,
+equivocates, mis-times and colludes. "Coerced" means an operator acting
+under law or under force. The three modes compose one posture, and the
+property catalogue is stated against that posture.
+
+No property in this document set assumes an honest home, delivery
+service, log operator, push provider or DNS path. An intermediary can
+deny service, which is the availability boundary the non-goals state.
+It cannot learn content, identity, membership or the contact graph; it
+cannot forge a message, a receipt, a locator record or a tree head; and
+it cannot deviate without either failing closed against client-side
+verification or producing evidence the client can present.
+
+The middle is checked continuously:
+
+| Failure mode | The protocol's answer | Property |
+|---|---|---|
+| Exposure: state dumped, operator read out | Every document lists what its intermediary holds and what a dump of it proves | SEIZ-1 |
+| Deviation: withhold, reorder, equivocate, mis-time | Client-side verification fails closed; what remains produces signed, attributable evidence | DELAY-1, AVAIL-2, ROOM-2, ID-2 |
+| Coercion: seizure, compelled disclosure | The canary and the seizure disclosure are normative; silence is treated as death and triggers migration | CANARY-1 |
+| Dishonesty at large | Homes are probeable; capability enforcement, sequence monotonicity and log consistency are client-observable | PROBE-1 |
+
+A home holds only what it must to route opaque bytes. It is replaced
+when it misbehaves, and its operator can hand a seizing authority the
+entire database without yielding an account, a contact, a membership or
+a plaintext.
+
+A home always knows, by
+construction, that a mailbox received bytes at a time in a size bucket;
+the seizure inventory says so. Two compromised homes cost availability,
+not confidentiality. A fully compromised endpoint remains out of scope
+for the data it already holds.
 
 # Identity
 
@@ -480,6 +518,21 @@ This section follows the structure of {{RFC3552}}.
 | A11 | Legal or administrative compeller | Acts on operators, stores, registries, hosts |
 | A12 | Compromised sync storage | Reads, withholds or replays stored blobs |
 
+## Composites of the middle
+
+The catalogue rows name single adversaries for clarity. The design
+posture is the composite of them:
+
+| Composite | Definition | What survives |
+|---|---|---|
+| M1 | One home, fully exposed and deviating (A3 with its whole state public) | Every property except availability at that home |
+| M2 | Both of an account's homes compromised | Confidentiality, identity and deniability hold; availability does not |
+| M3 | A coerced operator (A11 applied to a home) | The canary and the seizure disclosure make compulsion visible; migration restores service |
+| M4 | Homes, delivery service, log operator, push provider and DNS compromised at once | Content, identity, membership and deniability hold; delivery falls back to the remaining bearers, two of which need no network at all |
+
+The proofs and the tests are expected to use the composites, not only
+the single rows.
+
 ## Out of scope
 
 A fully compromised endpoint for data it already holds; a user who
@@ -531,6 +584,16 @@ document says so rather than implying otherwise.
 | IMPL-1 | Memory safety, constant time, fuzzing | A8 | CI evidence | CI |
 | IMPL-2 | Independent implementations agree | all | differential test | CI |
 | IMPL-3 | Reproducible builds with published attestations | A11, A8 | CI evidence | CI |
+| SEIZ-1 | A fully exposed intermediary's state yields no account linkage: the dump holds only values already served to it | A3, A11 | state-inventory model, Tamarin | `state/seizure` |
+| DELAY-1 | Malicious withholding and delay are attributable from signed ack sequences and time buckets | A3 | state machine | `state/delivery` |
+| CANARY-1 | Compelled disclosure is visible: the canary is normative, pinned and checked, and silence triggers loud refusal and migration | A11 | state machine | `state/canary` |
+| PROBE-1 | Honest-home behaviour is client-observable: capability enforcement, sequence monotonicity and log consistency are probeable | A3 | test suite | `state/probes` |
+| CUST-1 | A shard alone is information-theoretically empty; the assembled secret exists only inside a stated window | A6, A7, A11 | model, invariant | `state/custody` |
+| CUST-2 | Seizure of fewer than t home custodians cannot forge a receipt, a disclosure or a canary, and the gap is visible per CANARY-1 | A11 | state machine | `state/custody` |
+| PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | none (resource) | benchmark, CI | `perf/inbox-load` |
+| PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | A3 | benchmark + log model | `perf/kt-catchup` |
+| PERF-3 | N composite receipts verify in at most twice the cost of one, with individual fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
+| PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
 The precise statements are in the companion catalogue file of the project
 and are reproduced in the core document for the properties it owns.
