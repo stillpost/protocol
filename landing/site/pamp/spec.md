@@ -3,8 +3,8 @@ section: "PAMP"
 title: "PAMP specification"
 ---
 
-The specification is a set of Internet-Drafts. Draft 0 is current and is
-not submitted anywhere.
+The specification is a set of twenty Internet-Drafts at revision 00. They
+are not yet posted to the IETF. The text is licensed CC-BY-4.0.
 
 ## Drafts
 
