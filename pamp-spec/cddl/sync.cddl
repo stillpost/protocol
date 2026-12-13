@@ -2,17 +2,27 @@
 ; Normative CDDL module: sync blob and backup container.
 
 sync-blob = {
-  1 => uint,                 ; blob version
+  1 => uint,                 ; version: monotone counter (rollback detection)
   2 => bytes,                ; encrypted payload (rotating sync key)
-  3 => bytes,                ; signature by a roster device
-  4 => uint,                 ; monotone counter (rollback detection)
+  3 => bytes,                ; roster-device signature over fields 1 and 2
 }
 
 sync-payload = {
   1 => [1* conversation-entry],
   2 => [1* read-watermark],
   3 => bytes,                ; settings
+  4 => [* contact-token-salt], ; salts of the account's live contact tokens
+  5 => [* ack-log-entry],    ; recent fetches and acks by any device
 }
+
+ack-log-entry = {
+  1 => bytes .size 32,       ; home id
+  2 => bytes .size 32,       ; mailbox commitment
+  3 => uint,                 ; sequence number
+  4 => uint,                 ; device id index in the roster
+}
+
+contact-token-salt = bytes .size 16
 
 conversation-entry = {
   1 => bytes .size 32,       ; conversation id

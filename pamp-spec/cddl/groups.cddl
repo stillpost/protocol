@@ -6,8 +6,9 @@ tree-commit = {
   2: uint,                   ; committer leaf index
   3: roster-version,         ; roster version the commit is made against
   4: bytes .size 64,         ; root binding after the update (SHA-512)
-  5: [+ tree-wrap],          ; path wraps, one per tree level
-  6: bytes,                  ; auth: composite signature, epoch MAC, or empty
+  5: [+ tree-wrap],          ; path wraps: one per non-blank copath node,
+                             ; or per node of a blank node's resolution
+  6: bytes,                  ; auth: composite signature or epoch MAC
   7: sequence,               ; split-brain tie-break
 }
 

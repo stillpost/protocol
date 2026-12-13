@@ -90,8 +90,10 @@ envelope-entry = {
 }
 ~~~
 
-Container field 3 is a hybrid signature by the writing device over
-container fields 1 and 2, and may be empty when the writer has no roster device key (for example a
+Container field 3 is a hybrid signature by the writing device over the
+deterministic CBOR encoding of `{1: "pamp/envelope-file/sig/1",
+2: version, 3: entries}`, built from container fields 1 and 2. It may
+be empty when the writer has no roster device key (for example a
 first-contact file). The signature proves who wrote the file, which the
 sealed envelopes cannot: a file can carry entries for several recipients,
 so a single MAC keyed by "the recipient's device key" does not exist. The
@@ -175,7 +177,9 @@ it as authenticated beyond its entries.
 This section follows {{RFC6973}}.
 
 **Minimisation.** The file carries tokens, size classes, time classes and
-sealed bodies. No sender, no recipient, no content.
+sealed bodies. No sender and no content. The mailbox tokens are in the
+clear, so anyone holding the file can link its entries to the
+recipients' mailboxes until those tokens rotate.
 
 **A signed file names its writer.** Container field 3 is a signature by
 a device key, so anyone holding the file and that device's public key
@@ -200,7 +204,8 @@ and this document holds its template:
 - Published specification: this document
 - Applications that use this media type: PAMP clients
 - Fragment identifier considerations: none
-- Additional information: file extension `.pamp`
+- Additional information: deprecated alias names: none; magic
+  number(s): none; file extension: `.pamp`
 - Person and email address to contact: Rajdeep Malakar,
   raj@stillpost.dev
 - Intended usage: COMMON

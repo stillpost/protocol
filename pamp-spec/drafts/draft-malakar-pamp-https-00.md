@@ -20,13 +20,11 @@ normative:
   RFC8949:
   RFC9110:
   RFC9112:
-  RFC9290:
   RFC8610:
 informative:
   RFC9113:
   RFC8030:
   RFC8291:
-  RFC9457:
   RFC9849:
   RFC3552:
   RFC6973:
@@ -37,7 +35,7 @@ This document defines the HTTPS binding of the Private Asynchronous
 Messaging Protocol (PAMP). It maps the abstract bearer interface and the
 relay operations to HTTP requests and responses, defines the per-operation
 paths, the request and response bodies, the bearer tokens and the
-error encoding as Concise Problem Details. It is one of the normative
+error encoding. It is one of the normative
 bearer bindings.
 
 --- middle
@@ -56,8 +54,8 @@ nothing else can do everything in the protocol except reach a peer that
 has only a radio.
 
 The binding is deliberately boring. It uses POST for every operation
-(the one GET is the home key), CBOR for every body, and problem details
-for every error. There is no
+(the one GET is the home key), CBOR for every body, and the relay error
+map for every error. There is no
 REST resource model and no content negotiation: the path names the
 operation and the body names the arguments.
 
@@ -65,9 +63,10 @@ The binding's bearer capabilities (relay document) are:
 
 ~~~
 bearer-capabilities = {
-  1 => 1048576,              ; max frame size: 1 MiB
+  1 => 1052672,              ; max frame: 1 MiB envelope + 4 KiB
   2 => true,                 ; supports resume
-  3 => true,                 ; supports push wake-up
+  3 => true,                 ; push wake-up: binding maximum; a home
+                             ; may not support it
   4 => 32,                   ; rekey cadence: 32 messages
   5 => 3,                    ; shaping level: full
   6 => 7,                    ; or 7 days
@@ -85,7 +84,7 @@ bearer-capabilities = {
 | Endpoint | The HTTPS origin a home serves. |
 | Operation path | The URL path that names a relay operation. |
 | Bearer token | An HTTP authorization token carrying a capability. |
-| Problem detail | A Concise Problem Details object ({{RFC9290}}). |
+| Relay error | The CBOR error map of the relay document. |
 
 # Endpoint and ALPN
 
@@ -104,7 +103,8 @@ Every operation is a POST to `/pamp/v1/<op>`, where `<op>` is the
 operation name; `v1` is the binding version. The home's public key is
 served by `GET /pamp/v1/home-key`, whose body is the canonical public
 key encoding. The request body is a CBOR map whose keys are the field
-numbers from `cddl/relay.cddl` (CDDL {{RFC8610}}). The response body is a CBOR map. Both
+numbers of the request maps in `cddl/envelope.cddl` (CDDL {{RFC8610}}),
+with the capability field omitted. The response body is a CBOR map. Both
 bodies are deterministic CBOR {{RFC8949}} (RFC 8949 section 4.2).
 
 | Operation | Path | Request fields | Response fields |
@@ -126,9 +126,9 @@ The capability an operation needs (delivery capability for deposit,
 device capability otherwise) travels in the `Authorization` header and
 never in the body.
 
-A home that does not recognise a path returns 404 with a problem detail.
+A home that does not recognise a path returns 404 with a relay error.
 A home that recognises the path but not the operation version returns 400
-with problem code 11, `version_unsupported`.
+with relay error code 11, `version_unsupported`.
 
 # Request headers
 
@@ -217,9 +217,7 @@ same discipline the size and time buckets apply to envelopes.
 
 The error object of the relay document is the base: the CBOR
 `relay-error` map is defined once, for every bearer, and this binding
-sends it as a Concise Problem Details body ({{RFC9290}}, the CBOR form of
-{{RFC9457}}), media type `application/concise-problem-details+cbor`,
-with the following fields:
+sends it as an `application/cbor` body with the following fields:
 
 ~~~
 relay-error = {
@@ -252,9 +250,10 @@ uses its own backoff.
 This binding is one transport profile. The native channel of the
 protocol is the direct document: two messages, authenticated by the
 pinned home composite key, with no names and no certificates. TLS
-remains here for camouflage. The home is authenticated at the operation
-layer by its pinned composite key, through its signed receipts and
-records; a TLS certificate cannot carry that key.
+remains here for camouflage. A TLS certificate cannot carry the home's
+composite key. In this binding the home is authenticated by TLS for
+every operation, and by its pinned composite key only where it signs:
+its deposit receipts.
 
 TLS 1.3 is required. A home MUST NOT accept TLS 1.2 or below. The
 client verifies the server certificate against the system trust store.
@@ -316,7 +315,9 @@ breaks TLS still cannot read the content. The binding's job is to move
 bytes, not to protect them.
 
 **The capability is the only secret in the header.** A capability in a
-log or a proxy is a deposit right, not a read right. Rotating the
+log or a proxy grants what its scope grants: a delivery capability is a
+deposit right; a device capability also allows fetch, ack and mailbox
+deletion, and is the more dangerous leak. Rotating the
 capability cuts off the leak. A client that logs requests with the
 `Authorization` header is broken.
 

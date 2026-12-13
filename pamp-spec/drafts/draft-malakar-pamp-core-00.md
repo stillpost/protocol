@@ -195,9 +195,10 @@ secret, `ct_x` is the X448 ephemeral public key and `pk_x` is the
 recipient's X448 public key. The result is 64 bytes. The label comes
 last, as in X-Wing.
 
-The construction has the shape of the X-Wing style combiners of the
-CFRG hybrid KEM framework {{I-D.irtf-cfrg-hybrid-kems}} and of NIST SP
-800-227 {{SP800-227}}, section 4.6.2, but it is its own instance: SHA-512
+The construction is a dual-PRF combiner in the sense of the CFRG hybrid
+KEM framework {{I-D.irtf-cfrg-hybrid-kems}} and of NIST SP 800-227
+{{SP800-227}}, section 4.6.2, shaped like X-Wing, but it is its own
+instance: SHA-512
 instead of SHA3-256, X448 instead of X25519, ML-KEM-1024 instead of
 ML-KEM-768, and its own label. No published analysis covers this exact
 instance. The combiner is therefore assumed (assumption H2 of the
@@ -208,15 +209,15 @@ instance.
 
 ## One-time prekey spool
 
-Each device keeps a small spool of one-time KEM keys, published as part
-of the locator. A sender that uses one gains forward secrecy for that
+The account keeps a small spool of one-time KEM keys, published in the
+intro key of its locator. A sender that uses one gains forward secrecy for that
 first message even if the intro key is later compromised. The locator is
 public, so two senders can pick the same one-time key; the device
 accepts each one-time key once, and a second message to it has only the
 forward secrecy of the intro key. Handing each key out once needs a
-home-side spool, which is left to a later revision. The device refills
-the spool when it is low; the relay reports the remaining count so the
-pool cannot starve silently.
+home-side spool, which is left to a later revision. The account's
+devices see which keys senders used and refill the spool when it is
+low.
 
 ## Exhaustion
 
@@ -291,7 +292,9 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/intro/1` | hybrid KEM combiner, sessions | core |
 | `pamp/sync/1` | sync blob key | core, devices |
 | `pamp/contact-token/1` | contact token | core |
-| `pamp/mailbox/1` | mailbox token | core, relay |
+| `pamp/mailbox/key/1` | session mailbox key | relay |
+| `pamp/mailbox/1` | mailbox token | relay |
+| `pamp/intro-cap/1` | intro capability from a contact token | relay |
 | `pamp/cover-mailbox/1` | cover mailbox token | shaping |
 | `pamp/pair/commit/1` | pairing commitment | core |
 | `pamp/pair/salt/1` | pairing salt (hashed) | core |
@@ -311,6 +314,7 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/channel/c2h/1` | direct channel, client to home | direct |
 | `pamp/channel/h2c/1` | direct channel, home to client | direct |
 | `pamp/onion/1` | onion layer key | onion |
+| `pamp/envelope-file/sig/1` | envelope-file signature input | envelopefile |
 | `pamp/ble/hint/1` | BLE advertisement hint | ble |
 | `pamp/room/1` | keys exported from a room | rooms, groups |
 | `pamp/room/kem/1` | hybrid KEM combiner, MLS interop profile | rooms |
@@ -326,8 +330,12 @@ phrase (devices document) and needs no HKDF label.
 | `pamp/epoch/exporter/1` | room exporter secret | groups |
 | `pamp/sync-mailbox/1` | sync mailbox token | devices |
 | `pamp/search-index/1` | local search index key | devices |
+| `pamp/search-conv/1` | per-conversation search key | devices |
+| `pamp/search-id/1` | masked conversation id in the index | devices |
 | `pamp/custody/shards/1` | commitment to a shard set | threshold |
 | `pamp/custody/custodians/1` | commitment to a custodian set | threshold |
+| `pamp/custody/root/1` | root key commitment | threshold |
+| `pamp/custody/home/1` | home key commitment | threshold |
 | `pamp/franking/1` | abuse-report franking key | content |
 | `pamp/call/1` | call key exported from a room | calls |
 | `pamp/call/1to1/1` | call base from a 1:1 session | calls |
@@ -403,8 +411,10 @@ implementation that produces these six values agrees with this
 document.
 
 Vector 2 uses a pairing PSK and a different `ss_intro`; vector 3 repeats
-vector 2 with `account_id_A` and `account_id_B` exchanged, so it checks
-that the salt binds the pair order. Vector 4 pins the per-message
+vector 2 with `account_id_A` and `account_id_B` given in the other
+order. Its values differ from vector 2: an implementation that matches
+vector 3 instead of vector 2 for that pair has forgotten to sort the
+identifiers. Vector 4 pins the per-message
 chain step (`k_msg`, `k_mac` and `k_chain` after one advance). Vector 5
 pins healing: a rekey secret mixed into `k_chain` and the resulting
 `k_chain`, `k_msg` and `k_mac`. All five are in the vector file.
@@ -461,8 +471,8 @@ profile, and the constants are:
 |---|---|---|
 | HTTPS | 32 messages or 7 days | a rekey fits in one envelope |
 | Envelope file | 32 messages or 7 days | no size limit |
-| BLE | 8 messages or 7 days | in-person sessions are short; a rekey is about 10 chunks |
-| LoRa | 4 messages or 30 days | a broadcast medium; a rekey costs 9 to 70 fragments, as the LoRa document states, and links carry few messages |
+| BLE | 8 messages or 7 days | in-person sessions are short; a rekey pads to size class 2, about 23 chunks |
+| LoRa | 64 messages or 30 days | a rekey pads to size class 2, about 22 to 179 fragments, as the LoRa document states, so rekeys are rare |
 
 These are fields 4 (messages) and 6 (days) of the bearer capabilities
 in the relay document; when field 6 is absent, the day limit is 7.
@@ -741,8 +751,7 @@ depends on them remains "target". The `stillpost-client` crate
 
 # Appendix B. CDDL module
 
-The normative schema is `cddl/crypto.cddl`, `cddl/identity.cddl` and
-`cddl/session.cddl` in the `pamp-spec` repository. The types in this
-document are also given in CDDL {{RFC8610}} in those modules. On any
-disagreement between a module and this document, this document is
-authoritative and the module is a defect.
+The types in this document are also given in CDDL {{RFC8610}}, as
+informative copies, in `cddl/crypto.cddl`, `cddl/identity.cddl` and
+`cddl/session.cddl` of the `pamp-spec` directory. This document is
+authoritative; a disagreement is a defect in a module.

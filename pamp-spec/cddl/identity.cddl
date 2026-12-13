@@ -29,6 +29,7 @@ roster = {
   4 => hybrid-sig,           ; signature by the signer named in field 5
   5 => uint,                 ; 0 = root, 1 = device
   6 => device-id,            ; signer device id when field 5 is 1
+  ? 7 => root-custody,       ; custody declaration (threshold document)
 }
 
 intro-key = {
@@ -58,6 +59,6 @@ revocation-flavour = &(
 succession-statement = {
   1 => account-id,           ; old account
   2 => account-id,           ; new account
-  3 => hybrid-sig,           ; signature by the old root
+  3 => bytes,                ; signature by the old 1.x root key
   4 => unix-seconds,         ; issued at
 }

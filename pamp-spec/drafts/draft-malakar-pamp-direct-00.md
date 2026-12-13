@@ -133,8 +133,10 @@ channel-input = {
 `home-id` is SHA-512 over the home's canonical public key encoding, cut
 to 32 bytes, as in the relay document; the client computes it from the
 pinned key. The time bucket is the one the home sends in field 4. The
-client refuses a bucket more than one minute from its own clock, which
-bounds how long a captured home finish stays usable.
+client does not check it against its own clock: a captured home finish
+is useless anyway, because it is bound to the client's nonce and
+ephemeral key. The bucket records when the home answered, for the
+client's probe log.
 
 The client verifies the signature against the pinned home key before it
 sends anything else. A mismatch is a pin break: loud refusal, as
@@ -144,7 +146,7 @@ Both KEM shared secrets and both nonces feed the schedule:
 
 ~~~
 PRK   = HKDF-Extract(client-nonce || home-nonce, kem-client || kem-home)
-K     = HKDF-Expand(PRK, "pamp/channel/1" || suite, 64)
+K     = HKDF-Expand(PRK, "pamp/channel/1" || uint16(suite), 64)
 K_c2h = HKDF-Expand(K, "pamp/channel/c2h/1", 32)
 K_h2c = HKDF-Expand(K, "pamp/channel/h2c/1", 32)
 ~~~
@@ -162,7 +164,8 @@ A frame is:
 channel-frame = {
   1: uint,          ; per-direction counter
   2: bstr .size 12, ; frame nonce
-  3: bstr,          ; ciphertext: one operation body
+  3: bstr,          ; ciphertext: one operation body, or an array
+                    ; of them (performance document)
   4: bstr,          ; fill to the size class
 }
 ~~~
@@ -180,9 +183,11 @@ to the profile's size class before it is sent. A frame that fails authentication
 opens a new one and treats the closure as a home event, logged loudly
 per the relay document's deviation rules.
 
-The maximum frame is 1 MiB (size class 6), the same ceiling as the
-HTTPS binding, so operation bodies move unchanged between the
-transports.
+The maximum frame is 1052672 bytes (1 MiB for a class 6 envelope plus
+4 KiB for the request, the AEAD tag and the framing), the same ceiling
+as the HTTPS binding, so operation bodies move unchanged between the
+transports. `uint16(suite)` above is the suite id as 2 bytes in network
+byte order.
 
 ## No negotiation
 
@@ -203,24 +208,24 @@ init makes the home answer with a fresh home finish, but the replayer
 cannot derive the channel keys, because it lacks the client's
 ephemeral secret, so the channel carries nothing. Each client init
 costs the home two decapsulations, one encapsulation and one composite
-signature, so a home SHOULD rate-limit client inits per source address
-and MAY require a cheap proof of work before it signs.
+signature, so a home SHOULD rate-limit client inits per source
+address.
 
 # Trust and pinning
 
-The home channel key is published beside the home signing key and is
-anchored in the key transparency log, exactly as the locator document
-specifies for the home key. The client pins it on first use. A pin
-break is a loud refusal. There are no certificates, no chains, no
-revocation lists: the transparency log is the revocation machinery,
-and its witnesses and gossip are the distributed proof that the pinned
-key is the key everyone else sees.
+The home channel key is published beside the home signing key, signed
+by it, and the home signing key's fingerprint is the home-id in each
+account's locator record, which the key transparency log covers. The
+client pins both keys on first use. A pin break is a loud refusal.
+There are no certificates, no chains and no revocation lists: a key
+change reaches clients through new locator records in the log.
 
 # Bearer mapping
 
 - **Direct TCP**: frames over a stream. The default mapping.
-- **QUIC** {{RFC9000}}: frames over a stream or a datagram flow. The
-  record layer is unchanged.
+- **QUIC** {{RFC9000}}: frames over a stream. The record layer is
+  unchanged. Datagrams are not used, because the record layer needs an
+  ordered stream.
 - **Tunnel**: the whole channel rides inside one HTTPS body between
   front and home, for paths that only pass web-shaped traffic.
 - **Store-and-forward bearers** (envelope-file, BLE, LoRa) do not use
@@ -324,5 +329,5 @@ carry are those of the relay document.
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/channel.cddl` in the `pamp-spec` directory,
-checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.
+An informative CDDL copy of these types is `cddl/channel.cddl` in the `pamp-spec` directory,
+checked together with the other modules. This document is authoritative; a disagreement is a defect in the module.

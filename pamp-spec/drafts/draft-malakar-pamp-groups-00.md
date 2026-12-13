@@ -48,7 +48,8 @@ This document defines the native group key agreement of the Private
 Asynchronous Messaging Protocol (PAMP): the epoch tree. Members occupy
 the leaves of a padded binary tree whose every node holds a hybrid
 post-quantum key pair; a commit rotates a member's path with a ladder
-of hashed secrets, delivers it with one hybrid KEM wrap per level, and
+of hashed secrets, delivers it with hybrid KEM wraps to the copath (one
+per level in a full tree), and
 derives the epoch secret at the root. Commits authenticate under the
 room's profile (a composite signature, or a deniable epoch MAC), and the
 delivery service stores the tree as opaque, shaped blobs. MLS remains as an interop profile with
@@ -145,8 +146,12 @@ document: the ML-KEM-1024 key pair is generated deterministically from
 the 64-byte seed `HKDF-Expand(s, "pamp/tree/kem/1", 64)` (the `d || z`
 seed of {{FIPS203}}), and the X448 private key is
 `HKDF-Expand(s, "pamp/tree/x448/1", 56)`. HKDF is {{RFC5869}} with
-SHA-512 throughout. The leaf's own secret is
-random at member add; every secret above it is a ladder step.
+SHA-512 throughout. A member generates its own leaf secret and
+publishes the public half of its leaf key pair, so no other member
+learns its leaf secret; every secret above the leaf is a ladder step.
+How a new member receives the tree and the current epoch secret when
+it is added (the equivalent of an MLS welcome message) is not specified
+in this revision.
 
 ## Tree hash
 
@@ -235,18 +240,28 @@ epoch-secret = HKDF-Expand(
     HKDF-Extract(room-id || epoch, path-secret[root]),
     "pamp/epoch/1", 64)
 K_aead      = HKDF-Expand(epoch-secret, "pamp/epoch/aead/1",     32)
-K_mac       = HKDF-Expand(epoch-secret, "pamp/epoch/mac/1",      32)
+K_room_mac  = HKDF-Expand(epoch-secret, "pamp/epoch/mac/1",      32)
 K_member    = HKDF-Expand(epoch-secret, "pamp/epoch/member/1",   32)
 K_exporter  = HKDF-Expand(epoch-secret, "pamp/epoch/exporter/1", 64)
 ~~~
 
-`K_aead` seeds the room's application AEAD; `K_mac` is the group MAC
+`K_aead` seeds the room's application AEAD; `K_room_mac` is the group MAC
 key of the MAC-only profile; `K_member` keys the encrypted member list
 that the delivery service stores as an opaque blob, which is how
 membership stays hidden from it (rooms document); `K_exporter` is the
 only surface a room ever exports, under the label `pamp/room/1`, and
 the calls document draws its media keys from it under `pamp/call/1`. Every child is domain-separated and none is ever used outside its
 label.
+
+A key exported from a room is
+
+~~~
+K_export = HKDF-Expand(K_exporter, label || context, L)
+~~~
+
+with the label `pamp/room/1` for generic exports and `pamp/call/1` for
+call keys, whose context is the room identifier and whose length is 64
+(calls document).
 
 # Authentication profiles
 
@@ -256,7 +271,7 @@ creation:
 1. **Signed.** The committer signs the deterministic CBOR {{RFC8949}}
    encoding of the commit with its composite key. Group management is
    attributable and not deniable.
-2. **MAC-only.** The commit carries a truncated HMAC under `K_mac`.
+2. **MAC-only.** The commit carries a truncated HMAC under `K_room_mac`.
    Any member could have produced it, so a commit is as deniable as a
    message. The cost is the rooms document's stated cost: any member
    can forge a membership change it could honestly have proposed.
@@ -289,7 +304,8 @@ document also publishes a self-update for the tree: a commit with no
 membership change that rotates its own path. Group state heals on the
 same automatic schedule as pairwise state, with no user action. The
 property is ROOM-4, and its bound is the same as PCS-1: healing is
-claimed after the cadence, not after one message.
+claimed after the cadence, not after one message. While a call runs in the room, self-updates are deferred until it
+ends (calls document).
 
 # Interop: the MLS profile
 
@@ -314,7 +330,9 @@ bounded mode), and the bridge is a trusted member of both rooms whose
 compromise is a member compromise, bounded by the same profile rules
 as any member. Because MLS commits are signed, a bridged room is
 created with the signed profile; a MAC-only room cannot be bridged, and
-the room's metadata says so at creation.
+the room's metadata says so at creation. The MLS side of a bridge uses
+a suite the MLS clients implement, which in practice is not post-quantum,
+so content that crosses the bridge loses CONF-2.
 
 What the mapping buys: the analyzed logarithmic structure carries its
 analyses over for the parts the two share, and that support is claimed
@@ -387,5 +405,5 @@ crate; `DeriveKeypair` is defined here.
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/groups.cddl` in the `pamp-spec` directory,
-checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.
+An informative CDDL copy of these types is `cddl/groups.cddl` in the `pamp-spec` directory,
+checked together with the other modules. This document is authoritative; a disagreement is a defect in the module.

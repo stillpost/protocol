@@ -1,12 +1,14 @@
 ; Private Asynchronous Messaging Protocol
-; Normative CDDL module: rooms and channels.
+; CDDL module: rooms and channels (rooms document).
 
+; Sent sealed to the initial members only; never readable by the DS.
 room-create = {
   1 => room-id,
-  2 => room-mode,            ; private (MLS) or channel
+  2 => room-mode,            ; private room (epoch tree) or channel
   3 => room-profile,         ; signed or mac-only
-  4 => [1* device-id],       ; initial members
-  5 => hybrid-sig,           ; owner signature
+  ? 4 => room-auth-mode,     ; mac-only rooms: collective or bounded
+  5 => bytes,                ; initial member list, sealed to the members
+  6 => hybrid-sig,           ; owner signature
 }
 
 room-mode = &(
@@ -15,28 +17,22 @@ room-mode = &(
 )
 
 room-profile = &(
-  signed: 1,                 ; standard MLS, non-repudiable
+  signed: 1,                 ; per-message signatures, non-repudiable
   mac-only: 2,               ; deniable, in-room forgery possible
 )
 
-room-commit = {
-  1 => room-id,
-  2 => epoch,
-  3 => sequence,
-  4 => bytes,                ; commit blob (opaque to the DS)
-  5 => hybrid-sig,           ; proposer signature
-}
+room-auth-mode = &(
+  collective: 1,
+  bounded: 2,
+)
+
+; Commits are the tree-commit of groups.cddl.
 
 ds-takeover = {
   1 => room-id,
-  2 => [1* candidate],       ; signed candidate list
-  3 => uint,                 ; epoch at takeover
-}
-
-candidate = {
-  1 => device-id,
-  2 => uint,                 ; seniority
-  3 => hybrid-sig,           ; candidate signature
+  2 => [1* device-id],       ; DS candidates in priority order
+  3 => hybrid-sig,           ; owner signature over fields 1 and 2
+  4 => uint,                 ; epoch at takeover
 }
 
 channel-post = {
@@ -44,5 +40,5 @@ channel-post = {
   2 => uint,                 ; post id
   3 => content,
   4 => hybrid-sig,           ; author signature
-  5 => unix-seconds,         ; posted at
+  5 => time-bucket,          ; posted at
 }

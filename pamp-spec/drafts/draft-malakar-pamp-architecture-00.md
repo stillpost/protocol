@@ -214,8 +214,8 @@ abstraction defines the bearer interface and lists the normative
 bindings.
 
 **Asynchrony of trust.** No service holds an account. Identity is a key
-pair, not a registration. A relay stores ciphertext under a token it
-cannot link to a person, and a room's membership is invisible to it. Two
+pair, not a registration. A relay stores ciphertext under a token keyed
+by a secret it does not hold, and a room's membership is invisible to it. Two
 homes are required to complete setup, so no single operator can deny
 service or observe the full picture.
 
@@ -240,12 +240,12 @@ decides how often they may be sent.
 |---|---|---|
 | Device | Device keys, session state, history, contacts | The root key (after setup), other accounts' contact sets |
 | Root (offline) | Root signature key, derived from the phrase | Anything else; it has no network |
-| Home (relay) | Mailbox tokens, envelopes, sizes, times | Sender, recipient identity, message content, group membership, contact graph |
+| Home (relay) | Mailbox tokens, envelopes, sizes, times, the public locator records it serves | Sender, message content, group membership, contact graph; which account a session mailbox belongs to |
 | Room delivery service | Room identifiers, commits, epochs | Member identities, message content; member count beyond the room's size bucket (in a small room the fetch count reveals it) |
 | Key transparency log | Locator records, tree heads | Contacts and contact graphs; the locator document states what the log operator learns from lookups |
 | Witness | Tree heads | Nothing beyond the head |
 | Bearer | Bytes in transit | Nothing it is not given: envelopes are already sealed |
-| Auditor | Log proofs, auditor updates | Labels and values (commitments only) |
+| Auditor | Tree heads, proofs and leaves (labels and commitments) | Records it does not fetch |
 
 ## Trust boundaries
 
@@ -370,10 +370,9 @@ commitment to the key bundle, a single-use 256-bit pre-shared secret
 (PSK) and the name of the existing device's home. Everything else the
 pairing needs (a mailbox, a capability to deposit to it, and the key
 that seals the bundle) is derived from the PSK. The key bundle itself
-travels sealed over any bearer, because it is too large for a code. The PSK makes the first
-session post-quantum secure immediately, even over a link that cannot
-carry an ML-KEM {{FIPS203}} ciphertext, and the hybrid rekey upgrades it in the
-background.
+travels sealed over any bearer, because it is too large for a code. The
+PSK gives the session between the two devices a post-quantum secret
+from its first message, alongside the hybrid KEM ({{FIPS203}}).
 
 The code is a secret. A camera at shoulder height reads it. The client
 says so before it shows one.
@@ -394,9 +393,11 @@ identifier, a content type in clear, or a group identifier.
 
 ## Mailbox token and delivery capability
 
-A mailbox token is derived per account, per peer, per home and per
-epoch, and it is
-rotated when a device is removed. The delivery capability is a rotatable
+A mailbox token is keyed by a secret of the session between the two
+parties and is per direction, per home and per epoch, so a home cannot
+compute it from account identifiers; a first message goes to an intro
+mailbox the locator publishes. A token is rotated when a device is
+removed. The delivery capability is a rotatable
 secret that a sender needs in order to deposit. Without it a home refuses
 the envelope, which bounds spam without an account system. A user can
 issue a fresh capability to a new correspondent and revoke it silently,
@@ -406,9 +407,7 @@ which is what "block" means here.
 
 An account registers with two homes. Setup may start with one; the client
 nags until the second exists. A sender deposits to both, and a recipient
-pulls from both. A home failure costs latency, not messages. Inter-relay
-delivery uses a resolve step, so a sender that knows only one home of a
-recipient can still deliver.
+pulls from both. A home failure costs latency, not messages.
 
 ## The bearer abstraction
 
@@ -424,7 +423,7 @@ Four bindings are normative in PAMP 1.0:
 | HTTPS | up to 1 MiB (size class 6) | 32 messages or 7 days | full | yes |
 | Envelope file | unbounded | 32 messages or 7 days | full | yes, by file |
 | Bluetooth LE | 182 bytes | 8 messages or 7 days | reduced | yes, in person |
-| LoRa | 51 to 222 bytes, by region | 4 messages or 30 days | minimal | no (pairing only) |
+| LoRa | 51 to 222 bytes, by region | 64 messages or 30 days | minimal | no (pairing only) |
 
 The direct channel of the direct document is a transport for the HTTPS
 binding's operation bodies, with the same parameters.
@@ -440,10 +439,10 @@ LoRa document states.
 A sender that holds a session seals a message into an envelope, fills it
 to the profile's bucket, and deposits it at both homes of the recipient
 under the current mailbox token and capability. The recipient's device
-polls, or receives a wake-up, fetches, opens and acknowledges. The
-acknowledgement carries the sequence number, signed by the home's
-signing key as the relay document specifies, and travels back over the
-same bearer.
+polls, or receives a wake-up, fetches, opens and acknowledges. The home
+answers each deposit with a receipt, signed by the home's signing key as
+the relay document specifies, which the sender keeps; the recipient's
+acknowledgement to the home is unsigned.
 
 A sender that holds no session fetches the locator, verifies it against
 the transparency log {{I-D.ietf-keytrans-protocol}}, checks the account identifier against the contact
@@ -646,7 +645,7 @@ for some rows, but no artifact establishes any statement yet.
 | CUST-2 | Seizure of fewer than t home custodians cannot forge a receipt, a disclosure or a canary, and the gap is visible per CANARY-1 | A11 | state machine | `state/custody` |
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | none (resource) | benchmark, CI | `perf/inbox-load` |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | A3 | benchmark + log model | `perf/kt-catchup` |
-| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified below N single verifications, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
 The precise statements are in the properties document of this set.
@@ -663,8 +662,8 @@ the protocol.
 
 **Hybrid means "secure if either half holds", not "twice as secure".**
 CONF-2 rests on the combiner being a dual-PRF. The core document's
-combiner is its own instance of the X-Wing style construction of
-{{SP800-227}}, and no published analysis covers that instance, so CONF-2
+combiner is its own dual-PRF combiner in the sense of {{SP800-227}},
+shaped like X-Wing, and no published analysis covers that instance, so CONF-2
 rests on that assumption until its artifact exists.
 
 **The MAC-only room profile allows in-room forgery.** Section 8.2 states
@@ -697,11 +696,12 @@ profiles account for them.
 
 This section follows {{RFC6973}}.
 
-**Minimisation.** A home holds a token, a ciphertext and a bucket. No
-profile, no contact, no group, no user key.
+**Minimisation.** A home holds what the relay document's seizure
+inventory lists. No profile, no contact, no group, no user key.
 
-**Unlinkability.** Tokens rotate, are per home, and are not derived from
-the account identifier in a way a home can test. Sender identity never
+**Unlinkability.** Session tokens rotate, are per home, and are keyed by
+a session secret, so a home cannot test them against account
+identifiers. Sender identity never
 appears on the wire in a form a home can verify.
 
 **Observability.** A user can see what a home can see: the client shows
@@ -715,7 +715,8 @@ cannot see a message's TTL. An
 operator that keeps logs is out of profile, and the operator guide says so.
 
 **Distribution.** The threat model includes a legal compeller (A11). The
-answer is architectural: no accounts to hand over, no content to produce,
+answer is architectural: no account registrations to hand over, no
+content to produce,
 two homes, mirrors, and clients that install without an app store.
 
 # IANA considerations
@@ -754,6 +755,15 @@ It also requests:
 
 It requests no MLS code point: the MLS interop profile of the rooms
 document uses a private-use value, which IANA does not assign.
+
+Other documents of the set make these requests, listed here so the set
+has one index: the `PAMP` HTTP authentication scheme (https document);
+the underscored DNS names `_pamp` and `_pamp-home` (locator document);
+content types 1 to 19 (content, calls, rooms and locator documents);
+relay operations and relay errors (relay and onion documents). Initial
+values for the Algorithm Identifiers, Bearer Identifiers and Envelope
+Versions registries are to be fixed in the next revision; this
+revision names their entries but assigns no numbers.
 
 # Implementation status
 

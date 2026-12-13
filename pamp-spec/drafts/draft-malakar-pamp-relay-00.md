@@ -19,10 +19,8 @@ author:
     email: "raj@stillpost.dev"
 normative:
   RFC8949:
-  RFC9457:
   RFC8610:
 informative:
-  RFC9290:
   RFC3552:
   RFC6973:
   RFC7942:
@@ -34,7 +32,6 @@ informative:
     date: 2024-08
     seriesinfo:
       FIPS: "204"
-  I-D.ietf-keytrans-architecture:
   RFC9110:
 --- abstract
 
@@ -43,7 +40,7 @@ Messaging Protocol (PAMP). A relay is a home: it stores sealed envelopes
 under a mailbox token and serves them to devices that hold the matching
 capability. It defines the abstract bearer interface, the relay
 operations, the mailbox token and delivery capability, the two-home
-redundancy, inter-relay delivery, the exposed and deviating home, and
+redundancy, the exposed and deviating home, and
 the error vocabulary. It carries META-1, META-3, AVAIL-1, AVAIL-2,
 REPL-1, SEIZ-1, DELAY-1, CANARY-1 and PROBE-1.
 
@@ -80,7 +77,7 @@ state.
 | Bearer | A way to move bytes: HTTPS, envelope file, BLE, LoRa. |
 | Device capability | A secret held by an account's devices that authorises fetch, ack, capability and mailbox operations on a mailbox token. |
 | Bearer capabilities | The parameters a bearer reports. |
-| Problem details | A Concise Problem Details object ({{RFC9290}}). |
+| Relay error | The CBOR error map every binding returns. |
 
 # The bearer interface
 
@@ -129,7 +126,8 @@ sender to restart the deposit.
 
 A bearer error is one of: `too_large`, `unavailable`, `timeout`,
 `auth_failed`, `refused`, `interrupted`. The relay maps these to the
-appropriate HTTP {{RFC9110}} status or problem detail at the binding layer.
+appropriate HTTP {{RFC9110}} status and a relay error at the binding
+layer.
 
 # Relay operations
 
@@ -165,7 +163,8 @@ stores the envelope under the token and returns an acknowledgement with
 the assigned sequence number. A deposit without a valid capability is
 refused. A deposit whose size class does not match the bytes is refused.
 
-An acknowledgement is a CBOR map `{1: seq, 2: sig}`. A home with a
+An acknowledgement is a CBOR map `{1: seq, 2: sig, 3: time-bucket}`;
+it returns the time bucket so the sender can rebuild the signed input. A home with a
 published signing key signs it: `sig` is the home's composite signature (the ML-DSA {{FIPS204}}-87
 plus Ed448 suite of the core document) over the deterministic CBOR {{RFC8949}}
 encoding of
@@ -176,9 +175,8 @@ encoding of
   3: envelope-hash,        ; SHA-512 of sealed envelope, cut to 32
   4: home-id,              ; SHA-512 of the home public key, cut to 32
   5: time-bucket,          ; the home's current time bucket
-  6: mailbox-commit,       ; SHA-512("pamp/ack/mailbox/1"
+  6: mailbox-commit }      ; SHA-512("pamp/ack/mailbox/1"
                            ;   || mailbox-token), cut to 32
-  7: epoch }               ; the mailbox epoch
 ~~~
 
 The envelope hash is SHA-512 over the sealed envelope bytes of the
@@ -186,16 +184,18 @@ deposit, cut to 32. `home-id` is SHA-512 over the home's canonical
 public key encoding, cut to 32. The time bucket is Unix time divided by
 60, so a receipt pins the minute of deposit and nothing finer.
 
-The home's signing key is stable, published at `GET /pamp/v1/home-key`
-(the body is the canonical public key encoding), and anchored in the
-key.transparency {{I-D.ietf-keytrans-architecture}} log. A client pins the key the first time it verifies
+The home's signing key is stable and published at `GET
+/pamp/v1/home-key` (the body is the canonical public key encoding); its
+fingerprint is also the home-id in the account's locator record. A
+client pins the key the first time it verifies
 an ack and treats a later change as a pin break. A client MUST verify
 the signature
 against the key it pinned for that home and MUST treat a mismatch as a
 pin break (loud refusal). The ack reveals nothing but the sequence
-number, the envelope hash, the home, the time bucket, a commitment to
-the mailbox token and the mailbox epoch; it carries no sender and no
-recipient. A client that has not pinned a key for a home accepts an
+number, the envelope hash, the home, the time bucket and a commitment
+to the mailbox token; it carries no sender and no recipient. Two
+clients that compare receipts can tell whether they deposited to the
+same mailbox. A client that has not pinned a key for a home accepts an
 empty `sig`; once it has pinned one, an empty `sig` is a pin break.
 
 ## Divergence receipts
@@ -267,7 +267,13 @@ A mailbox is created by the first operation that presents a mailbox
 token the home does not know together with a device capability: the
 home binds the token to that capability. Further device capabilities
 are added with this operation and the device scope. The pairing mailbox
-of the core document is created this way.
+of the core document is created this way. Because the first claim wins,
+a recipient creates each of its mailboxes before anyone else can know
+the token: a sender deposits only under a token whose epoch the
+recipient has announced in the session, and the recipient creates the
+mailbox at both homes before it announces the epoch. The intro mailbox
+is created at account setup, before the locator that names it is
+published.
 
 ## capability-revoke
 
@@ -308,11 +314,11 @@ published until it sees it in a head it trusts.
 
 ## prekey-count
 
-A device asks the home for the remaining count of one-time prekeys in
-its spool. The home returns the count. The device refills the spool when
-the count falls below a threshold. A home that reports a wrong count is
-detected when a sender finds the spool empty, which is a degradation,
-not a security failure.
+This operation is reserved in this revision. One-time prekeys are
+published in the locator, so a home cannot know which have been used;
+the device itself tracks consumption, as the core document says. A
+later revision that adds a home-side spool will define the operation.
+A home answers it with `not_found`.
 
 ## push-subscribe
 
@@ -333,25 +339,45 @@ returns success.
 
 ## Mailbox token
 
-A mailbox token is 32 bytes, derived per account, per home, per peer and
-per epoch:
+A mailbox token is 32 bytes. A session's mailbox tokens are derived from
+a secret only the two parties hold, the session's root key `K_root` of
+the core document:
 
 ~~~
-mailbox-token = SHA-512(
-  "pamp/mailbox/1" || account_id || peer_account_id
-  || home_id || epoch)[0:32]
+K_mbox        = HKDF-Expand(K_root, "pamp/mailbox/key/1", 32)
+mailbox-token = HKDF-Expand(K_mbox,
+                  "pamp/mailbox/1" || recipient-account-id
+                  || home-id || uint64(epoch), 32)
 ~~~
 
-It is rotated when a device is removed or a capability is revoked. The
-home knows `home_id`, but not the account identifiers behind a token.
-Including the peer keeps one sender's queue apart from another's, so
-deposits from different senders are not mixed in one queue. The cost
-is that a home sees one token per correspondent and can count the
+`recipient-account-id` names the side that fetches the mailbox, so each
+direction of a session has its own tokens; `home-id` is the home's
+fingerprint; `epoch` is the recipient's mailbox epoch, a counter the
+recipient announces to its peer inside the session when it rotates the
+token, encoded as 8 bytes in network byte order. A token rotates when a
+device is removed or a capability is revoked.
+
+Because the derivation is keyed by a session secret, a home cannot
+compute or test a token from account identifiers, even though it holds
+the public locator records. Including the recipient and keeping one
+session per pair keeps one sender's queue apart from another's. The
+cost is that a home sees one token per correspondent and can count the
 tokens a device fetches together; the shaping profile and cover
-mailboxes bound this. A home that also holds locator records, or that
-colludes with the log operator, can test a token against a pair of
-known account identifiers; the token hides the pair only from a party
-that does not know both identifiers.
+mailboxes bound this.
+
+**Intro mailbox.** A first message is sent before a session exists. Each
+home entry of the recipient's locator names an intro mailbox token,
+random and published (field 5 of `home-entry`). Deposits there need an
+intro capability that a holder of a contact token can compute:
+
+~~~
+intro-cap = SHA-512("pamp/intro-cap/1" || contact-token)[0:32]
+~~~
+
+The account registers the hash of each live token's intro capability
+at its homes and removes it when it revokes the token. The intro
+mailbox is linked to the account by design: a home learns that someone
+holding a contact token wrote to the account, and not who.
 
 ## Delivery capability
 
@@ -361,9 +387,10 @@ deposit, which bounds spam without an account system. A user can issue
 a fresh capability to a new correspondent and revoke it silently, which
 is what "block" means here.
 
-A capability is scoped: deposit only, for one mailbox token, at one home,
-until revoked or expired. A capability that has expired is treated as
-revoked.
+A capability has a scope (deposit, for a correspondent, or device, for
+another device of the same account), one mailbox token and one home,
+and holds until revoked or expired. A capability that has expired is
+treated as revoked.
 
 # Homes, two of them
 
@@ -409,7 +436,8 @@ else:
 
 | State | What it is | What a dump proves |
 |---|---|---|
-| Mailbox tokens | Opaque, per account, per home, per peer, per epoch | That a mailbox existed. No account, no contact, no content |
+| Mailbox tokens | Keyed by a session secret, per direction, per home, per epoch | That a mailbox existed. No account, no contact, no content |
+| Intro mailboxes and intro capability hashes | Published per account | That someone holding a contact token wrote to the account |
 | Sealed envelopes | AEAD and MAC bodies under recipient keys | Nothing without the recipient's session state |
 | Size and time classes | Bucketed and padded | That bytes moved in a bucket |
 | Delivery capabilities | Stored as hashes | Which mailboxes a sender may reach, nothing more about the sender |
@@ -422,8 +450,9 @@ else:
 
 A seized database contains ciphertexts, opaque mailbox tokens, the
 home's own signatures and the public locator records it serves. The
-records name accounts and their contact tokens; nothing in the database
-links a mailbox token to an account, and no contact graph, room
+records name accounts and their contact tokens, and each account's
+intro mailbox is linked to it by design. Nothing in the database links
+a session mailbox token to an account, and no contact graph, room
 membership or plaintext is in it.
 
 ## Behaviour a home MUST uphold
@@ -493,8 +522,9 @@ home cannot distinguish probes from traffic.
 
 # Errors
 
-Relay errors are reported as Concise Problem Details ({{RFC9290}}), the
-CBOR counterpart of RFC 9457 problem details. The error object is:
+Relay errors are reported as a CBOR map. It is modelled on the problem
+details of RFC 9457, but it is not a Concise Problem Details object
+(RFC 9290), whose keys differ. The error object is:
 
 ~~~
 relay-error = {
@@ -595,12 +625,13 @@ clock is involved (REPL-1).
 
 This section follows {{RFC6973}}.
 
-**Minimisation.** A home holds a token, a ciphertext and a bucket. No
-profile, no contact, no group, no user key. This is the minimisation
-guidance of RFC 6973 applied concretely.
+**Minimisation.** A home holds what the seizure inventory lists: tokens,
+ciphertexts, buckets, capability hashes and the public locator records
+it serves. No profile, no contact, no group, no user key.
 
-**Unlinkability.** Tokens rotate, are per home, and are not derived
-from the account identifier in a way a home can test. Sender identity
+**Unlinkability.** Session tokens rotate, are per home, and are keyed by
+a session secret, so a home cannot test them against account
+identifiers. Sender identity
 never appears on the wire in a form a home can verify.
 
 **Observability.** A user can see what a home can see: the client shows
@@ -645,8 +676,8 @@ the shared wire types.
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/relay.cddl` in the `pamp-spec` repository.
-On any disagreement between the module and this document, this document is authoritative and the module is a defect.
+An informative CDDL copy of these types is `cddl/relay.cddl` in the `pamp-spec` repository.
+This document is authoritative; a disagreement is a defect in the module.
 
 # Appendix B. Constants
 

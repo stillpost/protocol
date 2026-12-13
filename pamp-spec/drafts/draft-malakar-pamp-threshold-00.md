@@ -106,7 +106,8 @@ split with Shamir secret sharing {{SHAMIR}} over GF(256), byte by byte,
 into n shards, with 2 <= t <= n <= 255. A shard is a share index from 1
 to n and 32 share bytes. Each shard is presented to its custodian as a
 24-word BIP-39 {{BIP39}} phrase of its 32 share bytes, together with its
-share index, which the custodian keeps with it. A single shard reveals
+share index, written as a decimal number, which the custodian keeps
+with it and enters again at assembly. A single shard reveals
 nothing about the entropy. The declaration below publishes a
 commitment to the shard set, which is only computationally hiding, so
 against an adversary who also holds the declaration the guarantee is
@@ -117,13 +118,23 @@ root-custody = {
   1: uint,   ; t
   2: uint,   ; n
   3: bstr,   ; commitment to the shard set, domain pamp/custody/shards/1
-  4: bstr,   ; root key commitment, as in the core document
+  4: bstr,   ; root key commitment
+  5: bstr,   ; root signature over fields 1 to 4
 }
 ~~~
 
-The custody declaration is signed by the root key over its
-deterministic CBOR {{RFC8949}} encoding and carried in the
-roster. Every current device can see that the account is under
+The commitments are:
+
+~~~
+shard-set   = SHA-512("pamp/custody/shards/1"
+                || encode([* [index, SHA-512(shard)]]))
+root-commit = SHA-512("pamp/custody/root/1" || encode(bstr(root-pk)))
+~~~
+
+where the array lists the shards in index order and `encode` is
+deterministic CBOR {{RFC8949}}. Field 5 is the root key's signature over
+the deterministic CBOR encoding of fields 1 to 4. The declaration is
+carried in the roster, as its optional field 7. Every current device can see that the account is under
 threshold custody and what (t, n) is; no device can see the shards.
 
 ## Assembly
@@ -166,10 +177,9 @@ home key of the relay document) in a creation ceremony, splits it into
 n shards and erases it. This document does not specify distributed
 key generation, so the whole key exists once, in the ceremony; after
 it, the key is never written to disk and never held by any single
-operator. The home's custody declaration is
-published in the key transparency log beside the home key, so every
-client can see the home's custody posture: (t, n) and a commitment to
-the custodian set.
+operator. The home's custody declaration is published by the home
+beside its home key and pinned with it, so every client can see the
+home's custody posture: (t, n) and a commitment to the custodian set.
 
 ~~~
 home-custody = {
@@ -178,8 +188,13 @@ home-custody = {
   3: bstr,   ; custodian set commitment, pamp/custody/custodians/1
   4: bstr,   ; home key commitment
   5: bool,   ; key kept assembled continuously
+  6: bstr,   ; home signature over fields 1 to 5
 }
 ~~~
+
+`custodians = SHA-512("pamp/custody/custodians/1" || encode([* custodian
+public key]))`, with the keys sorted bytewise, and `home-commit =
+SHA-512("pamp/custody/home/1" || encode(bstr(home-pk)))`.
 
 All fields are the home's own statement. A client can check the
 signature on the declaration but cannot verify that the home follows
@@ -299,7 +314,7 @@ declarations.
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/custody.cddl` in the `pamp-spec` directory,
+An informative CDDL copy of these types is `cddl/custody.cddl` in the `pamp-spec` directory,
 checked together with the other modules. On any disagreement between
 the module and this document, this document is authoritative and the
 module is a defect.

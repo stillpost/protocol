@@ -89,8 +89,16 @@ every 15 minutes:
 
 ~~~
 window = floor(Unix time / 900)
-hint   = HMAC-SHA-512(ble-secret, "pamp/ble/hint/1" || window)[0:8]
+hint   = HMAC-SHA-512(ble-secret,
+           "pamp/ble/hint/1" || uint64(window))[0:8]
 ~~~
+
+`uint64(window)` is the window as 8 bytes in network byte order. A
+scanner also checks the hints of the previous and next windows, to
+tolerate clock skew at a boundary. A device SHOULD change its hint at
+the same moment the platform rotates its resolvable private address;
+when the two rotate at different times, a scanner can link the old
+hint to the new one through the unchanged address.
 
 HMAC is {{RFC2104}}. A contact that holds the BLE secret computes the
 current hint and recognises the device; a scanner without it sees an
@@ -104,10 +112,12 @@ optional.
 # Connection
 
 A connection uses a single GATT service with two characteristics: one
-for deposit (write) and one for fetch (notify). The client opens the
-connection, writes envelopes to the deposit characteristic and reads
-notifications from the fetch characteristic. The connection is closed
-when the queue is empty or the user walks away.
+for deposit (write) and one for fetch (notify). Both devices serve the
+service; neither is a home. A device writes to its peer's deposit
+characteristic the envelopes it holds for the peer, each still
+addressed by the peer's mailbox token, and receives the peer's
+envelopes as notifications on the fetch characteristic. The connection
+is closed when both queues are empty or the user walks away.
 
 # Delay-tolerant delivery
 
@@ -118,7 +128,10 @@ envelope is dropped and, if the sender asked for it, a failure is
 recorded locally.
 
 A device that receives an envelope over BLE acknowledges it on the same
-connection. If the connection drops before the ack, the sender sends
+connection with a 33-byte notification: one status byte (0 accepted, 1
+refused) followed by the first 32 bytes of SHA-512 over the envelope.
+The acknowledgement is not signed; it only lets the sender drop the
+envelope from its queue. If the connection drops before the ack, the sender sends
 the envelope again on the next encounter, and the receiver's replay
 rules of the core document discard the duplicate.
 

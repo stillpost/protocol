@@ -6,6 +6,7 @@ root-custody = {
   2: uint,                   ; n
   3: bytes .size 64,         ; commitment to the shard set, domain pamp/custody/shards/1
   4: bytes .size 64,         ; root key commitment
+  5: hybrid-sig,             ; root signature over fields 1 to 4
 }
 
 home-custody = {
@@ -14,4 +15,5 @@ home-custody = {
   3: bytes .size 64,         ; commitment to the custodian set, domain pamp/custody/custodians/1
   4: bytes .size 64,         ; home key commitment
   5: bool,                   ; key kept assembled continuously (self-declared)
+  6: hybrid-sig,             ; home signature over fields 1 to 5
 }

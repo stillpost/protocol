@@ -166,7 +166,7 @@ the artifact will live; most do not exist yet.
 | CUST-2 | Seizure of fewer than t home custodians cannot forge a receipt, a disclosure or a canary, and the gap is visible per CANARY-1 | A11 | state machine | `state/custody` |
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | none (resource) | benchmark, CI | `perf/inbox-load` |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | A3 | benchmark + log model | `perf/kt-catchup` |
-| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified below N single verifications, ML-DSA-87 halves individually, with fallback | A3 | benchmark + batch soundness | `perf/batch-verify` |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | A2 | test | `perf/bearer-loss` |
 
 # Formal statements
@@ -201,10 +201,10 @@ and later uses both oracles is outside this statement.
 Adversary: A10. Tool: CryptoVerif for the combiner, Tamarin for the
 protocol with each oracle.
 Artifact: `cryptoverif/hybrid-combiner`, `tamarin/core-pq`.
-Dependency: assumption H2. The core document's combiner is its own
-instance of the X-Wing style construction of SP 800-227 {{SP800-227}}
-and the CFRG hybrid-KEM framework {{I-D.irtf-cfrg-hybrid-kems}}, and no
-published analysis covers that instance; until the CONF-2 artifact
+Dependency: assumption H2. The core document's combiner is a dual-PRF
+combiner in the sense of SP 800-227 {{SP800-227}} and the CFRG
+hybrid-KEM framework {{I-D.irtf-cfrg-hybrid-kems}}, shaped like X-Wing,
+and no published analysis covers that instance; until the CONF-2 artifact
 establishes the dual-PRF property for it, CONF-2 rests on H2.
 
 **SYNC-1 (sync blob).** The adversary learns the plaintext of a sync
@@ -249,10 +249,14 @@ Artifact: `tamarin/auth`, lemma `injective_agreement`.
 
 **AUTH-2 (key-compromise impersonation resistance).** Revealing the
 long-term keys of device `e` does not let the adversary impersonate
-another honest device `d` to `e`: a message that `e` accepts as coming
-from `d` in a session was sealed by `d`, unless `d` or the session state
+another honest device `d` to `e` in a session that `e` and `d` have
+already established: a message that `e` accepts as coming from `d` in
+that session was sealed by `d`, unless `d` or the session state
 of `e` was revealed. Session authentication rests on ratchet MAC keys
 derived from KEM secrets that `e`'s long-term keys alone do not give.
+The statement does not cover a new session that the adversary opens to
+`e` in `d`'s name; how the initiator of a session is authenticated is
+AUTH-1's concern.
 Adversary: A8. Tool: Tamarin.
 Artifact: `tamarin/auth`, lemma `kci_resistance`.
 
@@ -307,9 +311,9 @@ deliveries. The statement is about the bytes the relay must see, not
 about a global observer.
 
 **META-3 (shaping).** For every message and every shaping profile `P`,
-the observable (size class, time class) pair is a function of `P` and of
-the client's send schedule only, and is constant within a size class:
-two plaintexts whose padded envelopes fall in the same size class are
+the size class depends only on the padded length class of the envelope,
+and the time class only on `P` and the client's send schedule: two
+plaintexts whose padded envelopes fall in the same size class are
 indistinguishable by size. Formally: the map from plaintext to the
 observable sequence is constant on each bucket class. A simulation over the profile tables checks this
 for the shipped constants.
@@ -613,8 +617,8 @@ Adversary: A3. Tool: benchmark plus the log model of ID-2.
 Artifact: `perf/kt-catchup`.
 
 **PERF-3 (batch verification).** For N composite receipt signatures,
-the Ed448 halves verify together in at most twice the cost of one
-Ed448 verification via random-coefficient batching; the ML-DSA-87
+the Ed448 halves verify together via random-coefficient batching at a
+total cost below that of N individual Ed448 verifications; the ML-DSA-87
 halves, which have no such batching, are verified individually. Any
 batch failure falls back to individual verification, and any
 individual failure is a loud refusal under AVAIL-2.

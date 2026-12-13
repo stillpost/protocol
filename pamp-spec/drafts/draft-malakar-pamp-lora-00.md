@@ -51,7 +51,7 @@ contact: a session must exist before a LoRa link is useful.
 LoRa reaches places the other bearers do not: a field, a valley, a ship
 at sea. It does so at 51 to 222 bytes per packet and a duty cycle
 measured in percent. PAMP puts LoRa last in the bearer list, gives it
-the smallest frames and the most frequent rekey, and refuses to carry a first contact over it, because an ML-KEM-1024 {{FIPS203}}
+the smallest frames and the rarest rekey, and refuses to carry a first contact over it, because an ML-KEM-1024 {{FIPS203}}
 ciphertext is 1568 bytes and a single introduction would consume dozens
 of packets and most of a duty cycle.
 
@@ -77,7 +77,9 @@ This binding runs over raw LoRa between two radios; it does not use a
 LoRaWAN network server. The frame size is a per-link constant taken
 from the maximum application payload of the region and data rate in the
 LoRaWAN regional parameters {{LORAWAN-RP}}: 51 bytes at the slowest
-data rates up to 222 bytes at the fastest. Both ends of a link are
+data rates up to 222 bytes at the fastest. Raw LoRa has no such
+limits of its own; using LoRaWAN's keeps transmissions within the
+regional dwell-time rules those limits were set for. Both ends of a link are
 configured with the same frame size; nothing is negotiated. A client
 MUST fragment every envelope into encoded fragments no larger than the
 frame. Each fragment is:
@@ -122,11 +124,15 @@ already imposes.
 
 # Discovery
 
-There is no discovery over LoRa. A device learns its peer's LoRa address
-out of band, by pairing over a richer bearer or by an envelope file. The
-address is stored in the session state and is not rotated by the
-protocol. A long-lived address on a broadcast medium is a linkable
-identifier; see the privacy considerations.
+There is no discovery over LoRa, and raw LoRa has no link-layer
+address. Two devices agree out of band, by pairing over a richer bearer
+or by an envelope file, on a link configuration: frequency, spreading
+factor, bandwidth and sync word. A receiver keeps every fragment it
+hears on that configuration and tries to reassemble it; only the
+intended recipient can open the result. The configuration is stored in
+the session state and is not rotated by the protocol. A long-lived
+configuration on a broadcast medium is a linkable identifier; see the
+privacy considerations.
 
 # No first contact
 
@@ -142,10 +148,14 @@ for short messages. The user is told this before relying on a LoRa
 link.
 
 The same arithmetic makes rekeying the costly part of a LoRa link: a
-rekey carries a hybrid KEM ciphertext of about 1.6 KiB, which is about 9
-fragments at 222 bytes and about 70 at 51 bytes. The cadence of 4
-messages is a security choice for a broadcast medium, and its airtime
-cost is stated here rather than hidden.
+rekey carries a fresh hybrid KEM public key and an encapsulation, about
+3.2 KiB, and pads to size class 2 (4096 bytes): about 22 fragments at
+222 bytes and about 179 at 51 bytes. At the slowest data rates and a 1%
+duty cycle that is hours of channel time. The cadence is therefore 64
+messages or 30 days. The cost is weaker healing than on other bearers:
+a compromised session state stays useful to an attacker for up to 64
+messages, and the properties document's PCS-1 bound counts rounds, not
+time.
 
 # Shaping
 
@@ -165,7 +175,7 @@ bearer-capabilities = {
   1 => uint,                 ; max frame: the link's, 51 to 222
   2 => false,                ; supports resume
   3 => false,                ; supports push wake-up
-  4 => 4,                    ; rekey cadence: 4 messages
+  4 => 64,                   ; rekey cadence: 64 messages
   5 => 1,                    ; shaping level: minimal
   6 => 30,                   ; or 30 days
 }
@@ -174,8 +184,7 @@ bearer-capabilities = {
 There is no resume: a fragment set is atomic. There is no push: the
 recipient polls the channel or is told by the carrier. The day limit is
 longer than on other bearers because a LoRa link may carry a message a
-week and a rekey costs dozens of packets; the message cadence still
-bounds how much any one key protects.
+week and a rekey costs dozens to hundreds of packets.
 
 # Properties carried by this document
 
@@ -192,9 +201,9 @@ packets. The envelopes are sealed, so content is safe, but the existence
 of traffic, its timing and its size are visible to a local observer.
 Shaping does not help much on LoRa; the defence is the seal.
 
-**LoRa addresses are long-lived.** Because there is no discovery, an
-address stored in a session stays there. A user who changes devices
-without re-pairing keeps the old address.
+**LoRa link configurations are long-lived.** Because there is no
+discovery, a configuration stored in a session stays there. A user who
+changes devices without re-pairing keeps the old configuration.
 
 # Privacy considerations
 
@@ -202,11 +211,12 @@ This section follows {{RFC6973}}.
 
 **What a listener learns.** A LoRa packet carries a fragment of a
 sealed envelope and no content. A listener in range learns the link
-addresses, which are long-lived and therefore link every packet of a
-device over time; the fragment-set id, which ties the fragments of one
-envelope together; and the sequence number and total count, which give
-the envelope's size class. It learns timing. It does not learn the
-account behind an address unless it learns that elsewhere.
+configuration, which is long-lived and therefore links a pair's
+traffic over time; the fragment-set id, which ties the fragments of one
+envelope together; the sequence number and total count, which give the
+envelope's size class; timing; and, with direction finding, roughly
+where a transmitter is. It does not learn the account behind a link
+unless it learns that elsewhere.
 
 # IANA considerations
 
@@ -231,7 +241,7 @@ implement.
 | Constant | Value |
 |---|---|
 | Frame size | 51 to 222 bytes, per region and data rate |
-| Rekey cadence | 4 messages or 30 days |
+| Rekey cadence | 64 messages or 30 days |
 | Typing indicators | not sent |
 | Read state | not sent |
 | First contact | not supported |

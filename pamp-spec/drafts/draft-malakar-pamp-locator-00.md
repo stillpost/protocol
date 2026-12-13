@@ -60,16 +60,16 @@ properties ID-1, ID-2, ID-3 and META-4.
 # Introduction
 
 PAMP has no account directory. A device that wants to reach an account
-for the first time needs three things: a way to name the account without
-learning its identifier, a way to learn where its homes are, and a way to
+for the first time needs three things: a way to name the account that
+can be handed out and rotated, a way to learn where its homes are, and a way to
 know that the record it received is the same one every other client sees.
 This document provides all three.
 
 The locator is the single source of truth for an account's reachability.
 It is signed by the root key, versioned by a monotone counter, and
 committed to a key transparency log {{I-D.ietf-keytrans-architecture}}. The contact token is a public,
-rotatable value that resolves to an account through the locator without
-revealing the account identifier to anyone who holds the token. DNS
+rotatable value that resolves to an account through the locator; the
+token itself does not contain the account identifier. DNS
 discovery lets a domain advertise a home without the client having to
 trust the domain for anything but a pointer.
 
@@ -88,7 +88,7 @@ trust the domain for anything but a pointer.
 | Intro key | The long-term hybrid KEM key a stranger uses to start a session. |
 | Key transparency log | The append-only, audited log of committed locator records. |
 | Witness | A party that co-signs a tree head and holds nothing else. |
-| VRF label | A pseudorandom label under which a client looks up a record, hiding which account it asked about. |
+| VRF label | A pseudorandom label under which a record is stored; only the log operator can map it to an account. |
 | Merge delay | The published window between a record being committed and being mergeable. |
 | Forward record | A DNS TXT record that maps a domain to a home root and endpoint. |
 | Reverse record | A DNS TXT record that maps a home endpoint back to the domain it serves. |
@@ -128,7 +128,9 @@ the index.
 
 An account may hold many tokens and rotate them at will. Issuing a new
 token costs nothing but a sync-blob update. Revoking a token means
-deleting its salt from the sync blob; the token then resolves to nothing.
+deleting its salt from the sync blob and publishing a locator version
+without it; the log operator then removes the token from its index, and
+the token resolves to nothing.
 Blocking a correspondent is done by revoking the token it holds, which
 reveals nothing about the account to that correspondent.
 
@@ -150,12 +152,10 @@ A client that does not want the log operator to learn who is asking MAY
 resolve through an onion hop of the onion document: the request peels
 at the hop, the hop performs the resolve and the locator-get, and the
 operator sees the hop's address, not the client's. Combined with the
-VRF label, the operator then holds neither the asker nor the
-asked-about account: it sees an opaque label arrive from a hop. The
-honest limit: the hop now occupies the position the operator occupied,
-so the client treats the hop with the same probe and pinning rules as
-any relay, and the operator still learns that a lookup happened, only
-not by whom or for whom.
+operator no longer learns who asked. It still learns which account was
+looked up, because it maps every token and label to its account. The
+limit: the hop now sees the asker, so the client treats the hop with
+the same probe and pinning rules as any relay.
 
 # Locator record
 
@@ -179,6 +179,7 @@ locator-record = {
   10 => roster,              ; the roster this record answers to
   11 => locator-signer,      ; who signed field 8
   ? 12 => unix-seconds,      ; staged update: effective at this time
+  13 => bytes,               ; root public key
 }
 
 locator-signer = {
@@ -195,6 +196,7 @@ home-entry = {
   2 => bytes .size 32,       ; home-id (relay document)
   3 => bearer-profile-id,    ; preferred bearer profile (0..15)
   4 => tstr,                 ; optional TURN URL, empty when absent
+  5 => bytes .size 32,       ; intro mailbox token (relay document)
 }
 ~~~
 
@@ -207,7 +209,11 @@ key}`; it may be empty.
 ## Signing
 
 The signature covers the deterministic CBOR {{RFC8949}} encoding of a
-map that holds fields 1 through 7, 10, 11 and, when present, 12. It does not cover field 8 (the
+map that holds fields 1 through 7, 10, 11, 13 and, when present, 12.
+Field 13 carries the root public key, so that a sender with no prior
+contact can verify the record: it checks that the account identifier
+in field 1 is the hash of field 13, as the core document defines it,
+then verifies the signatures with that key. It does not cover field 8 (the
 signature itself) or field 9 (the KT proof): the proof is added by the log
 operator and is not part of the signed content. The signature algorithm
 is the hybrid ML-DSA-87 {{FIPS204}} plus Ed448 {{RFC8032}} of the core document.
@@ -245,13 +251,16 @@ when it takes effect, not who signed it.
 ## Staged updates and the veto window
 
 There are no accounts, so a hostile locator update is the account
-takeover of this protocol. A locator record MAY carry field 12, an
-effective time in the future. A record whose effective time has not
+takeover of this protocol. A locator record may carry field 12, an
+effective time in the future. A device-signed record that changes the
+homes or the intro key MUST carry it, so such a change is always
+staged and can be vetoed. A record whose effective time has not
 arrived is **staged**: homes MUST keep serving the current record until
 that time, and clients that observe a staged record MUST surface a
 "locator change pending" notice to the account's devices. The staged
 record enters the key transparency log like any other, so contacts see
-it as an unverified addition under the usual warning rule.
+it as pending, and a client warns its user before relying on a pending
+record.
 
 Any current device MAY veto a staged update by publishing a locator with
 a higher version and an effective time at or before the staged one. A
@@ -313,6 +322,7 @@ kt-proof = {
   3 => bytes,                ; consistency proof
   4 => bytes,                ; VRF output (label mask)
   5 => [1* bytes],           ; witness signatures (2f+1)
+  6 => bytes,                ; VRF proof for the label
 }
 ~~~
 
@@ -339,9 +349,9 @@ record is in the tree.
 The log operator also holds a contact index: at publish it sees the
 record's account id (it must, to compute the label) and stores the pair
 `contact-token -> label` for the tokens in the record. A resolve request
-names a contact token and gets a label back. The index links tokens that
-were published together, which is why an account publishes at most one
-contact token per locator version and rotates it in a new version.
+names a contact token and gets a label back. Every token of an account
+maps to that account's label, so the index ties all of an account's
+published tokens together.
 
 Merged leaves are append-only. A new locator version produces a new
 leaf; a leaf still inside its merge delay is pending and can be
@@ -388,7 +398,7 @@ change.
 ## Split views
 
 A log operator that equivocates serves different tree heads to different
-clients. Two tree heads that disagree for the same epoch, each validly
+clients. Two tree heads that disagree for the same tree size, each validly
 signed, are machine-checkable equivocation evidence: they cannot both
 be honest, and no interpretation reconciles them. A client that holds
 two such heads, or that receives a head which disagrees with one it
@@ -524,9 +534,11 @@ lets a home move endpoints without breaking existing clients.
 
 This section follows {{RFC3552}}.
 
-**A stolen root key can replace the locator.** The merge delay limits
-the damage to a 24-hour window, and gossip detects the change, but the
-account MUST be recovered from the phrase. The protocol does not promise
+**A stolen root key can replace the locator.** A client accepts a record
+only once its leaf has merged, so a replacement takes effect after the
+24-hour merge delay; during the delay the pending record is visible to
+the account's own devices, and the user can recover the account from
+the phrase. After it, the replacement is live until recovery. The protocol does not promise
 to prevent a compromise of the root key; it promises to make it visible.
 
 **A home or log operator can serve a stale locator.** Version
@@ -538,7 +550,8 @@ redundancy.
 **A log operator can equivocate.** The witness co-signing and the gossip
 rule are the defence. An operator that colludes with f+1 or more
 witnesses can produce two validly co-signed heads, and witness refusal
-no longer stops it; gossip between affected clients still reveals it.
+no longer stops it, and ID-2 gives no guarantee; gossip between
+affected clients may still reveal it.
 
 **DNS is not authenticated.** The forward and reverse records are
 pointers. Authentication comes from the pinned home key, not from DNS.
@@ -599,8 +612,8 @@ locator-resolve and 501 for locator-publish. Those properties remain
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/locator.cddl` in the `pamp-spec`
-repository. On any disagreement between the module and this document, this document is authoritative and the module is a defect.
+An informative CDDL copy of these types is `cddl/locator.cddl` in the `pamp-spec`
+repository. This document is authoritative; a disagreement is a defect in the module.
 
 # Appendix B. Constants
 

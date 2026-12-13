@@ -91,6 +91,7 @@ content = {
   3 => uint,                  ; ttl seconds (0 = none)
   4 => uint,                  ; thread id (0 = none)
   5 => uint,                  ; parent message counter (0 = none)
+  ? 6 => uint,                ; parent author: 0 the peer, 1 the sender
 }
 ~~~
 
@@ -98,10 +99,12 @@ content = {
 registry. The payload is deterministic CBOR {{RFC8949}} matching the schema for that
 type. A reference to an earlier message is its ratchet counter, carried in
 field 5; the protocol defines no separate message hash. A counter is
-unique only within one sending chain. In this revision a parent
-reference names a message of the conversation's other party in a 1:1
-session; how a parent names a message of the sender's own chain, or of
-another member in a room, is an open item for the next revision.
+unique only within one sending chain, so in a 1:1 session field 6 says
+whose chain the counter is in: 0 (the default) for a message the peer
+sent, 1 for one the sender itself sent. An edit (type 5) and a withdraw
+(type 6) always name the sender's own message and set field 6 to 1. How
+a parent names a message of another member in a room is an open item
+for the next revision.
 
 `sealed-body` and `envelope-body` in the CDDL {{RFC8610}} module
 `cddl/envelope.cddl` of the `pamp-spec` directory
@@ -324,7 +327,9 @@ report is deniable. The mechanism is message franking {{FRANKING}},
 turned around: the evidence travels to the reported account's own
 devices, not to a moderation server.
 
-Each sealed body is implicitly franked. The franking key is
+Abuse reports are defined for 1:1 sessions only in this revision; rooms
+have no per-message MAC key to frank with. Each sealed body of a 1:1
+session is implicitly franked. The franking key is
 `HMAC-SHA-512(K_mac_i, "pamp/franking/1")`, cut to 32 bytes, derived
 from the message MAC key of the message, and the tag is
 `HMAC-SHA-512(franking-key, SHA-512(envelope))`, cut to 32 bytes.

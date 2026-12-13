@@ -133,8 +133,10 @@ connects.
 
 ## What it holds
 
-The sync blob holds the conversation list, read watermarks, settings and
-contact tokens. It does not hold message history, which is device-local.
+The sync blob holds the conversation list, read watermarks, settings,
+contact-token salts, and a log of the recent sequence numbers the
+account's devices fetched and acknowledged at each home (used for loss
+attribution, relay document). It does not hold message history, which is device-local.
 It does not hold keys, which are derived.
 
 ## Encryption
@@ -152,7 +154,9 @@ with every new device at pairing. It is stored in the account state, not
 in the root. It rotates when a device is removed: the rotating device
 picks a new secret, re-encrypts the blob and sends the new secret to
 every remaining device in a `sync-key-rotation` record, signed by a
-current roster device and sealed to each remaining device's KEM key. A
+current roster device and sent as an ordinary sealed message in the
+session between the rotating device and each remaining device (the
+device-to-device session that pairing created, core document). A
 removed device keeps only the old secret, so it can read old copies of
 the blob but not the new one (SYNC-1).
 
@@ -162,13 +166,13 @@ The sync blob is stored as a normal envelope at both homes, under its own
 mailbox token:
 
 ~~~
-sync-token = SHA-512("pamp/sync-mailbox/1" || account_id || home_id
-                     || epoch)[0:32]
+sync-token = HKDF-Expand(HKDF-Extract("", sync-secret),
+               "pamp/sync-mailbox/1" || home-id || uint64(epoch), 32)
 ~~~
 
-`home_id` and `epoch` are as in the mailbox token of the relay
-document; the sync token is that construction with the account as its
-own peer and its own label.
+`home-id` and `epoch` are as in the mailbox token of the relay document.
+The token is keyed by the sync secret, so a home cannot compute it from
+the account identifier.
 
 It is fetched on device startup and on manual sync. A device that cannot
 reach either home uses its last cached copy and marks the sync state
@@ -284,8 +288,11 @@ deterministically, for example after an update:
   "pamp/search-index/1", 32)`, with HKDF as in {{RFC5869}}, where
   `vault-key` is the device's local storage key, which never leaves
   the device. Each
-  conversation gets a subkey derived from the index key and the
-  conversation identifier.
+  conversation gets a subkey,
+  `HKDF-Expand(index-key, "pamp/search-conv/1" || conversation-id, 32)`,
+  and the index stores the conversation identifier masked as
+  `HMAC-SHA-512(index-key, "pamp/search-id/1" || conversation-id)`, cut
+  to 16 bytes.
 - A token is the UTF-8 text normalised with NFKC and lowercased, then
   HMAC-SHA-512 with the conversation subkey, cut to 16 bytes. Postings
   store the message counter only, never the text.
@@ -355,8 +362,8 @@ This section follows {{RFC7942}}.
 
 The `pamp` crate implements phrase encoding and derivation, the backup
 container, and the roster, revocation and succession types. The
-`stillpost-client` crate implements setup, join and recover, and asserts
-that the root seed is not written to the device store. Leases, renewal,
+`stillpost-client` crate implements setup, join and recover. Leases,
+renewal,
 sync blobs, the sync-key rotation record and remote wipe are not
 implemented. The client asserts that the root seed is never written to
 its store, which is one part of the DEV-2 invariant; the artifact the

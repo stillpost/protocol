@@ -14,6 +14,8 @@ locator-record = {
   10 => roster,              ; the roster this record answers to
   11 => locator-signer,      ; who signed field 8
   ? 12 => unix-seconds,      ; staged update: effective at this time
+  13 => bytes,               ; root public key; SHA-512 under
+                             ; pamp/account-id/1 must equal field 1
                              ; (absent = effective immediately)
 }
 
@@ -24,9 +26,10 @@ locator-signer = {
 
 home-entry = {
   1 => tstr,                 ; home URL or hint
-  2 => bytes .size 32,       ; home public key (Ed448 fingerprint form)
+  2 => bytes .size 32,       ; home-id: SHA-512 of the home key, cut to 32
   3 => bearer-profile-id,    ; preferred bearer profile
   4 => tstr,                 ; optional TURN URL (empty when absent)
+  5 => bytes .size 32,       ; intro mailbox token at this home
 }
 
 bearer-profile-id = uint .le 15
@@ -37,6 +40,7 @@ kt-proof = {
   3 => bytes,                ; consistency proof
   4 => bytes,                ; VRF output (label mask)
   5 => [1* bytes],           ; witness signatures (2f+1)
+  6 => bytes,                ; VRF proof for the label
 }
 
 kt-log-entry = {

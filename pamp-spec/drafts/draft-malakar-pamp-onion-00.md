@@ -111,7 +111,7 @@ K_i = HKDF-Expand(HKDF-Extract("", kem(h_i)),
                   "pamp/onion/1" || hop-id, 32)
 ~~~
 
-`hop-id` is SHA-512 over the hop's canonical public key encoding, cut
+`hop-id` is SHA-512 over the hop's channel key encoding, cut
 to 32 bytes. Each K_i comes from a fresh encapsulation and seals one
 message, so the AEAD nonce is zero.
 
@@ -159,10 +159,14 @@ decapsulates, opens the sealed bytes, checks the onion capability
 against its stored hash, reads the next address and the inner layer,
 replaces the inner layer's fill with fresh random bytes so the
 forwarded bytes are exactly the size class it received, and forwards.
-It keeps nothing: no session, no circuit table, no record of the onion
-beyond a per-capability rate-limit counter that lasts one minute. A hop
-dump holds nothing about any onion that has passed, which is the same
-seizure-inventory discipline the relay document applies to homes.
+It keeps nothing about the onion: no session and no circuit table. Its
+only state is the hashes of the onion capabilities it issued, each
+marked used once it has forwarded a layer, until the capability
+expires. A hop dump holds those hashes and nothing about any onion that
+has passed, which is the same seizure-inventory discipline the relay
+document applies to homes. Because a capability is used once, a
+recorded layer replayed into the hop is refused, so a replay cannot be
+used to trace a layer to its exit.
 
 A layer that does not open, or whose capability fails, is dropped.
 Neither failure produces a report to the sender: the sender's deposit
@@ -175,9 +179,11 @@ costs it a decapsulation, so a hop MUST rate-limit by source address.
 # Choosing hops
 
 A relay that forwards onions publishes a hop record: its address and
-its channel key, signed by its home key and anchored in the key
-transparency log exactly as the locator document specifies for home
-keys. Hop lists are signed by whoever publishes them, mirrorable and
+its channel key, signed by its home key. A hop SHOULD rotate its channel
+key at least daily and publish the new record; a hop key that is later
+compromised, together with recorded traffic, reveals the next-hop
+addresses of every layer sealed to it, so rotation bounds that exposure
+(see the limits table). Hop lists are signed by whoever publishes them, mirrorable and
 carried out of band. A client SHOULD rotate its hop choice per deposit
 batch.
 
@@ -186,13 +192,13 @@ and means an ordinary direct deposit.
 
 # Capabilities and spam
 
-Every layer carries a delivery capability for the hop it enters. A hop
-issues onion capabilities through the relay's `capability-issue`
-operation with its own hop id in place of a mailbox token, and revokes
-them the same way; a hop that stops honouring revocations is probed off
-the hop list. A capability is valid for a bounded number of forwards,
-and a sender SHOULD use each one for a single deposit, so the
-capability does not link a sender's deposits at the hop. The hop that
+Every layer carries an onion capability for the hop it enters. A client
+obtains one by sending the hop a `capability-issue` request in hop
+form: no device capability and no mailbox token, only the SHA-512 hash,
+cut to 32 bytes, of a 32-byte capability the client generated. The hop
+stores the hash with an expiry, rate-limited by source address. Each
+capability is good for one forward, so it does not link a sender's
+deposits at the hop and it doubles as the hop's replay protection. The hop that
 issues a capability learns the address that asked for it, so a client
 SHOULD obtain onion capabilities through another hop or through the
 HTTPS or Tor profile. Rate limits apply at every layer, so the spam
@@ -218,6 +224,7 @@ hiding the sender's address, and the profile states it.
 | Latency | Deposit latency multiplies by the hop count. |
 | Receipts | No signed receipt reaches the sender (see Acknowledgements). |
 | Size | The onion is one size class on every link, visible as such. |
+| Hop key compromise | A hop channel key compromised later, with recorded traffic, reveals the next-hop addresses of the layers sealed to it; daily key rotation bounds the window. |
 | Debuggability | No per-hop failure attribution exists, by design. A deposit that fails is retried on fresh hops. |
 
 # Profiles and interop
@@ -234,9 +241,10 @@ Two compositions, both permitted:
    Tor circuit. The native onion then adds layered wrapping inside
    the circuit, which is redundant cover, not a dependency.
 
-The native design exists for the bearers Tor cannot use: a BLE
-hand-off, an envelope file on a memory card, a LoRa fragment stream.
-No circuit survives those bearers; a layered wrap does.
+Onion layers are bytes, so part of a path can in principle cross a
+store-and-forward bearer to a hop that accepts layers there; no circuit
+survives such a bearer. This revision defines hop behaviour only for
+network bearers.
 
 ## The HTTPS profile
 
@@ -249,10 +257,10 @@ the web exists, and like raw sealed bytes where it does not.
 | ID | Property | Status in this draft |
 |---|---|---|
 | SEIZ-1 | A fully exposed intermediary's state yields no account linkage: the dump holds only values already served to it | target |
+| CENS-1 | Blocking resistance | target |
 
 For a hop, SEIZ-1 means a hop dump holds nothing about onions that have
 passed.
-| CENS-1 | Blocking resistance | target |
 
 "target" means the statement exists and the artifact does not. The
 property this document exists for, that neither the recipient home
@@ -291,9 +299,9 @@ made.
 
 # IANA considerations
 
-This document requires no IANA actions. It adds relay operation 12,
-`onion-forward`, to the relay operation list of the relay document,
-which is not an IANA registry.
+This document asks IANA to register relay operation 12,
+`onion-forward`, in the PAMP Relay Operations registry created by the
+architecture document.
 
 # Implementation status
 
@@ -308,5 +316,5 @@ existing definitions of the relay and direct documents.
 
 # Appendix A. CDDL module
 
-The normative schema is `cddl/onion.cddl` in the `pamp-spec` directory,
-checked together with the other modules. On any disagreement between the module and this document, this document is authoritative and the module is a defect.
+An informative CDDL copy of these types is `cddl/onion.cddl` in the `pamp-spec` directory,
+checked together with the other modules. This document is authoritative; a disagreement is a defect in the module.

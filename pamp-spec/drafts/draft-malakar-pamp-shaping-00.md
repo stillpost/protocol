@@ -93,7 +93,9 @@ envelope; the size class describes the envelope before fragmentation.
 
 A client that deposits over a bearer that carries a time class MUST
 round the deposit to the end of the class window, and a home MUST store
-the class it received. A client
+the class it received. Windows are aligned to UTC: a class of length L
+seconds has windows that start at multiples of L seconds since the Unix
+epoch. A client
 compares the class it sees at fetch with the class it deposited; a
 mismatch is a deviation the client logs.
 
@@ -145,10 +147,10 @@ profile that sets d = 0 has no cover, which is the default.
 
 ## Bucket independence (META-3)
 
-The observable (size class, time class) pair is a function of the
-profile and of the client's send schedule only, and is constant within
-a size class: two plaintexts whose padded envelopes fall in the same
-class cannot be told apart by size. The time class does not depend on
+The size class depends only on the padded length class of the
+envelope, and the time class only on the profile and the client's send
+schedule: two plaintexts whose padded envelopes fall in the same class
+cannot be told apart by size. The time class does not depend on
 the size. A property test is to check this exhaustively for the default
 tables; it does not exist yet. A profile that correlates the two is
 broken.
@@ -179,7 +181,8 @@ implements these three operations can carry any bearer.
   the home's origin and the size, but not the content.
 - **SOCKS5**: the bearer runs over a SOCKS5 ({{RFC1928}}) proxy,
   including Tor's.
-- **Onion**: the bearer runs over a three-hop onion circuit. Each hop
+- **Onion**: the onion-wrapped deposits of the onion document, or a
+  three-hop circuit (see Onion routing). Each hop
   sees only its neighbour. The home sees only the last hop.
 - **VPN**: the bearer runs over a system VPN. The VPN operator sees the
   home's origin and the size, but not the content.
@@ -237,7 +240,7 @@ These are normative positions of the protocol:
 4. **Any byte channel is a bearer.** The envelope file is normative: an
    email attachment, a git push, a QR code on paper and a USB stick all
    carry envelopes.
-5. **Nothing to ban.** No phone number, no email, no account, no
+5. **Nothing to ban.** No phone number, no email, no platform account, no
    identifier any platform can demand. Blocking degenerates to blocking
    IP addresses, which fronts, multiple homes and offline bearers
    absorb.

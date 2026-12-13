@@ -2,7 +2,7 @@
 ; Normative CDDL module: device-local encrypted search index.
 ;
 ; This index never leaves the device. It is defined here so that a
-; backup restore rebuilds it deterministically.
+; device can rebuild its own index deterministically.
 
 search-index = {
   1 => uint,                 ; format version (1)

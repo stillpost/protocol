@@ -13,6 +13,7 @@ relay-op = &(
   prekey-count: 9,
   mailbox-delete: 10,
   push-subscribe: 11,
+  onion-forward: 12,         ; onion document
 )
 
 relay-error = {
@@ -59,7 +60,6 @@ ack-input = {
   4: bstr .size 32,          ; home id
   5: uint,                   ; time bucket (Unix time / 60)
   6: bytes .size 32,          ; mailbox commitment
-  7: uint,                    ; mailbox epoch
 }
 
 ; coercion visibility (relay document, the exposed and deviating home)

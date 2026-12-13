@@ -19,6 +19,8 @@ author:
 normative:
   RFC8949:
 informative:
+  RFC5510:
+  RFC8032:
   RFC7748:
   FIPS203:
     title: "Module-Lattice-Based Key-Encapsulation Mechanism Standard"
@@ -118,10 +120,13 @@ inbox. Does not disturb: CONF-1 and AUTH-1 are unchanged because the
 envelope stays sealed until open; REPL-1 is unchanged because the
 replay check runs at open against the same window. The scope of a
 corrupt envelope is that envelope alone, found at open. The one bound
-is the skipped-key window of the core document (1000 keys, 7 days): a
-conversation left unopened past it would lose messages, so at fetch a
-client advances the ratchet, from the counters in front of each
-envelope, far enough that no fetched message falls outside the window.
+is the skipped-key window of the core document (1000 keys, 7 days),
+which discards keys by age and count whether or not a conversation was
+opened. A client therefore opens at fetch, as an exception, every
+envelope whose key the window would otherwise discard before the
+conversation is opened, and stores its plaintext under its local
+storage key. Keys are not kept longer than the window allows, so FS-1
+is unchanged; the exception is bounded by the window.
 PERF-1 is the measurable statement.
 
 ## Hedged fetches
@@ -139,8 +144,8 @@ shaping document still governs when the pair is issued.
 ## Batch receipt verification
 
 The Ed448 halves of composite receipts verify in batches:
-random-coefficient batching checks N Ed448 signatures at a cost of at
-most twice a single Ed448 verification. ML-DSA-87 has no such batch
+random-coefficient batching checks N Ed448 ({{RFC8032}}) signatures at
+a total cost below that of N individual verifications. ML-DSA-87 has no such batch
 verification, so its halves are verified one by one; the saving is the
 Ed448 share of the cost.
 A batch failure falls back to individual verification, and any
@@ -181,11 +186,13 @@ defines; multiplexing changes framing only.
 An envelope fragmented for a store-and-forward bearer is erasure-coded
 first: the fragments become n symbols, of which any k reconstruct the
 envelope. A lossy bearer retransmits the missing symbols, not the
-envelope. The code is a systematic Reed-Solomon erasure code over
-GF(2^8) with the primitive polynomial 0x11d, the field the Stillcode
-codec also uses: n <= 255 symbols, the first k of which carry the
-envelope in order, each symbol one fragment payload of the bearer, and
-every symbol tagged with its index. Does not disturb: the code runs over sealed bytes
+envelope. The code is the Reed-Solomon code over GF(2^m) of
+{{RFC5510}} with m = 8, which fixes the generator matrix, the symbol
+layout and the padding of the last source symbol: n <= 255 encoding
+symbols, the first k of which are the envelope in order, each one
+fragment payload of the bearer and tagged with its index. The transfer
+length (the envelope's padded length) and the symbol length travel
+with every symbol, as that document's object transmission information. Does not disturb: the code runs over sealed bytes
 and adds no trust; the bearer profile gains two constants, n and k.
 PERF-4 is the measurable statement. The BLE and LoRa bindings of this
 revision fragment without erasure coding; adopting it is a target for
@@ -211,7 +218,7 @@ profile. A client that removes a budget silently is out of profile.
 |---|---|---|
 | PERF-1 | Inbox load: first-message render after a fetch is O(1) in session state (lazy verification) | target |
 | PERF-2 | Locator catch-up is amortized O(1) via witness-signed checkpoints | target |
-| PERF-3 | N composite receipts: Ed448 halves batch-verified, ML-DSA-87 halves individually, with fallback | target |
+| PERF-3 | N composite receipts: Ed448 halves batch-verified below N single verifications, ML-DSA-87 halves individually, with fallback | target |
 | PERF-4 | A fragmented envelope survives the loss of any n-k erasure symbols | target |
 
 "target" means the statement exists and the artifact does not.
@@ -251,5 +258,4 @@ This section follows {{RFC7942}}.
 No implementation exists. The mechanisms are target status. Of the
 primitives they reuse, the direct channel is the direct document, the
 checkpoints are the transparency machinery of the locator document,
-and the erasure core is the Reed-Solomon codec of the stillcode
-document.
+and the erasure code uses the same field as the Stillcode codec.

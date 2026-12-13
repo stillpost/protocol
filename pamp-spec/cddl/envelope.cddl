@@ -20,52 +20,54 @@ envelope-body = {
 
 delivery-capability = bytes .size 32
 
+; A request's capability field is omitted in the HTTPS binding, which
+; carries the capability in the Authorization header.
+
 deposit-request = {
   1 => mailbox-token,
-  2 => delivery-capability,
+  ? 2 => delivery-capability,
   3 => envelope,
 }
 
 fetch-request = {
   1 => mailbox-token,
-  2 => delivery-capability,  ; device capability
+  ? 2 => delivery-capability,  ; device capability
   3 => uint,                 ; cursor (0 = from the start)
 }
 
 ack-request = {
   1 => mailbox-token,
-  2 => delivery-capability,  ; device capability
+  ? 2 => delivery-capability,  ; device capability
   3 => uint,                 ; sequence number acknowledged
 }
 
 deposit-ack = {
   1 => uint,                 ; assigned sequence number
-  2 => bytes,                ; signature; empty in edition 0
+  2 => bytes,                ; home signature over ack-input (relay.cddl)
+  3 => uint,                 ; the home's time bucket, as signed
 }
 
 mailbox-delete-request = {
-  1 => delivery-capability,  ; device capability
+  ? 1 => delivery-capability,  ; device capability
   2 => mailbox-token,
 }
 
 capability-issue-request = {
-  1 => delivery-capability,  ; device capability
+  ? 1 => delivery-capability,  ; device capability
   2 => mailbox-token,
-  3 => uint,                 ; scope: 1 = deposit only
+  3 => uint,                 ; scope: 1 = deposit, 2 = device
   4 => uint,                 ; expiry (unix seconds, 0 = none)
-}
-
-capability-issue-response = {
-  1 => delivery-capability,  ; the new capability
+  5 => bytes .size 32,       ; SHA-512 of the new capability, cut to 32
 }
 
 capability-revoke-request = {
-  1 => delivery-capability,  ; device capability
+  ? 1 => delivery-capability,  ; device capability
   2 => delivery-capability,  ; capability to revoke
 }
 
+; prekey-count is reserved in this revision (relay document).
 prekey-count-request = {
-  1 => delivery-capability,  ; device capability
+  ? 1 => delivery-capability,  ; device capability
 }
 
 prekey-count-response = {

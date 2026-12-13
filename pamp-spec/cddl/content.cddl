@@ -7,6 +7,7 @@ content = {
   3 => ttl-seconds,          ; 0 = no expiry
   4 => uint,                 ; thread id (0 = none)
   5 => uint,                 ; parent message counter (0 = none)
+  ? 6 => uint,               ; parent author: 0 the peer, 1 the sender
 }
 
 content-type = &(

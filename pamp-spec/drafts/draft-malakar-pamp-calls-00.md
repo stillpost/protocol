@@ -97,11 +97,13 @@ call-base = HKDF-Expand(K_exporter, "pamp/call/1" || room-id, 64)
 ~~~
 
 and `call-key(n)` follows from it as above. A call keeps the key of the
-epoch it started in. A commit that advances the epoch, whether it adds
-or removes a member, ends the call's key: the members still in the room
-start a new call under the new epoch. A member who joins the room
-therefore never receives the key of a call that began before it
-joined.
+epoch it started in. A commit that adds or removes a member ends the
+call's key: the members still in the room start a new call under the
+new epoch, so a member who joins the room never receives the key of a
+call that began before it joined. Self-update commits (the healing of
+the groups document) are deferred while a call runs in the room, so
+routine healing does not cut a call; group healing therefore waits
+until the call ends, which bounds ROOM-4 by the call's length.
 
 ## Key rotation
 
@@ -109,7 +111,9 @@ A sender rotates its key every hour of its own clock by incrementing
 `n`; every media frame carries the `n` it was sealed under (field 6), so
 a receiver follows the sender and needs no shared clock. A receiver
 accepts `n` equal to or one below the highest it has seen from that
-sender and derives keys it missed in order. Rotation limits how much
+sender and derives keys it missed in order. The per-sender sequence
+continues across rotations and is never reset within a call, so a
+nonce is never repeated under any key. Rotation limits how much
 media one key protects; it does not heal a compromise within a call,
 because every key follows from `call-base`.
 
@@ -137,7 +141,7 @@ media-frame = {
   1: uint,          ; per-sender sequence
   2: bstr .size 12, ; frame nonce
   3: bstr,          ; AEAD ciphertext of one media packet
-  4: bstr,          ; MAC: truncated HMAC-SHA-512, 16 bytes
+  4: bstr .size 16, ; MAC: truncated HMAC-SHA-512
   5: bstr,          ; fill to the media bucket
   6: uint,          ; key rotation counter n
 }
@@ -178,6 +182,10 @@ call-control = {
   ? 5 => uint,               ; offer only: chain counter of the 1:1 key
 }
 ~~~
+
+Field 4 MUST be present in an offer; when it is absent elsewhere, the
+scheme of the offer applies. Field 5 MUST be present in a 1:1 offer and
+is absent in room calls.
 
 The session description is a subset of SDP {{RFC8866}}: only the
 fields needed for audio and video are
@@ -330,6 +338,7 @@ implemented, and no room call exists. CALL-1 remains "target".
 
 # Appendix B. CDDL
 
-The `media-frame` type and field 4 of `call-control` are defined in
-`cddl/content.cddl`. On any disagreement between the module and this
-document, this document is authoritative and the module is a defect.
+The `media-frame` type and fields 4 and 5 of `call-control` are
+defined in
+`cddl/content.cddl`. This document is authoritative; a disagreement is a defect in the
+module.

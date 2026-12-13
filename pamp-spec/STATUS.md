@@ -113,6 +113,16 @@ an appendix.
   acks are per device capability; capability hashes are SHA-512/32;
   media frames carry the rotation counter; call offers carry the chain
   counter.
+- Second review pass (2026-12-14), code still to follow: session mailbox
+  tokens keyed by K_root (pamp/mailbox/key/1), intro mailbox and intro
+  capability; deposit-ack returns the time bucket and ack-input drops the
+  epoch; locator carries root-pk (field 13) and home-entry field 5;
+  content field 6 (parent author); sync payload contact-token salts and
+  ack log; rooms CDDL reshaped (no room-commit, owner-signed candidate
+  list); LoRa rekey cadence 64 messages; prekey-count reserved.
+- Also deferred to -01: the welcome flow for a new room member; numbers
+  for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
+  registries; parent references in rooms; abuse reports in rooms.
 - The `pamp`, `stillpost-client` and `pamp-relay` code follows the
   2026-12-11 schema changes and predates the 2026-12-12 documents: the
   hostile-middle machinery (canary, probes, direct channel, onion,

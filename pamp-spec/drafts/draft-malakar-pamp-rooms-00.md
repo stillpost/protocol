@@ -50,7 +50,7 @@ Messaging Protocol (PAMP). A room is a group on the epoch tree of the
 groups document, with a MAC-only application profile as the default and
 a signed profile as the alternative, and an MLS (Messaging Layer
 Security) interop profile through which deployed MLS clients can join a
-bridged room. Membership is hidden from the delivery service. A channel
+bridged room; only a room on the signed profile can be bridged. Membership is hidden from the delivery service. A channel
 is a broadcast with signed posts. The document carries ROOM-1, ROOM-2,
 ROOM-3, ROOM-4, META-2 and DENY-2.
 
@@ -66,7 +66,8 @@ level and the delivery-service (DS) contract, and defines an MLS
 interop profile. A deployed MLS client cannot join a PAMP room
 directly, because the profile's ciphersuite is in the MLS private-use
 range; it joins through a bridge, as the groups document describes,
-with the limits stated there.
+with the limits stated there. Only a room on the signed profile can be
+bridged, so a room on the default MAC-only profile has no MLS members.
 
 The largest design decision in this document is the MAC-only application
 profile. It replaces the per-message signature that standard MLS uses
@@ -86,11 +87,11 @@ CBOR {{RFC8949}}, sealed under the room's epoch protection.
 
 | Term | Meaning |
 |---|---|
-| Room | A group conversation with MLS state and hidden membership. |
+| Room | A group conversation keyed by an epoch tree, with hidden membership. |
 | Channel | A large, public, broadcast-only group. |
-| Delivery service (DS) | The party that orders MLS commits for a room. |
-| Epoch | An MLS state generation. |
-| Commit | An MLS state transition. |
+| Delivery service (DS) | The party that orders a room's commits. |
+| Epoch | A generation of the room's epoch tree. |
+| Commit | A transition of the epoch tree to the next epoch. |
 | MAC-only profile | The PAMP room profile using a MAC, not a signature, per message. |
 | Signed profile | The alternative room profile using a per-message signature. |
 | Hidden membership | Membership that is invisible to the DS. |
@@ -117,7 +118,7 @@ chosen by the deployment and not assigned by IANA. It combines:
   place of `pamp/intro/1`, so a room secret and an intro secret cannot
   collide;
 - a hybrid signature for authentication: Ed448 {{RFC8032}} plus ML-DSA-87 {{FIPS204}}, combined
-  as a composite signature under the PAMP COSE profile;
+  as the two concatenated signatures of the core document;
 - AES-256-GCM or ChaCha20-Poly1305 for the AEAD, chosen at room
   creation and fixed for the room's life.
 
@@ -238,6 +239,9 @@ identifier, an epoch and opaque commit blobs. Member identifiers appear
 only inside the encrypted group state. Envelopes are addressed per
 member, per epoch, so the DS cannot count members by counting
 recipients.
+
+The room-create object, which names the initial members, travels only
+sealed to those members and never reaches the DS.
 
 The trade-off is that a member MUST fetch its own envelope per epoch,
 which the shaping profile prices in. A room of N members produces N
