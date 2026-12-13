@@ -1,17 +1,30 @@
 Stillpost
 Copyright 2026 The Stillpost Authors
 
-This repository holds the SPT/1 protocol core, its specification and the
-cross-implementation conformance vectors. It is licensed under the Apache
-License 2.0 (see LICENSE): other clients and independent implementations
-of SPT/1 and its SPT/1.1 continuation (see SPECIFICATION-1.1.md) may use
-it freely, with the Apache patent grant.
+This repository holds the Stillpost protocol family:
 
-The relay implementation is licensed separately under AGPLv3; see
-github.com/stillpost/relay.
+- The Stillpost Protocol 1.x line (SPT/1 and SPT/1.1): its specifications
+  (SPECIFICATION.md, SPECIFICATION-1.1.md), the `stillpost` crate (src/)
+  and the cross-implementation conformance vectors.
+- The Private Asynchronous Messaging Protocol (PAMP): the `pamp` crate
+  (pamp/), its specification (pamp-spec/) and its formal models
+  (pamp-proofs/).
+
+Code, including the `stillpost` and `pamp` crates and the formal models,
+is licensed under the Apache License 2.0 (see LICENSE): other clients,
+relays and independent implementations may use it freely, with the Apache
+patent grant.
+
+The PAMP specification text in pamp-spec/ (the Internet-Drafts, the CDDL
+modules, the registries and the test vectors) is licensed under the
+Creative Commons Attribution 4.0 International licence (see
+pamp-spec/LICENSE). Drafts posted to the IETF additionally carry the IETF
+Trust terms.
+
+The relays are licensed separately; see github.com/stillpost/relay.
 
 Third-party software keeps its own licences. Direct dependencies are MIT,
-BSD, ISC or Apache-2.0 (RustCrypto, wasm-bindgen and friends). The
-vendored BIP-39 English wordlist (src/wordlist, used for the SPT/1.1
-recovery phrase) is MIT-licensed; credit the Bitcoin BIP-39 authors; see
-src/wordlist/README.md.
+BSD, ISC or Apache-2.0 (RustCrypto, wasm-bindgen and friends). The vendored
+BIP-39 English wordlist (src/wordlist and pamp/src/wordlist.txt, used for
+the recovery phrases) is MIT-licensed; credit the Bitcoin BIP-39 authors;
+see src/wordlist/README.md.

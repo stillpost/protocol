@@ -46,3 +46,10 @@ registry/   IANA registry tables and the assignment requests
 The reference implementation is the [`pamp`](../pamp) crate. The
 wire-format vectors in `testvectors/` are produced by that crate and
 checked in CI.
+
+## Licence
+
+The specification text (drafts, CDDL modules, registries and test
+vectors) is licensed under the Creative Commons Attribution 4.0
+International licence. See `LICENSE`. Drafts posted to the IETF also
+carry the IETF Trust terms.

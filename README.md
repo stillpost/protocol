@@ -88,4 +88,5 @@ cd ../client-web && scripts/build-wasm.sh
 
 ## Licence
 
-Apache License 2.0. See `LICENSE` and `NOTICE`.
+Code: Apache License 2.0 (`LICENSE`). The PAMP specification text in
+`pamp-spec/`: CC-BY-4.0 (`pamp-spec/LICENSE`). See `NOTICE`.
