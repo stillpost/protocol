@@ -17,16 +17,16 @@ The protocol is built around a few rules:
 
 ## Documents
 
-- [The specification](/pamp/spec/) — the Internet-Drafts, CDDL, and
+- [The specification](/pamp/spec/): the Internet-Drafts, CDDL, and
   golden vectors.
-- [The security models](/pamp/proofs/) — the Tamarin and ProVerif
+- [The security models](/pamp/proofs/): the Tamarin and ProVerif
   models.
 
 ## Code
 
-- [`pamp`](https://crates.io/crates/pamp) — the pure protocol crate:
+- [`pamp`](https://crates.io/crates/pamp): the pure protocol crate:
   types, key schedule, and ratchet. No I/O.
-- [`stillpost-client`](https://crates.io/crates/stillpost-client) — the
+- [`stillpost-client`](https://crates.io/crates/stillpost-client): the
   Rust client library and the first non-GUI client.
 
 The source is in the

@@ -1,5 +1,5 @@
 ---
-title: "Stillpost — relay privacy"
+title: "Stillpost: relay privacy"
 section: "Relay privacy"
 ---
 
@@ -34,7 +34,7 @@ rate-limit counters hold IP addresses for about a minute.
 
 ## Contact
 
-Operate your own relay for a stricter policy — the relay is a single
+Operate your own relay for a stricter policy: the relay is a single
 self-hostable binary. For this deployment, write to `security@isworking.dev`.
 
 The wire protocol's own privacy and security considerations are part of the
