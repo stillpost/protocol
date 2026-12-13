@@ -1,0 +1,18 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: the epoch tree (groups document).
+
+tree-commit = {
+  1: epoch,
+  2: uint,                   ; committer leaf index
+  3: roster-version,         ; roster version the commit is made against
+  4: bytes .size 64,         ; root binding after the update (SHA-512)
+  5: [+ tree-wrap],          ; path wraps, one per tree level
+  6: bytes,                  ; auth: composite signature, epoch MAC, or empty
+  7: sequence,               ; split-brain tie-break
+}
+
+tree-wrap = {
+  1: uint,                   ; copath node index the secret is wrapped to
+  2: hybrid-kem-ct,          ; KEM ciphertext to that node's public key
+  3: bytes,                  ; AEAD of the path secret under the KEM secret
+}

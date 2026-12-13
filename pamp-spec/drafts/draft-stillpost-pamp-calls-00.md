@@ -60,7 +60,7 @@ message. A call that fails falls back to messages, not to silence.
 | Media frame | The native call-media protection unit of this document. |
 | SFrame | The media interop profile from RFC 9605. |
 | Signalling | The messages that set up, modify and tear down a call. |
-| MLS epoch | An MLS state generation, used as a key epoch for rooms. |
+| Room epoch | A generation of the room's epoch tree, used as a key epoch for room calls. |
 
 # Keying
 
@@ -297,3 +297,8 @@ implemented, and no room call exists. CALL-1 remains "target".
 | Key rotation interval | 1 hour |
 | SDP | subset only |
 | TURN | optional, home-provided |
+# Appendix B. CDDL
+
+The `media-frame` type and field 4 of `call-control` are defined in
+`cddl/content.cddl`. The CDDL wins on any disagreement with this
+document.

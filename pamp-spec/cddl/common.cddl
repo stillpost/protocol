@@ -31,6 +31,9 @@ time-class        = uint .le 63
 ; --- timestamps (seconds since epoch, used only for leases and TTL, never for security) ---
 unix-seconds      = uint
 
+; --- time bucket (Unix time divided by 60; receipts, canaries, channel inputs) ---
+time-bucket       = uint
+
 ; --- TTL for a message (signed inside the encrypted body) ---
 ttl-seconds       = uint
 

@@ -264,3 +264,11 @@ and root derivation of the devices and identity documents, the
 composite home key of the core document, the canary of the relay
 document, and the transparency log's publishing machinery for the
 declarations.
+
+--- back
+
+# Appendix A. CDDL module
+
+The normative schema is `cddl/custody.cddl` in the `pamp-spec` directory,
+checked together with the other modules. The types in this document
+are the human-readable form; the CDDL wins on any disagreement.

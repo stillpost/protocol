@@ -322,11 +322,12 @@ This document asks for:
 
 This section follows {{RFC7942}}.
 
-The binding is implemented in `stillpost-client` 0.5.0 (`HttpTransport`)
-and exercised against `pamp-relay`. deposit, fetch, ack, prekey-count and
-mailbox-delete work. locator-get, locator-resolve, locator-publish and
-push-subscribe are declared and return an error until the relay grows
-them. The transport does not send an ALPN value; the relay is reached over
+The binding is implemented in `stillpost-client` 0.5.3 (`HttpTransport`)
+and exercised against `pamp-relay` 0.2.0. deposit, fetch, ack,
+prekey-count, mailbox-delete and push-subscribe work, and `GET
+/pamp/v1/home-key` serves the home key. locator-get, locator-resolve
+and locator-publish are declared and return an error until the relay
+grows them. The transport does not send an ALPN value; the relay is reached over
 HTTP in development and behind a TLS proxy in deployment. ETag locators
 and 304 replies are not implemented.
 

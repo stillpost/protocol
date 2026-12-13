@@ -256,3 +256,11 @@ No implementation exists. Onion deposits are target status. The
 deposit request the innermost layer wraps, the capability machinery
 every layer carries, and the channel keys the hops would use are the
 existing definitions of the relay and direct documents.
+
+--- back
+
+# Appendix A. CDDL module
+
+The normative schema is `cddl/onion.cddl` in the `pamp-spec` directory,
+checked together with the other modules. The types in this document
+are the human-readable form; the CDDL wins on any disagreement.

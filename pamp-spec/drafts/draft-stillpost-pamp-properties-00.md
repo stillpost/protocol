@@ -63,7 +63,7 @@ document says so rather than implying otherwise.
 
 # Introduction
 
-The architecture document names thirty-eight security properties in its
+The architecture document names forty-four security properties in its
 catalogue. This document is their home. A property ID cited anywhere in
 the PAMP document set resolves to a statement here, and nowhere else.
 
@@ -140,7 +140,7 @@ assumptions. A proof that drops one of them MUST say so in its header.
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
 | ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
-| CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame {{RFC9605}} analysis, key-separation game | `calls/sframe-keys` |
+| CALL-1 | Media confidentiality and key separation | A1-A4 | media-frame AEAD and MAC model, key-separation game; SFrame {{RFC9605}} analyses for the interop profile | `calls/media-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
 | ROOM-4 | Automatic post-compromise recovery for group state | A8 | Tamarin, state machine | `tamarin/rooms-pcs` |
@@ -396,25 +396,29 @@ Artifact: `games/abuse_report`.
 
 ## Rooms and calls
 
-**ROOM-1 (MLS room security under the PAMP profile).** The security of
-MLS {{RFC9420}} carries over to the PAMP profile: the private-use
-hybrid ciphersuite, the TreeKEM profile and the delivery rules are a
-restriction and a parameter choice, not a redesign. The claim is the
-analyses of MLS plus a model of the profile deltas: blinded
-self-updates, deniable commits and shaped tree storage.
+**ROOM-1 (room security under the epoch tree).** The epoch tree keeps
+the logarithmic update structure of MLS {{RFC9420}}, so the analyses of
+that structure carry over for the parts the two share. The claim is
+those analyses plus a model of the deltas: hybrid KEM node key pairs,
+KEM path wraps, the three commit authentication profiles, blinded
+self-updates and shaped tree storage. In the MLS interop profile, the
+claim is the MLS analyses for MLS members of a bridged room.
 Adversary: A3-A5. Tool: cited MLS analyses plus a profile model.
 Artifact: `tamarin/rooms`.
 Honest limit: the profile deltas are exactly the parts the cited MLS
 analyses do not cover; the artifact carries them and nothing else.
 
 **CALL-1 (media confidentiality and key separation).** Call media is
-protected by SFrame {{RFC9605}} under a key derived from the room epoch
-or the 1:1 ratchet export, and that derivation is domain-separated
-from every message key: no call key is a function of a message key or
-the reverse. An adversary that reveals a call key learns nothing about
-message keys.
-Adversary: A1-A4. Tool: SFrame analysis plus a key-separation game.
-Artifact: `calls/sframe-keys`.
+protected by native media frames (per-sender AEAD keys and a MAC per
+frame) under a key derived from the room exporter or the 1:1 ratchet
+export, and that derivation is domain-separated from every message
+key: no call key is a function of a message key or the reverse. An
+adversary that reveals a call key learns nothing about message keys,
+and a sender's key does not let another sender forge its frames. In
+the SFrame interop profile the same key root feeds SFrame {{RFC9605}}.
+Adversary: A1-A4. Tool: an AEAD and MAC model of the media frame plus
+a key-separation game; SFrame analyses for the interop profile.
+Artifact: `calls/media-keys`.
 
 **ROOM-2 (delivery-service takeover).** In every trace, two honest
 members never accept two different commits for the same epoch, given

@@ -1,4 +1,4 @@
-# pamp-spec status (2026-12-12)
+# pamp-spec status (2026-12-13)
 
 ## Documents
 
@@ -44,14 +44,18 @@ files are the source.
 
 ## CDDL modules
 
-All eleven modules exist under `cddl/`: common, crypto, identity,
-locator, envelope, session, content, rooms, sync, relay, search. The
-2026-12-11 audit changed `content`, `envelope`, `crypto`, `identity`,
-`locator`, `relay`, `session` and `sync` to match the drafts. On
-2026-12-12 `relay.cddl` gained `deposit-ack`, `ack-input`, `canary` and
-`seizure-disclosure`. The 2026-12-12 documents (direct, onion, groups)
-define their structures in human-readable CDDL in place; their modules
-land with the code ripple, together with the bearer modules.
+Fifteen modules exist under `cddl/`: common, crypto, identity, locator,
+envelope, session, content, rooms, sync, relay, search, channel, onion,
+groups, custody. They are checked together as one document and are
+conformant. The 2026-12-11 audit changed `content`, `envelope`,
+`crypto`, `identity`, `locator`, `relay`, `session` and `sync` to match
+the drafts. On 2026-12-12 and 2026-12-13: `relay.cddl` gained
+`ack-input`, `canary` and `seizure-disclosure`; `common.cddl` gained
+`time-bucket`; `content.cddl` gained `media-frame` and the media-scheme
+field of `call-control`; `channel.cddl` (direct document), `onion.cddl`
+(onion document), `groups.cddl` (groups document) and `custody.cddl`
+(threshold document) are new. Each new document names its module in
+an appendix.
 
 ## Test vectors
 
@@ -79,11 +83,14 @@ land with the code ripple, together with the bearer modules.
 ## Open
 
 - The drafts are at version 00 and are not submitted anywhere.
-- The de-dependency wave is complete: MLS, TLS, Tor, SFrame,
+- Revision -00 is content-complete as of 2026-12-13. The architecture
+  document lists all twenty documents. MLS, TLS, Tor, SFrame,
   ICE/STUN/TURN, the keytrans I-D and RFC 9457 are interop profiles,
-  not foundations. Remaining in the queue: the conformance and
-  operations documents; bearer and new-document CDDL modules with the
-  code ripple.
+  not foundations, in every document.
+- Deferred to revision -01: a conformance document, a home-operations
+  document, wire vectors for the structures added on 2026-12-12 and
+  2026-12-13 (they need the code), and the proof artifacts for the new
+  property rows.
 - The `pamp`, `stillpost-client` and `pamp-relay` code follows the
   2026-12-11 schema changes and predates the 2026-12-12 documents: the
   hostile-middle machinery (canary, probes, direct channel, onion,

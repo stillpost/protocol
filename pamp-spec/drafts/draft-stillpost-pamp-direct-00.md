@@ -153,7 +153,7 @@ a name carries the right to deposit.
 A frame is:
 
 ~~~
-frame = {
+channel-frame = {
   1: uint,          ; per-direction counter
   2: bstr .size 12, ; frame nonce
   3: bstr,          ; ciphertext: one operation body
@@ -296,3 +296,11 @@ No implementation exists. The direct channel is target status. The
 HTTPS profile of the same operation bodies is what the reference
 implementations speak today, and the operation bodies the channel would
 carry are those of the relay document.
+
+--- back
+
+# Appendix A. CDDL module
+
+The normative schema is `cddl/channel.cddl` in the `pamp-spec` directory,
+checked together with the other modules. The types in this document
+are the human-readable form; the CDDL wins on any disagreement.

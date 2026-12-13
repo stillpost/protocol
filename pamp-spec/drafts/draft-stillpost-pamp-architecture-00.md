@@ -92,6 +92,35 @@ messages flow) and presence as given (a client is online or not). PAMP
 removes all four assumptions. It is written this way because each
 assumption leaves metadata with a party that has no need for it.
 
+## The document set
+
+The protocol is specified in twenty documents. This one is the entry
+point and holds the threat model; the properties document holds the
+precise statement of every property this document lists.
+
+| Document | Defines |
+|---|---|
+| draft-stillpost-pamp-architecture | Roles, the hostile middle, the threat model, the property catalogue |
+| draft-stillpost-pamp-core | Identity, root and device keys, sessions, the ratchet and key schedule |
+| draft-stillpost-pamp-locator | Contact tokens, the locator record, the key transparency log, discovery |
+| draft-stillpost-pamp-relay | The bearer interface, relay operations, the exposed and deviating home |
+| draft-stillpost-pamp-https | The HTTPS binding (camouflage profile) |
+| draft-stillpost-pamp-direct | The native two-message transport channel |
+| draft-stillpost-pamp-onion | Stateless onion-wrapped deposits |
+| draft-stillpost-pamp-envelopefile | The envelope-file bearer |
+| draft-stillpost-pamp-ble | The Bluetooth LE bearer |
+| draft-stillpost-pamp-lora | The LoRa bearer |
+| draft-stillpost-pamp-rooms | Rooms, channels, takeover, and the MLS interop profile |
+| draft-stillpost-pamp-groups | The epoch tree: group key agreement and commit profiles |
+| draft-stillpost-pamp-devices | Devices, leases, revocation, sync, backup and migration |
+| draft-stillpost-pamp-threshold | Threshold custody of the root phrase and the home key |
+| draft-stillpost-pamp-content | Message content types and media hygiene |
+| draft-stillpost-pamp-calls | Call keying, native media frames, media paths, signalling |
+| draft-stillpost-pamp-shaping | Size and time buckets, fetch cadence, cover traffic, transports |
+| draft-stillpost-pamp-performance | The cost inventory and non-degrading performance mechanisms |
+| draft-stillpost-pamp-properties | The formal statement of every property and the verification program |
+| draft-stillpost-pamp-stillcode | Stillcode pairing codes (informative) |
+
 ## Requirements language
 
 {::boilerplate bcp14-tagged}
@@ -112,9 +141,9 @@ assumption leaves metadata with a party that has no need for it.
 | Envelope | The sealed unit a home stores and a device fetches. |
 | Locator | The signed record that maps an account to its current devices, homes and intro key. |
 | Intro key | The long-term KEM key that lets a stranger start a session without a round trip. |
-| Room | A group conversation with MLS state and hidden membership. |
+| Room | A group conversation keyed by the epoch tree, with hidden membership. |
 | Channel | A large, public, broadcast-only group with weaker confidentiality by design. |
-| Delivery service (DS) | The party that orders MLS commits for a room. It may be hostile. |
+| Delivery service (DS) | The party that orders a room's commits. It may be hostile. |
 | Key transparency log | The append-only, audited log of locator records. |
 | Bearer profile | The normative parameters for one bearer: fragment size, rekey cadence, shaping budget, TTL. |
 
@@ -416,12 +445,20 @@ delivery reports are optional and at-least-once.
 
 ## Rooms
 
-A room is an MLS group (see {{RFC9420}}, {{RFC9750}}) with the PAMP profile. The profile
-fixes a hybrid ciphersuite and a MAC-only application profile, and it
-hides membership from the DS. Because no registered MLS ciphersuite has
-both a hybrid KEM {{I-D.irtf-cfrg-hybrid-kems}} and a post-quantum signature at the 1024/87 level, PAMP
-registers a private-use ciphersuite {{I-D.ietf-mls-pq-ciphersuites}} and is deliberately not interoperable
-with other MLS deployments.
+A room is keyed by the epoch tree of the groups document: a padded
+binary tree of hybrid KEM key pairs, updated by commits that carry one
+hybrid wrap per level, authenticated under one of three profiles chosen
+at room creation (signed, MAC-only, bounded). The tree keeps the
+logarithmic update structure of MLS ({{RFC9420}}, {{RFC9750}}) and
+replaces its HPKE path updates and mandatory commit signatures. The
+DS stores the tree as opaque blobs and never sees membership.
+
+MLS remains as an interop profile, defined in the rooms document. No
+registered MLS ciphersuite has both a hybrid KEM
+{{I-D.irtf-cfrg-hybrid-kems}} and a post-quantum signature at the
+1024/87 level, so the profile uses a private-use ciphersuite
+{{I-D.ietf-mls-pq-ciphersuites}}, and MLS members of a bridged room get
+MLS semantics, not PAMP's.
 
 ## The MAC-only profile and its cost
 
@@ -573,7 +610,7 @@ document says so rather than implying otherwise.
 | PAIR-1 | Pairing authenticity | A2, A3 | Tamarin | `tamarin/pairing` |
 | PAIR-2 | PSK single use and mixed into the schedule | A2 | Tamarin | `tamarin/pairing` |
 | ROOM-1 | MLS room security under the PAMP profile | A3-A5 | cite MLS analyses, profile model | `tamarin/rooms` |
-| CALL-1 | Media confidentiality and key separation | A1-A4 | SFrame {{RFC9605}} analysis, key-separation game | `calls/sframe-keys` |
+| CALL-1 | Media confidentiality and key separation | A1-A4 | media-frame AEAD and MAC model, key-separation game; SFrame {{RFC9605}} analyses for the interop profile | `calls/media-keys` |
 | ROOM-2 | No split brain under DS takeover | A5 | Tamarin, state machine | `tamarin/rooms-takeover` |
 | ROOM-3 | Bounded authenticity: authorship equals readership | A4 | Tamarin | `tamarin/rooms` |
 | ROOM-4 | Automatic post-compromise recovery for group state | A8 | Tamarin, state machine | `tamarin/rooms-pcs` |
@@ -681,23 +718,29 @@ It also requests:
   hints;
 - an ALPN identifier `pamp/1` for the HTTPS binding;
 - a media type `application/pamp-envelope` for the envelope-file binding;
-- a private-use MLS ciphersuite code point in the MLS registry, as
-  described in the rooms document.
+- a private-use MLS ciphersuite code point in the MLS registry, for the
+  MLS interop profile described in the rooms document.
 
 # Implementation status
 
 This section follows {{RFC7942}}.
 
-Three artifacts exist. `pamp` 0.4.0 implements the wire types, hybrid root
-and device keys, the hybrid KEM, the key schedule, the recovery phrase, the
-backup container and the per-message MAC. `stillpost-client` 0.5.0 is a
-PAMP-only client library with setup, join, recover, a local store, 1:1
-sealing and an HTTPS transport. `pamp-relay` is a Rust relay that serves five of the eleven
-relay operations from memory and proxies the legacy SPT/1 relay.
+Three artifacts exist. `pamp` 0.4.3 (0.4.2 published) implements the
+wire types, hybrid root and device keys, the hybrid KEM, the key
+schedule, the recovery phrase, the backup container, the per-message
+MAC, BLE and LoRa fragmentation and the signed-ack input.
+`stillpost-client` 0.5.3 (0.5.2 published) is a PAMP-only client
+library with setup, join, recover, a local store, 1:1 sealing, a
+skipped-key window, a replay check, an HTTPS transport and signed-ack
+verification. `pamp-relay` 0.2.0 is a Rust relay that serves six of the
+eleven relay operations from memory, signs deposit acknowledgements and
+proxies the legacy SPT/1 relay.
 
-The skipped-key ratchet window and healing, key.transparency {{I-D.ietf-keytrans-architecture}} log, push
-delivery, rooms, calls and the BLE, LoRa and envelope-file bindings are
-not implemented. No property row is proved; the catalogue below says
+Automatic healing triggers, the key transparency
+{{I-D.ietf-keytrans-architecture}} log, push delivery, the epoch tree,
+calls, the BLE, LoRa and envelope-file bindings, the direct channel,
+onion deposits, threshold custody, the canary, probes and the
+performance mechanisms are not implemented. No property row is proved; the catalogue below says
 "target" and the documents say so in the present tense only where they
 describe the design, not a result.
 

@@ -93,6 +93,16 @@ call-control = {
   1 => uint,                 ; 0 offer, 1 answer, 2 ice, 3 hangup
   2 => tstr,                 ; session description (SDP subset)
   3 => [* bytes],            ; ICE candidates
+  ? 4 => uint,               ; media scheme: 0 native frames, 1 SFrame
+}
+
+; native call media (calls document)
+media-frame = {
+  1: uint,                   ; per-sender sequence
+  2: aead-nonce,             ; frame nonce
+  3: bytes,                  ; AEAD ciphertext of one media packet
+  4: ratchet-mac,            ; truncated HMAC-SHA-512, 16 bytes
+  5: bytes,                  ; fill to the media bucket
 }
 
 ; channel-post (type 16) is defined in rooms.cddl.

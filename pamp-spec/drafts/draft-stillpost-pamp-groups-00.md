@@ -163,17 +163,17 @@ value a commit carries and every member checks.
 ## The commit map
 
 ~~~
-commit = {
+tree-commit = {
   1: uint,          ; epoch
   2: uint,          ; committer leaf index
   3: uint,          ; roster version this commit is made against
   4: bstr,          ; root binding after the update
-  5: [+ wrap],      ; path wraps, one per tree level
+  5: [+ tree-wrap],      ; path wraps, one per tree level
   6: bstr,          ; auth: composite signature, epoch MAC, or empty
   7: uint,          ; sequence, the split-brain tie-break
 }
 
-wrap = {
+tree-wrap = {
   1: uint,          ; copath node index the secret is wrapped to
   2: bstr,          ; hybrid KEM ciphertext to that node's public key
   3: bstr,          ; AEAD of the path secret under the KEM secret
@@ -371,3 +371,11 @@ The hybrid KEM, the DeriveKeypair construction and the domain-separator
 style are the existing definitions of the core document, so an
 implementation of the tree is mostly an assembly of parts the
 reference crates already carry.
+
+--- back
+
+# Appendix A. CDDL module
+
+The normative schema is `cddl/groups.cddl` in the `pamp-spec` directory,
+checked together with the other modules. The types in this document
+are the human-readable form; the CDDL wins on any disagreement.

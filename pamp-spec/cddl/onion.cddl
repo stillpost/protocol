@@ -1,0 +1,11 @@
+; Private Asynchronous Messaging Protocol
+; Normative CDDL module: onion-wrapped deposits (onion document).
+
+onion-layer = {
+  1: bytes,                  ; next hop address; the final layer names the recipient home
+  2: hybrid-kem-ct,          ; KEM ciphertext to this hop's channel key
+  3: bytes .size 32,         ; onion capability for this hop
+  4: bytes .size 16,         ; onion id
+  5: uint,                   ; layer index, n - i
+  6: bytes,                  ; AEAD of the inner onion-layer or deposit request
+}

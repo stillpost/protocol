@@ -120,9 +120,11 @@ private-use range and is stable within an edition.
 
 ## Key schedule
 
-The MLS key schedule is used as specified in, with the PAMP
-ciphersuite's hash (SHA-512) and the exporter label `pamp/room/1` for
-any key exported from a room (for example, an SFrame {{RFC9605}} key for calls).
+In the interop profile, the MLS key schedule is used as {{RFC9420}}
+specifies, with the PAMP ciphersuite's hash (SHA-512) and the exporter
+label `pamp/room/1` for any key exported from a room (for example,
+SFrame {{RFC9605}} key material for calls). Native rooms use the epoch
+key schedule of the groups document.
 
 ## Application protection
 

@@ -239,8 +239,8 @@ Every HKDF call carries a distinct label. The labels are:
 | `pamp/rekey/salt/1` | rekey salt (domain label, hashed) |
 | `pamp/sync/1` | sync blob key |
 | `pamp/backup/1` | backup container key |
-| `pamp/room/1` | MLS exporter label |
-| `pamp/call/1` | SFrame key exporter for 1:1 calls |
+| `pamp/room/1` | room secret label (epoch tree; MLS interop profile exporter) |
+| `pamp/call/1` | call media key exporter |
 | `pamp/contact-token/1` | contact token |
 | `pamp/mailbox/1` | mailbox token |
 | `pamp/pair/commit/1` | pairing commitment |
@@ -249,9 +249,10 @@ Every HKDF call carries a distinct label. The labels are:
 | `pamp/device-id/1` | device identifier |
 | `pamp/account-id/1` | account identifier |
 
-The room and call labels derive from the MLS {{RFC9420}} exporter and
-its extensions {{RFC9750}}; the call label additionally follows the
-SFrame {{RFC9605}} exporter interface. Every exported key in this
+The room label keys the epoch tree of the groups document and, in the
+MLS interop profile, the MLS {{RFC9420}} exporter and its extensions
+{{RFC9750}}. The call label keys native media frames and, in the SFrame
+interop profile, the SFrame {{RFC9605}} key material. Every exported key in this
 table follows the TLS 1.3 exporter discipline {{RFC9846}}: one
 HKDF-Expand from a labelled key, with the label and the purpose in the
 derivation, so no two consumers can derive the same key material for
@@ -568,7 +569,8 @@ they are fixed by this document.
 
 This section follows {{RFC7942}}.
 
-The reference implementation is the `pamp` crate 0.4.2. It implements the
+The reference implementation is the `pamp` crate 0.4.3 (0.4.2 is the
+published release). It implements the
 wire types in this document, the hybrid root and device keys, the X448 plus
 ML-KEM-1024 KEM and its combiner, the key schedule and its test vectors,
 phrase encoding and derivation, the backup container, and the sealed body
@@ -576,8 +578,8 @@ with its random nonce and per-message MAC. The client advances its chain,
 keeps a 64-counter skipped-key window, rejects a replay by counter and
 nonce, and mixes a rekey secret when healing is requested. The automatic healing
 triggers of Section 8 are not yet in the code, and every property that
-depends on them remains "target". The `stillpost-client` 0.5.2 crate is
-the first consumer.
+depends on them remains "target". The `stillpost-client` crate (0.5.3,
+0.5.2 published) is the first consumer.
 
 --- back
 
