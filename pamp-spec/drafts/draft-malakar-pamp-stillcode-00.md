@@ -16,7 +16,7 @@ date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
-    email: "raj@isworking.dev"
+    email: "raj@stillpost.dev"
 normative:
 informative:
   RFC3552:
@@ -25,25 +25,29 @@ informative:
 --- abstract
 
 This document is informative. It describes Stillcode, the circular
-scannable code used by PAMP for pairing and verification. It defines the
-two sizes, the payload formats and the pairing commitment. It does not
-define a wire format: the code is a transport for bytes, and the bytes
-are defined by the core and locator documents.
+scannable code that Stillpost clients may use instead of a QR code to
+move short values through a camera, and states how PAMP's two pairing
+payloads relate to it. The code is a carrier for bytes; the bytes are
+defined by the core and locator documents. Stillcode version 1 carries
+at most 36 payload bytes, which fits the small code but not the large
+pairing code, so the large code uses a QR code until a larger Stillcode
+layout is specified.
 
 --- middle
 
 # Introduction
 
-PAMP needs a way to move a small secret from one device to another
-through a camera. QR codes work, but they are ugly and they carry no
-brand. Stillcode is a circular code in the shape of the Stillpost mark:
-it carries the same bytes as a QR code and decodes the same way, but it
-looks like the seal.
+PAMP moves two kinds of value through a camera: an address to share,
+and a pairing payload that bootstraps a new device or a new contact.
+Any two-dimensional code can carry them. Stillcode is a circular code
+in the shape of the Stillpost mark, specified and implemented in the
+`stillcode` crate; a QR code carrying the same bytes is always an
+acceptable alternative, and a client that never draws or reads a
+Stillcode is fully conformant.
 
-This document is informative. A client may use QR codes instead and
-still be conformant, as long as the bytes match. Stillcode is offered as
-the default because it is prettier and because it carries a larger
-payload in the same area.
+This document records the version 1 format so that implementers can
+check capacity against PAMP's payloads, and it states the one gap
+plainly: the large pairing payload does not fit version 1.
 
 ## Requirements language
 
@@ -53,78 +57,94 @@ payload in the same area.
 
 | Term | Meaning |
 |---|---|
-| Stillcode | The circular scannable code. |
-| Small code | The code that carries a handle and a host. |
-| Large code | The code that carries a full pairing payload. |
-| Payload | The bytes encoded in the code. |
-| Commitment | A hash of the key bundle, carried in the large code. |
+| Stillcode | The circular scannable code described here. |
+| Cell | One dot of the code; it carries one bit. |
+| Codeword | The 52 bytes of a version 1 code, data and parity. |
+| Kind | The first data byte, naming the payload type. |
+| Small code | A PAMP payload that carries an address hint. |
+| Large code | A PAMP payload that carries a full pairing payload. |
 
-# The two sizes
+# Stillcode version 1
+
+## Geometry
+
+A code is a locator ring, open over 60 degrees as an orientation mark,
+a centre dot, and ten concentric data tracks. The tracks hold 416 cells
+in total; a large dot is a 1 bit and a small dot a 0 bit. The exact
+radii and cell positions are in the `stillcode` specification.
+
+## Coding
+
+- The codeword is 52 bytes: 38 data bytes and 14 Reed-Solomon parity
+  bytes over GF(256), correcting up to 7 wrong bytes.
+- The data bytes are a kind byte, a length byte, and at most 36 payload
+  bytes, zero padded.
+- The codeword is masked with a fixed pseudorandom byte stream before
+  it is drawn, and bit i of the codeword is cell i.
+
+## Reading
+
+A reader finds the ring, fits a circle, locates the opening, samples
+each cell, thresholds, removes the mask and runs Reed-Solomon. Any
+rotation is accepted because the opening fixes orientation; readers
+retry mirrored, and either polarity is accepted. Version 1 assumes a
+roughly frontal view.
+
+# PAMP payloads
 
 ## Small code
 
-The small code carries a handle and a host: 8 bytes of handle and up to
-64 bytes of host. It is resolved live: the scanner asks the host for the
-full locator. The small code is for sharing an address, not for pairing.
+The small code carries an address hint: a handle and a host, which the
+scanner resolves live through the locator. A payload of at most 36
+bytes fits a version 1 code. A longer one MUST use a QR code.
 
 ## Large code
 
-The large code carries a full pairing payload:
+The large code carries the pairing payload of the core document:
 
 - a 32-byte commitment to the key bundle;
-- a 256-bit single-use PSK;
-- a delivery capability (32 bytes);
-- a relay hint (up to 64 bytes).
+- a 32-byte single-use PSK;
+- a 32-byte delivery capability;
+- a relay hint, up to 64 bytes.
 
-Total: up to 160 bytes, plus a 2-byte length prefix. The code uses 10
-tracks of 41 cells. Each track is one Reed-Solomon block over GF(256),
-RS(41, 32): 32 data bytes and 9 parity bytes, correcting up to 4 wrong
-bytes per track. Ten tracks carry 320 data bytes, so 160 bytes fit with
-room to spare. The code tolerates rotation, mirror, inversion and noise.
+That is 96 to 160 bytes, more than version 1 can carry. Until a larger
+Stillcode layout is specified, a client MUST carry the large code in a
+QR code. A future layout needs roughly four times the cells of
+version 1 and is out of scope for this revision.
+
+No version 1 kind is assigned to PAMP payloads yet. The kinds defined
+in the `stillcode` specification belong to the Stillpost Protocol 1.x
+line.
 
 # Pairing flow
 
-The pairing flow is defined in the core document. The code is the carrier
-for step 3: the existing device computes the commitment, generates the
-PSK and shows the large code. The new device scans it, extracts the
-commitment, the PSK and the hint, and fetches the bundle over any
-bearer. It verifies the bundle against the commitment. If they differ, it
-aborts.
-
-The code is a secret. A camera at shoulder height reads it. The client
-says so before it shows one.
-
-# Rendering
-
-A Stillcode is rendered as a circle of 10 tracks, each with 41 cells,
-plus a centre mark. The mark is the Stillpost seal. The tracks carry
-data and error correction in a fixed order. The renderer is not part of
-the protocol; a renderer MUST produce a decodable code and is otherwise
-not constrained.
-
-A decoder accepts rotation in 90-degree steps, mirror and inversion. It
-does not correct perspective tilt; the code must be scanned flat.
+The pairing flow is defined in the core document. The code is the
+carrier for the step in which the existing device shows the large code:
+it computes the commitment, generates the PSK and shows the code; the
+new device scans it, fetches the bundle over any bearer, and verifies
+it against the commitment. If they differ, it aborts.
 
 # Security considerations
 
 This section follows {{RFC3552}}.
 
-**The code is a secret.** It carries a PSK and a capability. A
-photograph of it is a compromise of the pairing. The client warns before
-showing one.
+**A code is an encoding, not a protection.** Like a QR code, a
+Stillcode adds no secrecy and no authentication. A scanned address is
+the same untrusted input as a typed one.
 
-**The code is not the bundle.** The bundle travels over a bearer, not
-over the code. The code carries only the commitment, so a code that is
-intercepted does not reveal the bundle; it does reveal the PSK and the
-deposit capability, which is why the code is a secret and rotates on use.
+**The large code is a secret.** It carries a PSK and a capability, so a
+photograph of it compromises the pairing. A client warns before it
+shows one, and the PSK is single use. The code carries only a
+commitment to the key bundle; the bundle travels separately and is
+verified against it.
 
 # Privacy considerations
 
 This section follows {{RFC6973}}.
 
-The code carries no account identifier, only a commitment. A scanner
-learns nothing about the account until it fetches the bundle and verifies
-the commitment.
+The large code carries no account identifier, only a commitment. A
+scanner learns nothing about the account until it fetches the bundle
+and verifies the commitment.
 
 # IANA considerations
 
@@ -135,19 +155,20 @@ choice, not a protocol value.
 
 This section follows {{RFC7942}}.
 
-A reference implementation exists in the `stillcode` crate. It is not
-part of PAMP and is not required for conformance.
+The `stillcode` crate implements version 1, with test vectors that every
+implementation must reproduce. It is not part of PAMP and is not
+required for conformance. No PAMP payload kind is implemented.
 
 --- back
 
-# Appendix A. Cell counts
+# Appendix A. Version 1 capacity
 
 | Item | Value |
 |---|---|
-| Tracks | 10 |
-| Cells per track | 41 |
-| Total cells | 410 (plus centre) |
-| Error correction | RS(41, 32) per track, up to 4 byte errors |
-| Data capacity | 320 bytes (10 x 32) |
-| Small code payload | 8 bytes handle + up to 64 bytes host (72) |
-| Large code payload | up to 160 bytes plus a 2-byte length prefix |
+| Data tracks | 10 |
+| Cells | 416, one bit each |
+| Codeword | 52 bytes: 38 data, 14 parity |
+| Error correction | Reed-Solomon over GF(256), up to 7 byte errors |
+| Payload | at most 36 bytes |
+| Small code | fits when the handle and host total at most 36 bytes |
+| Large code | 96 to 160 bytes; does not fit, uses a QR code |

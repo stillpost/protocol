@@ -15,7 +15,7 @@ date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
-    email: "raj@isworking.dev"
+    email: "raj@stillpost.dev"
 normative:
   RFC8949:
   RFC9110:

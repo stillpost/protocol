@@ -16,7 +16,7 @@ date: 2026-12-13
 author:
     name: Rajdeep Malakar
     organization: Stillpost
-    email: "raj@isworking.dev"
+    email: "raj@stillpost.dev"
 normative:
   RFC8949:
   RFC5869:
@@ -462,12 +462,14 @@ of order (Section 7.4). REPL-1.
 
 # Pairing
 
-## Stillcode sizes
+## Pairing code sizes
 
 Two sizes exist. The small code carries a handle and a host, resolved
 live. The large code carries a full pairing payload: a 32-byte commitment
 to the key bundle, a 256-bit single-use PSK, a delivery capability and a
-relay hint. The large code is the one that pairs devices.
+relay hint. The large code is the one that pairs devices. Either size can
+be shown as a QR code; the Stillcode document says which sizes also fit a
+Stillcode (today, only the small code).
 
 ## Pairing flow
 
