@@ -244,6 +244,10 @@ Every HKDF call carries a distinct label. The labels are:
 | `pamp/contact-token/1` | contact token |
 | `pamp/mailbox/1` | mailbox token |
 | `pamp/pair/commit/1` | pairing commitment |
+| `pamp/pair/salt/1` | pairing salt (domain label, hashed) |
+| `pamp/pair/cap/1` | pairing delivery capability |
+| `pamp/pair/mailbox/1` | pairing mailbox token |
+| `pamp/pair/bundle/1` | pairing bundle key |
 | `pamp/locator-commit/1` | locator commitment in the log |
 | `pamp/root-derive/1` | recovery phrase to root seed |
 | `pamp/device-id/1` | device identifier |
@@ -464,12 +468,39 @@ of order (Section 7.4). REPL-1.
 
 ## Pairing code sizes
 
-Two sizes exist. The small code carries a handle and a host, resolved
-live. The large code carries a full pairing payload: a 32-byte commitment
-to the key bundle, a 256-bit single-use PSK, a delivery capability and a
-relay hint. The large code is the one that pairs devices. Either size can
-be shown as a QR code; the Stillcode document says which sizes also fit a
-Stillcode (today, only the small code).
+Two sizes exist. The small code carries an address hint, `handle@host`,
+which the scanner resolves live through the locator. The large code
+carries the pairing payload and is the one that pairs devices:
+
+~~~
+pairing-payload = commitment || psk || host
+commitment      = 32 bytes, see the pairing flow
+psk             = 32 bytes, single use
+host            = the UTF-8 name of the existing device's home
+~~~
+
+The fields are fixed width except the host, which runs to the end, so
+the payload needs no framing. Shown as a Stillcode, the host is 1 to 16
+bytes and the payload is 65 to 80 bytes; a longer host MUST be shown as
+a QR code, which carries the same bytes with a host of up to 253 bytes.
+The Stillcode document assigns the payload kinds.
+
+The code carries no delivery capability and no mailbox token. Both are
+derived from the PSK, so whoever holds the code already holds them, and
+carrying them would add bytes and no secrecy:
+
+~~~
+K_pair    = HKDF-Extract(SHA-512("pamp/pair/salt/1"), psk)
+cap_pair  = HKDF-Expand(K_pair, "pamp/pair/cap/1",     32)
+mbox_pair = HKDF-Expand(K_pair, "pamp/pair/mailbox/1", 32)
+K_bundle  = HKDF-Expand(K_pair, "pamp/pair/bundle/1",  32)
+~~~
+
+`mbox_pair` is the pairing mailbox token and `cap_pair` the delivery
+capability for it, at the home named by the host. Ordinary mailbox
+tokens are derived from two account identifiers (relay document); the
+pairing mailbox cannot be, because the new device knows no account yet.
+`K_bundle` seals the key bundle.
 
 ## Pairing flow
 
@@ -478,17 +509,24 @@ Stillcode (today, only the small code).
    and the account's 32-byte sync secret) and a 256-bit PSK.
 2. It computes the commitment as the first 32 bytes of SHA-512 over the
    domain label `"pamp/pair/commit/1"` and the deterministic CBOR
-   encoding of the bundle (a 32-byte commitment, so it fits the code).
-3. It shows the large code. The code is a secret.
-4. The new device scans it, extracts the commitment, the PSK and the
-   hint, and fetches the bundle over any bearer.
-5. It verifies the bundle against the commitment. If they differ, it
-   aborts and shows an error.
-6. Both devices run the key schedule with the PSK and the intro KEM
+   encoding of the bundle.
+3. It derives `cap_pair`, `mbox_pair` and `K_bundle`, registers
+   `mbox_pair` and `cap_pair` at its home for one deposit and one
+   collection, and deposits the bundle there sealed with AES-256-GCM
+   under `K_bundle`, with a zero nonce. The key is used for this one
+   encryption only, so the fixed nonce is safe.
+4. It shows the large code. The code is a secret.
+5. The new device scans it, derives the same values from the PSK,
+   collects the sealed bundle from `mbox_pair` at the host (or receives
+   it over any other bearer), and opens it.
+6. It verifies the bundle against the commitment. If they differ, or the
+   bundle does not open, it aborts and shows an error.
+7. Both devices run the key schedule with the PSK and the intro KEM
    secret. The first message is already post-quantum secure.
-7. The new device is added to the roster by the existing device's root
+8. The new device is added to the roster by the existing device's root
    key, with a 30-day lease.
-8. The PSK is consumed and never used again.
+9. The PSK is consumed and never used again. The existing device deletes
+   the pairing mailbox.
 
 The PSK is mixed into the key schedule as `ss_psk` and is never the only
 secret after the first rekey.
@@ -545,6 +583,14 @@ keep the spool full and MUST warn when it is empty.
 
 **The PSK is a secret.** It leaves the device only inside the code, and
 the code is shown once. A screen recording is a compromise of the pairing.
+
+**The home sees derived values only.** It learns `mbox_pair` and
+`cap_pair`, which are one-way functions of the PSK, and a sealed bundle.
+It cannot learn the PSK, open the bundle, or plant a different bundle
+that matches the commitment. A home that withholds the bundle stops the
+pairing, which the user sees; the bundle can then travel over another
+bearer. The bundle holds the account's sync secret, so it never travels
+unsealed, whatever the bearer.
 
 **Skipped keys are a liability.** A window of 1000 keys is 1000
 opportunities. Implementations MUST bound the window and MUST zero keys

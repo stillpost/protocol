@@ -119,7 +119,7 @@ precise statement of every property this document lists.
 | draft-malakar-pamp-shaping | Size and time buckets, fetch cadence, cover traffic, transports |
 | draft-malakar-pamp-performance | The cost inventory and non-degrading performance mechanisms |
 | draft-malakar-pamp-properties | The formal statement of every property and the verification program |
-| draft-malakar-pamp-stillcode | Stillcode pairing codes (informative) |
+| draft-malakar-pamp-stillcode | Stillcode, the circular scannable code (informative) |
 
 ## Requirements language
 
@@ -357,9 +357,11 @@ device offline and the request waits.
 
 A new device joins by scanning a code shown by an existing device, or by
 showing a code that the existing device scans. The code carries a
-commitment to the key bundle, a delivery capability and a single-use
-256-bit pre-shared secret (PSK). The key bundle itself travels over any
-bearer, because it is too large for a code. The PSK makes the first
+commitment to the key bundle, a single-use 256-bit pre-shared secret
+(PSK) and the name of the existing device's home. Everything else the
+pairing needs (a mailbox, a capability to deposit to it, and the key
+that seals the bundle) is derived from the PSK. The key bundle itself
+travels sealed over any bearer, because it is too large for a code. The PSK makes the first
 session post-quantum secure immediately, even over a link that cannot
 carry an ML-KEM {{FIPS203}} ciphertext, and the hybrid rekey upgrades it in the
 background.
