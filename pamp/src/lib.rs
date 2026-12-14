@@ -50,7 +50,7 @@ pub use relay::{
     PushSubscribeRequest, PushSubscribeResponse, RecipientId, RelayError, SignedStatement,
     Statement, ZERO_HOME_ID, ack_input, mailbox_key_epoch0, mailbox_token,
 };
-pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
+pub use rooms::{ChannelPost, DsCandidateList, RoomCreate};
 pub use session::{
     EpochAnnouncement, FirstMessage, HybridKemCt, HybridKemPk, Rekey, SessionInit, SessionState,
 };
