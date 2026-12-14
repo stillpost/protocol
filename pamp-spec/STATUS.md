@@ -151,7 +151,7 @@ an appendix.
   shows no family links, each Referenced-by tab is empty); with all 20
   now published, I-D.malakar-pamp-* citations can resolve and should
   replace the role mentions.
-- Exploration for -01, not yet adopted (2026-12-14): requirement
+- Parked 2026-12-14 (not pursued at -01): requirement
   credentials
   ("zero-knowledge relay requirements"). Homes publish a signed
   requirement policy beside the home key (sim-in with region,
