@@ -184,6 +184,20 @@ an appendix.
   Implemented as the single-block expand (HMAC accepts any key
   length); the draft could state HMAC-SHA-512 directly or size K_mbox
   at 64.
+- Done in pamp-relay 0.3.0 (2026-12-14): capability-issue and
+  capability-revoke with all three scopes (hash registration, expiry,
+  first-claim mailbox creation, single-use hop registry), deposit under
+  a registered deposit capability with byte-identical dedupe, fetch and
+  per-device ack (entry deleted once every bound device acknowledges),
+  mailbox-delete, deposit-ack {seq, sig, time-bucket} over the
+  six-field ack-input with the mailbox commitment, prekey-count
+  not_found, GET /pamp/v1/home-custody not_found, the 1052672-byte
+  frame ceiling, no X-Pamp headers, header-only capabilities.
+  Not yet in the relay: locator operations and the transparency log,
+  onion-forward (op 12), push wake delivery, canary, probes. Client
+  still on 0.5.3 (registry): its transport and first-contact flow are
+  the next pass, and the relay-client ack_input drift test returns
+  with it.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
