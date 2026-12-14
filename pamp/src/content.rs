@@ -44,6 +44,17 @@ pub mod content_type {
     /// pinned for -01, `{1: peer account id, 2: content type, 3: payload,
     /// 4: parent id}`.
     pub const SENT_TRANSCRIPT: u64 = 22;
+    /// The devices draft's `sync-key-rotation` record, which -00 names but
+    /// does not encode: `{1: new sync secret, 2: rotation counter, 3: the
+    /// rotating device's signature over "pamp/sync-rotate/1" || counter ||
+    /// SHA-512/32 of the secret}`, sent over own-device sessions. Pinned
+    /// for -01.
+    pub const SYNC_KEY_ROTATION: u64 = 23;
+    /// A device revocation (identity.cddl `revocation`) delivered to the
+    /// account's devices, the revoked one included: for a compromised
+    /// device it carries the signed remote-wipe request (core draft,
+    /// "Revocation"). Pinned for -01.
+    pub const DEVICE_REVOCATION: u64 = 24;
     pub const ALL: &[u64] = &[
         TEXT,
         ATTACHMENT,
@@ -66,6 +77,8 @@ pub mod content_type {
         EPOCH_ANNOUNCEMENT,
         ROOM_WELCOME,
         SENT_TRANSCRIPT,
+        SYNC_KEY_ROTATION,
+        DEVICE_REVOCATION,
     ];
 }
 
