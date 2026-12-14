@@ -427,10 +427,26 @@ an appendix.
   device, welcome field 16, added-member field 5), the room plaintext
   carries the sender's leaf (field 3, checked against the sender
   account), and bounded keys and signers are per leaf; adding an account
-  adds all its devices, removing it removes them all. Still open:
-  device-signed roster updates (the signer rules), history transfer,
-  the PSK device-to-device session, and a contact's new devices reaching
-  this account before it next looks the contact up.
+  adds all its devices, removing it removes them all.
+- Done in stillpost-client 0.20.0 (2026-12-15): history transfer
+  (devices draft, "Joining": none, 30 days or everything). It travels
+  over the two devices' own session as sent transcripts with two more
+  fields, (9) `5: direction` (0 sent, 1 received) and `6: original
+  time`, never through a stored blob; the new device drops a message it
+  already holds (same peer, direction, type and payload within five
+  minutes).
+- Found for -01: device-signed roster updates cannot be verified at a
+  first lookup. The devices draft accepts a device-signed roster "only
+  if the signing device is itself current and unexpired", which is a
+  judgement against the PREVIOUS roster; a client looking an account up
+  for the first time holds none, and the log serves only the current
+  record. So `verify_signature` rightly refuses non-root rosters today.
+  -01 needs either the record to carry the chain back to the last
+  root-signed roster (a new locator field), or the rule that the log
+  serves the prior records with proofs on request. Until then this
+  implementation signs rosters with the root only.
+- Still open: the PSK device-to-device session (the implementation uses
+  intro-mailbox first contact between own devices instead).
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
