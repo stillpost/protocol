@@ -1,0 +1,11 @@
+# PAMP pairing wire-format test vector (draft 0)
+#
+# The large pairing code is not CBOR: the payload is raw bytes,
+# `commitment (32) || psk (32) || host`, the host running to the
+# end (core draft, "Pairing code sizes"). The pamp crate's
+# PairingPayload::from_bytes parses it.
+#
+# Vector: commitment 32 bytes of 0x01, psk 32 bytes of 0x02,
+# host "home.example" (12 bytes); the payload is 76 bytes.
+PAIRING_PAYLOAD_HEX=01010101010101010101010101010101010101010101010101010101010101010202020202020202020202020202020202020202020202020202020202020202686f6d652e6578616d706c65
+

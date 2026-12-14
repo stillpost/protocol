@@ -238,6 +238,31 @@ fn hex_decode(s: &str) -> Vec<u8> {
         .collect()
 }
 
+/// A deterministic `tree-commit` for the wire vectors: one wrap, a
+/// fixed root binding, MAC-only auth (16 bytes) and a DS takeover
+/// index. The full commit path is exercised in the groups module's
+/// tests; this is the wire shape.
+#[doc(hidden)]
+pub fn tree_commit_vector() -> crate::groups::TreeCommit {
+    crate::groups::TreeCommit {
+        epoch: 2,
+        committer: 1,
+        roster_version: 3,
+        root_binding: [0x31; 64],
+        wraps: vec![crate::groups::TreeWrap {
+            node: 4,
+            kem_ct: crate::session::HybridKemCt {
+                ct_x: [0x32; 56],
+                ct_ml: vec![0x32; 1568],
+            },
+            sealed: vec![0x34; 76],
+        }],
+        auth: vec![0x35; 16],
+        sequence: 7,
+        ds_takeover: Some(1),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
