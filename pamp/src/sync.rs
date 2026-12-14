@@ -229,6 +229,22 @@ pub fn sync_key(sync_secret: &[u8; 32]) -> [u8; 32] {
     out
 }
 
+/// A cover mailbox token (shaping draft, "Cover mailboxes"):
+/// `HKDF-Expand(HKDF-Extract("", sync-secret), "pamp/cover-mailbox/1"
+/// || home-id || uint64(i), 32)` for i from 1 to d. Cover mailboxes are
+/// never used for correspondence; the client deposits and fetches
+/// across all of its mailboxes so per-mailbox activity lands in the
+/// same buckets whether a peer is real or a decoy. d = 0 is the
+/// default: no cover.
+pub fn cover_mailbox_token(sync_secret: &[u8; 32], home_id: &[u8; 32], i: u64) -> [u8; 32] {
+    let mut info = b"pamp/cover-mailbox/1".to_vec();
+    info.extend_from_slice(home_id);
+    info.extend_from_slice(&i.to_be_bytes());
+    let mut out = [0u8; 32];
+    crate::hkdf_expand(&sync_prk(sync_secret), &info, &mut out);
+    out
+}
+
 /// `sync-token = HKDF-Expand(HKDF-Extract("", sync-secret),
 /// "pamp/sync-mailbox/1" || home-id || uint64(epoch), 32)`, with `epoch`
 /// as 8 bytes in network byte order (devices draft, "Storage").
@@ -470,6 +486,15 @@ mod tests {
         assert!(bumped.open(&secret, &pk, Some(5)).is_err());
         // Another sync secret cannot read it.
         assert!(back.open(&[8u8; 32], &pk, None).is_err());
+    }
+
+    #[test]
+    fn cover_tokens_separate_homes_and_indices() {
+        let s = [1u8; 32];
+        let t = cover_mailbox_token(&s, &[2; 32], 1);
+        assert_ne!(t, cover_mailbox_token(&s, &[2; 32], 2));
+        assert_ne!(t, cover_mailbox_token(&s, &[3; 32], 1));
+        assert_ne!(t, sync_token(&s, &[2; 32], 0), "the labels separate");
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! This crate has no I/O, no async and no networking. It is the part that
 //! can be tested against the test vectors without a runtime.
 
+pub mod calls;
 pub mod cbor;
+pub mod channel;
 pub mod common;
 pub mod content;
 pub mod crypto;
@@ -15,9 +17,12 @@ pub mod groups;
 pub mod identity;
 pub mod kt;
 pub mod locator;
+pub mod onion;
+pub mod pairing;
 pub mod phrase;
 pub mod relay;
 pub mod rooms;
+pub mod search;
 pub mod session;
 pub mod sync;
 

@@ -1,4 +1,5 @@
-//! Envelope and envelope-file CBOR types (cddl/envelope.cddl).
+//! Envelope CBOR types (cddl/envelope.cddl) and the envelope-file
+//! container (envelopefile draft).
 
 use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
@@ -98,13 +99,36 @@ impl EnvelopeEntry {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// envelopefile draft `envelope-file`: `{1: version, 2: [1*
+/// envelope-entry], 3: signature or empty}`. Field 3 is a hybrid
+/// signature by the writing device over [`EnvelopeFile::sig_input`]; it
+/// may be empty when the writer does not want the file linked to a
+/// device.
 pub struct EnvelopeFile {
     pub version: u64,
     pub entries: Vec<EnvelopeEntry>,
-    pub signature: Vec<u8>, // 16 bytes
+    /// 3: a hybrid signature (4741 bytes), or empty when unsigned.
+    pub signature: Vec<u8>,
 }
 
 impl EnvelopeFile {
+    /// The bytes field 3 signs (envelopefile draft, "File format"):
+    /// the deterministic CBOR of `{1: "pamp/envelope-file/sig/1",
+    /// 2: version, 3: entries}`, built from container fields 1 and 2.
+    pub fn sig_input(&self) -> Result<Vec<u8>> {
+        crate::cbor::encode(&Value::Map(vec![
+            (
+                Value::Uint(1),
+                Value::Text("pamp/envelope-file/sig/1".into()),
+            ),
+            (Value::Uint(2), Value::Uint(self.version)),
+            (
+                Value::Uint(3),
+                Value::Array(self.entries.iter().map(|e| e.to_value()).collect()),
+            ),
+        ]))
+    }
+
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Uint(self.version)),
@@ -117,28 +141,24 @@ impl EnvelopeFile {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = match v {
-            Value::Map(p) => p,
-            _ => return Err(Error::new("envelope-file: not a map")),
+        let mut r = crate::cbor::MapReader::new(v, "envelope-file")?;
+        let out = EnvelopeFile {
+            version: r.uint(1)?,
+            entries: r
+                .array(2)?
+                .iter()
+                .map(EnvelopeEntry::from_value)
+                .collect::<Result<Vec<_>>>()?,
+            signature: r.bytes(3)?.to_vec(),
         };
-        let get = |k: u64| -> Result<&Value> {
-            m.iter()
-                .find(|(kk, _)| *kk == Value::Uint(k))
-                .map(|(_, vv)| vv)
-                .ok_or_else(|| Error::new(format!("envelope-file: missing field {}", k)))
-        };
-        let version = as_uint(get(1)?)?;
-        let arr = as_array(get(2)?)?;
-        let mut entries = Vec::new();
-        for e in arr {
-            entries.push(EnvelopeEntry::from_value(e)?);
+        r.finish()?;
+        if out.entries.is_empty() {
+            return Err(Error::new("envelope-file: at least one entry"));
         }
-        let signature = as_bytes(get(3)?)?.to_vec();
-        Ok(EnvelopeFile {
-            version,
-            entries,
-            signature,
-        })
+        if !out.signature.is_empty() && out.signature.len() != crate::crypto::HYBRID_SIG_SIZE {
+            return Err(Error::new("envelope-file: a signature is 4741 bytes"));
+        }
+        Ok(out)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -201,11 +221,31 @@ mod tests {
                 body: vec![0xde, 0xad],
                 nonce: [0x33; 12],
             }],
-            signature: vec![0x44; 16],
+            signature: Vec::new(),
         };
         let b = f.encode().unwrap();
         let d = EnvelopeFile::decode(&b).unwrap();
         assert_eq!(f, d);
+        // An unsigned file is fine; a malformed signature is refused.
+        let mut short = f.clone();
+        short.signature = vec![0x44; 16];
+        assert!(EnvelopeFile::decode(&short.encode().unwrap()).is_err());
+        // The signature input covers version and entries under the
+        // envelope-file label, and signing it round-trips.
+        let (sk, pk) = crate::crypto::device_sig_keygen().unwrap();
+        let mut signed = f.clone();
+        signed.signature = crate::crypto::device_sign(&sk, &f.sig_input().unwrap());
+        assert_eq!(
+            signed,
+            EnvelopeFile::decode(&signed.encode().unwrap()).unwrap()
+        );
+        crate::crypto::device_verify(&pk, &signed.sig_input().unwrap(), &signed.signature).unwrap();
+        let mut tampered = signed.clone();
+        tampered.version = 2;
+        assert!(
+            crate::crypto::device_verify(&pk, &tampered.sig_input().unwrap(), &signed.signature)
+                .is_err()
+        );
     }
 
     #[test]

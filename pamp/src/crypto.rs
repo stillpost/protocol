@@ -509,14 +509,30 @@ pub fn kem_keygen() -> Result<(KemSecretKey, KemPublicKey)> {
     ))
 }
 
-fn combiner(ss_ml: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 64] {
+/// The dual-PRF combiner (core draft, "Intro key"): SHA-512 over
+/// `ss_ml || ss_x || ct_x || pk_x || label`, the label last, as in
+/// X-Wing. PAMP uses it with two labels: `pamp/intro/1` for sessions
+/// and `pamp/room/kem/1` for the rooms MLS interop profile, so a room
+/// secret and an intro secret cannot collide (rooms draft,
+/// "Ciphersuite").
+pub fn combiner(ss_ml: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8], label: &[u8]) -> [u8; 64] {
     let mut h = Sha512::new();
     h.update(ss_ml);
     h.update(ss_x);
     h.update(ct_x);
     h.update(pk_x);
-    h.update(b"pamp/intro/1");
+    h.update(label);
     h.finalize().into()
+}
+
+/// `pamp/intro/1` (core draft): the session label.
+pub const LABEL_INTRO: &[u8] = b"pamp/intro/1";
+/// `pamp/room/kem/1` (rooms draft, "Ciphersuite"): the MLS interop
+/// room label.
+pub const LABEL_ROOM: &[u8] = b"pamp/room/kem/1";
+
+fn combiner_intro(ss_ml: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 64] {
+    combiner(ss_ml, ss_x, ct_x, pk_x, LABEL_INTRO)
 }
 
 /// Encapsulates to an intro key: `(shared secret, ciphertext)`.
@@ -545,7 +561,7 @@ pub fn kem_encapsulate_with(
         &x448::PublicKey::from_bytes(&pk.x).ok_or_else(|| Error::new("crypto: bad X448 key"))?,
     );
 
-    let ss = combiner(ss_ml.as_slice(), ss_x.as_bytes(), ct_x.as_bytes(), &pk.x);
+    let ss = combiner_intro(ss_ml.as_slice(), ss_x.as_bytes(), ct_x.as_bytes(), &pk.x);
     let mut ct = Vec::with_capacity(HYBRID_KEM_CT_SIZE);
     ct.extend_from_slice(ct_x.as_bytes());
     ct.extend_from_slice(ct_ml.as_slice());
@@ -565,7 +581,7 @@ pub fn kem_decapsulate(sk: &KemSecretKey, ct: &[u8]) -> Result<[u8; 64]> {
         .decapsulate_slice(&ct[X448_PUB_SIZE..])
         .map_err(|_| Error::new("crypto: ML-KEM ciphertext has wrong length"))?;
     let pk_x = x448::PublicKey::from(&sk.x);
-    Ok(combiner(
+    Ok(combiner_intro(
         ss_ml.as_slice(),
         ss_x.as_bytes(),
         ct_x.as_bytes(),
@@ -609,6 +625,20 @@ impl CoseCompositeProfile {
         };
         r.finish()?;
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod combiner_tests {
+    use super::*;
+
+    #[test]
+    fn intro_and_room_labels_cannot_collide() {
+        let a = combiner(b"ml", b"x", b"ct", b"pk", LABEL_INTRO);
+        let b = combiner(b"ml", b"x", b"ct", b"pk", LABEL_ROOM);
+        assert_ne!(a, b, "a room secret and an intro secret cannot collide");
+        // The label is the last input, as in X-Wing.
+        assert_eq!(a, combiner(b"ml", b"x", b"ct", b"pk", b"pamp/intro/1"));
     }
 }
 

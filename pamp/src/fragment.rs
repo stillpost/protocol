@@ -7,6 +7,44 @@ use crate::{Error, Result};
 /// The BLE usable frame size. A client must not assume a larger MTU.
 pub const BLE_FRAME: usize = 182;
 
+/// The BLE window length: the hint rotates every 15 minutes (BLE draft,
+/// "Discovery").
+pub const BLE_WINDOW_SECONDS: u64 = 900;
+
+/// The BLE advertisement hint of an account (BLE draft, "Discovery"):
+/// `HMAC-SHA-512(ble-secret, "pamp/ble/hint/1" || uint64(window))[0:8]`,
+/// with the window as 8 bytes in network byte order. A scanner also
+/// checks the previous and next windows, to tolerate clock skew at a
+/// boundary ([`ble_hint_windows`]).
+pub fn ble_hint(ble_secret: &[u8; 32], window: u64) -> [u8; 8] {
+    use hmac::digest::KeyInit as _;
+    use hmac::{Hmac, Mac};
+    use sha2::Sha512;
+    let mut mac = Hmac::<Sha512>::new_from_slice(ble_secret).expect("any key");
+    mac.update(b"pamp/ble/hint/1");
+    mac.update(&window.to_be_bytes());
+    let full = mac.finalize().into_bytes();
+    let mut out = [0u8; 8];
+    out.copy_from_slice(&full[..8]);
+    out
+}
+
+/// The window of a Unix time: `floor(unix / 900)`.
+pub fn ble_window(unix: u64) -> u64 {
+    unix / BLE_WINDOW_SECONDS
+}
+
+/// The hints a scanner matches at `unix`: this window's and its two
+/// neighbours, so a boundary with clock skew still matches.
+pub fn ble_hint_windows(ble_secret: &[u8; 32], unix: u64) -> [[u8; 8]; 3] {
+    let w = ble_window(unix);
+    [
+        ble_hint(ble_secret, w - 1),
+        ble_hint(ble_secret, w),
+        ble_hint(ble_secret, w + 1),
+    ]
+}
+
 /// Splits an envelope into BLE notification chunks of `BLE_FRAME` bytes.
 pub fn fragment_ble(envelope: &[u8]) -> Vec<Vec<u8>> {
     envelope.chunks(BLE_FRAME).map(|c| c.to_vec()).collect()
@@ -157,6 +195,25 @@ fn as_bytes(v: &Value) -> Result<&[u8]> {
     match v {
         Value::Bytes(b) => Ok(b),
         _ => Err(Error::new("expected bytes")),
+    }
+}
+
+#[cfg(test)]
+mod ble_tests {
+    use super::*;
+
+    #[test]
+    fn hints_rotate_by_window_and_match_neighbours() {
+        let secret = [7u8; 32];
+        let w = ble_hint(&secret, 100);
+        assert_eq!(w, ble_hint(&secret, 100));
+        assert_ne!(w, ble_hint(&secret, 101));
+        assert_ne!(w, ble_hint(&[8u8; 32], 100));
+        assert_eq!(ble_window(900), 1);
+        assert_eq!(ble_window(899), 0);
+        // At a boundary, the scanner's three windows contain both sides.
+        let windows = ble_hint_windows(&secret, 900 * 100);
+        assert!(windows.contains(&w) || windows.contains(&ble_hint(&secret, 101)));
     }
 }
 

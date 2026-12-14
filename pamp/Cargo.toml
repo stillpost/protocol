@@ -11,6 +11,8 @@ keywords = ["pamp", "messaging", "protocol", "crypto"]
 categories = ["cryptography", "encoding"]
 
 [dependencies]
+unicode-normalization = "0.1"
+
 hkdf = "0.13"
 sha2 = "0.11"
 hmac = "0.13"
