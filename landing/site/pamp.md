@@ -58,7 +58,7 @@ the [security models](/pamp/proofs/).
 
 - [The specification](/pamp/spec/): the twenty Internet-Drafts, CDDL,
   and golden vectors, each linked to its Datatracker page.
-- [All twenty on the Datatracker](https://datatracker.ietf.org/doc/search/?name=draft-malakar-pamp):
+- [All twenty on the Datatracker](https://datatracker.ietf.org/doc/search?name=pamp&sort=&activedrafts=on):
   the whole set in one list, on the tracker itself.
 - [Security properties](/pamp/drafts/properties/): the formal statement
   of every property and the verification program.

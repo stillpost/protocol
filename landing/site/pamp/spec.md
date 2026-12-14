@@ -6,7 +6,7 @@ title: "PAMP specification"
 The specification is a set of twenty Internet-Drafts at revision 00,
 posted to the IETF Datatracker on 14 December 2026. All twenty in one
 list: [Datatracker
-search](https://datatracker.ietf.org/doc/search/?name=draft-malakar-pamp).
+search](https://datatracker.ietf.org/doc/search?name=pamp&sort=&activedrafts=on).
 The text is licensed CC-BY-4.0.
 
 ## Drafts
