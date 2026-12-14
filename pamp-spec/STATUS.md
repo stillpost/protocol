@@ -161,6 +161,12 @@ an appendix.
   satisfied until T". Planned as a new 21st draft
   draft-malakar-pamp-requirements. Design note:
   .local/pamp/requirements-design.md.
+- Deferred to -01, new feature (2026-12-14): message forwarding.
+  Axes to settle: copy vs reference; attribution (forwarded-from
+  label, sender-elective originator tag); crossing from 1:1 to rooms
+  and what the receiving room learns; forward limits are client-side
+  only, because no home sees a forward; relation to the parent-
+  reference open item in rooms.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
