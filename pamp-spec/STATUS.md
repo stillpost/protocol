@@ -260,6 +260,11 @@ an appendix.
   error registry has no too-large code (the reference sends 3, which is
   capability-expired), and the HTTPS draft's implementation status still
   says the locator operations return an error.
+- Done 2026-12-14: the relay crate is renamed `stillpost-relay` (0.5.0;
+  `pamp-relay` up to 0.4.0) and serves stillpost.dev, in front of the
+  legacy Go relay on one machine: PAMP natively at `/pamp/v1/*`, SPT/1
+  and SPT/1.1 forwarded unchanged. The -00 implementation status
+  sections name `pamp-relay`; -01 follows the new name.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
