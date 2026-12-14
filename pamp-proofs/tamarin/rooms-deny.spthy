@@ -1,0 +1,235 @@
+theory RoomsDeny
+/*
+  DENY-2 (Tamarin part) and ROOM-3, for the rooms draft's MAC-only
+  profile, in both authenticity modes.
+
+  The rooms draft makes this the gate of the profile: "The proof is
+  required to show which properties survive (confidentiality, forward
+  secrecy, healing, membership hiding) and which do not (in-room
+  authenticity, in the forgery sense). If the proof cannot separate
+  them, the signed profile becomes the default and the deniability claim
+  is withdrawn." This theory gives that separation for one epoch at a
+  time:
+
+  - the cost holds, and is shown reachable: any member can produce a
+    message that other members accept as another member's, without that
+    member taking part (in_room_forgery_collective,
+    in_room_forgery_bounded). That is the forgery capability DENY-2
+    names; the simulation half of DENY-2 is a computational statement
+    and belongs to EasyCrypt (easycrypt/deniability-rooms);
+  - outsider authenticity survives: every accepted message was produced
+    by its claimed sender or by a member of that epoch, or a member of
+    that epoch leaked its epoch secret (outsider_auth_collective);
+  - confidentiality survives: a message is learned only if a member of
+    its epoch leaked the epoch secret (confidentiality_collective,
+    confidentiality_bounded);
+  - ROOM-3, bounded mode: authorship equals readership. Whoever can
+    produce an accepted message in an epoch is a member of that epoch,
+    so a member who joins later, or who belongs only to other epochs,
+    cannot forge it, even by publishing everything it holds
+    (authorship_is_readership).
+
+  Abstractions, stated:
+  - Each epoch has a fresh, independent epoch secret, delivered to its
+    members by an abstract Join rule. How the PAMP TreeKEM profile
+    delivers it, and that a removed member does not receive the next
+    one, is ROOM-1 (cited MLS analyses and tamarin/rooms), not this
+    theory. Epoch independence is what TreeKEM provides to a member who
+    joins later.
+  - The MAC is a free function: it can be computed only with its key.
+  - A member acting as judge or forger is modelled two ways: explicit
+    Forge rules (an honest-but-curious member producing another
+    member's message) and RevealMember (the epoch secret handed to the
+    adversary).
+*/
+
+begin
+
+builtins: hashing, symmetric-encryption
+
+functions: mac/2
+
+/* ---------------------------------------------------------------- */
+/* Epochs and membership                                             */
+/* ---------------------------------------------------------------- */
+
+rule Epoch:
+  [ Fr(~e), Fr(~ek) ]
+  --[ Epoch(~e) ]->
+  [ !EpochSecret(~e, ~ek) ]
+
+rule Join:
+  [ !EpochSecret(e, ek) ]
+  --[ Member($A, e) ]->
+  [ !Mem($A, e, ek) ]
+
+/* A member of epoch e hands e's secret to the adversary. */
+rule RevealMember:
+  [ !Mem(A, e, ek) ]
+  --[ Reveal(A, e) ]->
+  [ Out(ek) ]
+
+/* ---------------------------------------------------------------- */
+/* Collective mode: one group MAC key per epoch                      */
+/* ---------------------------------------------------------------- */
+
+rule SendCollective:
+  let encK = h(<'pamp/room/enc', ek>)
+      macK = h(<'pamp/room/mac', ek>)
+      c = senc(~m, encK)
+      t = mac(<'pamp/room/app', A, e, c>, macK)
+  in
+  [ !Mem(A, e, ek), Fr(~m) ]
+  --[ SendC(A, e, ~m) ]->
+  [ Out(<'c', A, e, c, t>) ]
+
+/* A member C produces a message claiming another member A. */
+rule ForgeCollective:
+  let encK = h(<'pamp/room/enc', ek>)
+      macK = h(<'pamp/room/mac', ek>)
+      c = senc(~m, encK)
+      t = mac(<'pamp/room/app', $A, e, c>, macK)
+  in
+  [ !Mem(C, e, ek), Fr(~m) ]
+  --[ ForgeC(C, $A, e, ~m) ]->
+  [ Out(<'c', $A, e, c, t>) ]
+
+rule ReceiveCollective:
+  let encK = h(<'pamp/room/enc', ek>)
+      macK = h(<'pamp/room/mac', ek>)
+      c = senc(m, encK)
+  in
+  [ !Mem(B, e, ek), In(<'c', A, e, c, mac(<'pamp/room/app', A, e, c>, macK)>) ]
+  --[ AcceptC(B, A, e, m) ]->
+  [ ]
+
+/* ---------------------------------------------------------------- */
+/* Bounded mode: a per-sender, per-epoch sending MAC key, published  */
+/* once per epoch as a sender-epoch-key item (content type 18)       */
+/* sealed under the collective epoch protection                      */
+/* ---------------------------------------------------------------- */
+
+rule PublishSenderKey:
+  let encK = h(<'pamp/room/enc', ek>)
+  in
+  [ !Mem(A, e, ek), Fr(~sk) ]
+  --[ SenderKey(A, e, ~sk), OnceSenderKey(A, e) ]->
+  [ !OwnSenderKey(A, e, ~sk),
+    Out(<'sek', e, senc(<'pamp/room/sek', A, e, ~sk>, encK)>) ]
+
+/* The sealed item is protected collectively, so a co-member can also
+   publish a sending key in A's name: in-epoch forgery remains. */
+rule ForgeSenderKey:
+  let encK = h(<'pamp/room/enc', ek>)
+  in
+  [ !Mem(C, e, ek), Fr(~sk) ]
+  --[ ForgeSenderKey(C, $A, e, ~sk) ]->
+  [ !OwnSenderKey($A, e, ~sk),
+    Out(<'sek', e, senc(<'pamp/room/sek', $A, e, ~sk>, encK)>) ]
+
+rule LearnSenderKey:
+  let encK = h(<'pamp/room/enc', ek>)
+  in
+  [ !Mem(B, e, ek), In(<'sek', e, senc(<'pamp/room/sek', A, e, sk>, encK)>) ]
+  --[ LearnSenderKey(B, A, e, sk) ]->
+  [ !PeerSenderKey(B, A, e, sk) ]
+
+rule SendBounded:
+  let encK = h(<'pamp/room/enc', ek>)
+      c = senc(~m, encK)
+      t = mac(<'pamp/room/app-bounded', A, e, c>, sk)
+  in
+  [ !Mem(A, e, ek), !OwnSenderKey(A, e, sk), Fr(~m) ]
+  --[ SendB(A, e, ~m) ]->
+  [ Out(<'b', A, e, c, t>) ]
+
+/* A member C who holds A's sending key for epoch e produces a message
+   in A's name. */
+rule ForgeBounded:
+  let encK = h(<'pamp/room/enc', ek>)
+      c = senc(~m, encK)
+      t = mac(<'pamp/room/app-bounded', A, e, c>, sk)
+  in
+  [ !Mem(C, e, ek), !PeerSenderKey(C, A, e, sk), Fr(~m) ]
+  --[ ForgeB(C, A, e, ~m) ]->
+  [ Out(<'b', A, e, c, t>) ]
+
+rule ReceiveBounded:
+  let encK = h(<'pamp/room/enc', ek>)
+      c = senc(m, encK)
+  in
+  [ !Mem(B, e, ek), !PeerSenderKey(B, A, e, sk),
+    In(<'b', A, e, c, mac(<'pamp/room/app-bounded', A, e, c>, sk)>) ]
+  --[ AcceptB(B, A, e, m) ]->
+  [ ]
+
+/* One genuine sending key per sender per epoch. */
+restriction once_sender_key:
+  "All A e #i #j. OnceSenderKey(A, e)@i & OnceSenderKey(A, e)@j ==> #i = #j"
+
+/* ---------------------------------------------------------------- */
+/* Sanity: the honest paths run (the lemmas below are not vacuous)   */
+/* ---------------------------------------------------------------- */
+
+lemma honest_collective_runs:
+  exists-trace
+  "Ex A B e m #i #j. SendC(A, e, m)@i & AcceptC(B, A, e, m)@j & not (A = B)
+     & not (Ex X #r. Reveal(X, e)@r)"
+
+lemma honest_bounded_runs:
+  exists-trace
+  "Ex A B e m #i #j. SendB(A, e, m)@i & AcceptB(B, A, e, m)@j & not (A = B)
+     & not (Ex X #r. Reveal(X, e)@r)
+     & not (Ex C sk #f. ForgeSenderKey(C, A, e, sk)@f)"
+
+/* ---------------------------------------------------------------- */
+/* The cost (DENY-2): in-room forgery is possible, with no reveal    */
+/* ---------------------------------------------------------------- */
+
+lemma in_room_forgery_collective:
+  exists-trace
+  "Ex B A C e m #i #j. AcceptC(B, A, e, m)@i & ForgeC(C, A, e, m)@j
+     & not (C = A) & not (B = C)
+     & not (Ex #k. SendC(A, e, m)@k)
+     & not (Ex X #r. Reveal(X, e)@r)"
+
+lemma in_room_forgery_bounded:
+  exists-trace
+  "Ex B A C e m #i #j. AcceptB(B, A, e, m)@i & ForgeB(C, A, e, m)@j
+     & not (C = A) & not (B = C)
+     & not (Ex #k. SendB(A, e, m)@k)
+     & not (Ex X #r. Reveal(X, e)@r)"
+
+/* ---------------------------------------------------------------- */
+/* What survives                                                     */
+/* ---------------------------------------------------------------- */
+
+/* Outsider authenticity: an accepted message came from its claimed
+   sender, or from a member of the same epoch, or a member of that
+   epoch leaked its secret. Nobody outside the epoch can produce one. */
+lemma outsider_auth_collective:
+  "All B A e m #i. AcceptC(B, A, e, m)@i ==>
+     (Ex #j. SendC(A, e, m)@j)
+     | (Ex C #j #k. ForgeC(C, A, e, m)@j & Member(C, e)@k)
+     | (Ex X #r. Reveal(X, e)@r)"
+
+lemma confidentiality_collective:
+  "All A e m #i #j. SendC(A, e, m)@i & K(m)@j ==>
+     (Ex X #r. Reveal(X, e)@r)"
+
+lemma confidentiality_bounded:
+  "All A e m #i #j. SendB(A, e, m)@i & K(m)@j ==>
+     (Ex X #r. Reveal(X, e)@r)"
+
+/* ROOM-3: authorship equals readership. Every accepted bounded message
+   in epoch e was produced by its sender or by a member of epoch e, or
+   a member of epoch e leaked e's secret. Members of other epochs only
+   (in particular, members who joined later) cannot produce it, even by
+   revealing everything they hold. */
+lemma authorship_is_readership:
+  "All B A e m #i. AcceptB(B, A, e, m)@i ==>
+     (Ex #j. SendB(A, e, m)@j)
+     | (Ex C #j #k. ForgeB(C, A, e, m)@j & Member(C, e)@k)
+     | (Ex X #r #k. Reveal(X, e)@r & Member(X, e)@k)"
+
+end

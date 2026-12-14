@@ -10,7 +10,9 @@ check:
 
 tamarin:
 	@command -v tamarin-prover >/dev/null 2>&1 || { echo "tamarin-prover not installed"; exit 1; }
-	@for f in tamarin/*.spthy; do tamarin-prover --prove $$f; done
+	@for f in tamarin/*.spthy; do \
+	  case $$f in tamarin/rooms-deny.spthy) flags=--auto-sources;; *) flags=;; esac; \
+	  tamarin-prover $$flags --prove $$f +RTS -M4G -RTS; done
 
 proverif:
 	@command -v proverif >/dev/null 2>&1 || { echo "proverif not installed"; exit 1; }

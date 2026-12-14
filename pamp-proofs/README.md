@@ -24,7 +24,15 @@ fails):
 
 - `cryptoverif/hybrid-combiner`: assumption H2 for CONF-2, proved
   (see its README).
-- `tamarin/rooms-deny.spthy`: DENY-2 (Tamarin part) and ROOM-3.
+- `tamarin/rooms-deny.spthy`: DENY-2 (Tamarin part) and ROOM-3. All
+  eight lemmas verify, with Tamarin's generated sources lemma
+  (`AUTO_typing`, also proved): run it with `--auto-sources` (`make
+  tamarin` does), each lemma in seconds under 4 GB. Without the flag
+  the search does not terminate: the receive rules' pattern matching
+  on adversary-supplied ciphertexts needs sources reasoning. The two
+  exists-trace forgery lemmas are the stated cost (in-room forgery
+  without a reveal), the two honest-run lemmas keep the rest from being
+  vacuous.
 
 The other seventeen Tamarin theories are SKETCHES, not proofs. Each has
 one to four rules, and several lemmas hold by construction rather than
