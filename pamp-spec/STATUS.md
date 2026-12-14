@@ -151,6 +151,15 @@ an appendix.
   shows no family links, each Referenced-by tab is empty); with all 20
   now published, I-D.malakar-pamp-* citations can resolve and should
   replace the role mentions.
+- Deferred to -01, new design (2026-12-14): requirement credentials
+  ("zero-knowledge relay requirements"). Homes publish a signed
+  requirement policy beside the home key (sim-in with region,
+  hardware-attested, ...); a requirement-verifier role issues
+  unlinkable tokens bound to the device key (blind issuance; PQ blind
+  signature = new assumption H3); homes learn only "requirement R
+  satisfied until T". Planned as a new 21st draft
+  draft-malakar-pamp-requirements. Design note:
+  .local/pamp/requirements-design.md.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
