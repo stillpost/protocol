@@ -146,6 +146,11 @@ an appendix.
   and stillcode never write it out today).
 - Deferred to -01: the author block country (India), omitted from the
   -00 uploads.
+- Deferred to -01: formal cross-references between the twenty drafts.
+  The -00 set cites siblings by draft name in prose only (the tracker
+  shows no family links, each Referenced-by tab is empty); with all 20
+  now published, I-D.malakar-pamp-* citations can resolve and should
+  replace the role mentions.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
