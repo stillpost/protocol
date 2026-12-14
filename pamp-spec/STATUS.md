@@ -265,6 +265,11 @@ an appendix.
   legacy Go relay on one machine: PAMP natively at `/pamp/v1/*`, SPT/1
   and SPT/1.1 forwarded unchanged. The -00 implementation status
   sections name `pamp-relay`; -01 follows the new name.
+- Done in stillpost-relay 0.6.0 (2026-12-14): PAMP state is durable
+  (SQLite, written before memory, loaded at startup; deployed at
+  /data/pamp.db). Known defect, for the push wake-up item:
+  `push-subscribe` answers every subscriber with the same all-zero
+  wake token, so each subscription replaces the last.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
@@ -276,6 +281,7 @@ an appendix.
 - The relay binds a mailbox to one capability and signs deposit acks
   (home key from `PAMP_HOME_KEY`, else ephemeral; public key served at
   `GET /pamp/v1/home-key`). It runs the key transparency log in
-  memory (pamp-relay 0.4.0); it does not persist or send push wake-ups.
+  memory (pamp-relay 0.4.0) and persists PAMP state in SQLite
+  (stillpost-relay 0.6.0); it does not send push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.
