@@ -30,3 +30,7 @@ make cryptoverif # requires cryptoverif
 ```
 
 Until the provers are installed, `make` only type-checks the file layout.
+
+CryptoVerif: `cryptoverif/hybrid-combiner` proves assumption H2 for the
+core draft's combiner (both halves; see its README), with mutants that
+must not prove.

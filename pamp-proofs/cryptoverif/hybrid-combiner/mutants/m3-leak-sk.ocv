@@ -1,0 +1,71 @@
+(* MUTANT m3-leak-sk: MUST NOT PROVE. the recipient's X448 secret key is published, so the classical half no longer holds.
+   scripts/run-cryptoverif.sh fails if CryptoVerif proves this file. *)
+
+(* PAMP CONF-2, assumption H2, classical half.
+
+   Covers: CONF-2 (properties draft), assumption H2 for the core
+   draft's combiner
+       ss = SHA-512(ss_ml || ss_x || ct_x || pk_x || "pamp/intro/1")
+
+   Statement. ML-KEM-1024 is fully broken: the adversary knows, and in
+   fact CHOOSES, every ML-KEM shared secret ss_ml. X448 holds (gap
+   computational Diffie-Hellman). SHA-512 is a random oracle. Then the
+   combiner's output for an honestly generated X448 ephemeral is
+   indistinguishable from random, even given a decapsulation oracle that
+   combines the recipient's secret with any (ss_ml, ct_x) pair other
+   than a challenge pair.
+
+   Modelling choices, each stated in the README:
+   - X448 is an abstract prime-order group (DH_good_group); the cofactor
+     of 4 is absorbed by clamping in the implementation and is not
+     modelled.
+   - The constant label is folded into the hash function: every input
+     field has a fixed width (32, 56, 56, 56 bytes), so the
+     concatenation is injective and the 4-argument random oracle is
+     faithful.
+   - The decapsulation oracle refuses exactly the challenge pair
+     (ss_ml, ct_x). That a different ML-KEM ciphertext cannot reach the
+     same ss_ml with the same ct_x is assumption H2b (ciphertext
+     binding of ML-KEM-1024), which rests on ML-KEM's hashes, not on
+     lattice hardness, and so survives a lattice break.
+*)
+
+param Nch, Ndec.
+
+type G [bounded, large].        (* X448 public values *)
+type Z [bounded, large, nonuniform]. (* X448 secret scalars *)
+type ssml [fixed].              (* the ML-KEM shared secret, 32 bytes *)
+type hashkey [fixed].           (* random-oracle key *)
+type key [fixed, large].        (* the 64-byte combiner output *)
+
+proba pGDH.
+proba pDistRerandom.
+expand DH_good_group(G, Z, g, exp, exp', mult).
+expand GDH(G, Z, g, exp, exp', mult, pGDH, pDistRerandom).
+
+expand ROM_hash_large_4(hashkey, ssml, G, G, G, key, H, H_oracle, qH).
+
+query secret k.
+
+process
+  Ostart() :=
+    hk <-R hashkey;
+    sk <-R Z;
+    pk: G <- exp(g, sk);
+    return(pk, sk);
+    ((foreach i <= Nch do
+       Ochal(ssm: ssml) :=
+         eph <-R Z;
+         ct: G <- exp(g, eph);
+         k: key <- H(hk, ssm, exp(pk, eph), ct, pk);
+         return(ct))
+     |
+     (foreach j <= Ndec do
+       Odec(ssm': ssml, ct': G) :=
+         find i <= Nch suchthat defined(ct[i], ssm[i]) && ct' = ct[i] && ssm' = ssm[i] then
+           yield
+         else
+           return(H(hk, ssm', exp(ct', sk), ct', pk)))
+     |
+     run H_oracle(hk))
+

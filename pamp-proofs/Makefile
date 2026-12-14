@@ -17,5 +17,4 @@ proverif:
 	@for f in proverif/*.pv; do proverif $$f; done
 
 cryptoverif:
-	@command -v cryptoverif >/dev/null 2>&1 || { echo "cryptoverif not installed"; exit 1; }
-	@for f in cryptoverif/*.cv; do cryptoverif $$f; done
+	@scripts/run-cryptoverif.sh

@@ -1,0 +1,54 @@
+(* MUTANT m2-no-exclusion-pq: MUST NOT PROVE. the second oracle no longer refuses the challenge inputs, so it returns the challenge key.
+   scripts/run-cryptoverif.sh fails if CryptoVerif proves this file. *)
+
+(* PAMP CONF-2, assumption H2, post-quantum half.
+
+   Covers: CONF-2 (properties draft), assumption H2 for the core
+   draft's combiner
+       ss = SHA-512(ss_ml || ss_x || ct_x || pk_x || "pamp/intro/1")
+
+   Statement. X448 is fully broken: the adversary knows every scalar,
+   so it chooses ss_x, ct_x and pk_x outright. ML-KEM-1024 holds, so
+   ss_ml is uniform and unknown (IND-CCA of ML-KEM-1024 gives exactly
+   that for the honest ciphertext). Then the combiner's output is
+   indistinguishable from random, even given an oracle that evaluates
+   the combiner under the SAME secret ss_ml on any other classical
+   inputs (the same ML-KEM ciphertext paired with a mauled X448 part).
+
+   This half is in the standard model and is checked with CryptoVerif's
+   post-quantum-sound library (pq.ocvl): no random oracle. Its single
+   assumption is that SHA-512 keyed by its first 32 input bytes, over
+   the remaining fixed-width inputs, is a PRF against quantum
+   adversaries (PRF_large_3, key ss_ml). Every PAMP combiner input has
+   the same fixed length, so the inputs are prefix-free and
+   Merkle-Damgard length extension does not apply; by the cascade
+   theorem of Bellare, Canetti and Krawczyk (FOCS 1996) the keyed
+   cascade is then a PRF if the SHA-512 compression function is one.
+   That reduction is on paper in the README, not checked here; the
+   constant label is part of the fixed suffix.
+*)
+
+param Nch, Noth.
+
+type G [bounded, large].        (* X448 public values, adversary-chosen *)
+type ssml [fixed, large].       (* the ML-KEM shared secret, 32 bytes *)
+type key [fixed, large].
+
+(* SHA-512(ss_ml || ss_x || ct_x || pk_x || label), keyed by ss_ml. *)
+proba Pprf.
+expand PRF_large_3(ssml, G, G, G, key, H, Pprf).
+
+query secret k.
+
+process
+  Ostart() :=
+    return();
+    ((foreach i <= Nch do
+       Ochal(x: G, ct: G, pk: G) :=
+         ssm <-R ssml;
+         k: key <- H(ssm, x, ct, pk);
+         return();
+         foreach l <= Noth do
+           Oother(x': G, ct': G, pk': G) :=
+             return(H(ssm, x', ct', pk'))))
+

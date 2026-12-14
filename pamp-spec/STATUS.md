@@ -270,6 +270,24 @@ an appendix.
   /data/pamp.db). Known defect, for the push wake-up item:
   `push-subscribe` answers every subscriber with the same all-zero
   wake token, so each subscription replaces the last.
+- Done 2026-12-14: the CONF-2 combiner artifact
+  (`pamp-proofs/cryptoverif/hybrid-combiner`, CryptoVerif 2.13). H2 is
+  proved for this instance, both halves: the classical half (ML-KEM
+  fully broken, the adversary choosing ss_ml) in the random-oracle
+  model under gap-CDH on X448, with a decapsulation oracle; the
+  post-quantum half (X448 fully broken) in the standard model with
+  CryptoVerif's post-quantum-sound library, its only assumption being
+  that SHA-512 keyed by its first 32 bytes is a PRF against quantum
+  adversaries. Three mutants (no challenge exclusion in either half, a
+  leaked X448 key) are refuted, so neither game is vacuous. Still
+  assumed: H2b (ML-KEM ciphertext binding), the PRF step from the
+  SHA-512 compression function (Bellare-Canetti-Krawczyk over the
+  prefix-free fixed-width inputs, on paper), and the cofactor of X448
+  (abstract prime-order group). For -01: the core draft's "No published
+  analysis covers this exact instance" and the properties draft's
+  "CONF-2 rests on H2" become a citation of this artifact; H2 changes
+  from an assumption to a proved statement under those named
+  assumptions. The Tamarin half of CONF-2 (`tamarin/core-pq`) remains.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
