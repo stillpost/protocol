@@ -309,6 +309,21 @@ an appendix.
   commit authentication, the sync blob's cipher, the onion AEAD, the
   KT placeholder). Still outside the crate by design: the GATT service,
   the radio links, the new-member welcome (not specified in -00).
+- For -01, the first edit batch: rewrite every implementation-status
+  section. The -00 record on the Datatracker is immutable, so the repo
+  must not edit the -00 sources; until -01, this file carries the truth.
+  Stale claims the rewrite corrects: the HTTPS draft says the locator
+  operations return an error; the locator draft says `pamp-relay`
+  answers `not_found` and 501; the architecture document says the code
+  predates the 2026-12-12 documents and that the hostile-middle machinery
+  is target; the drafts name `pamp-relay` (now `stillpost-relay`,
+  deployed at stillpost.dev with the log, canary statements and
+  persistence); the properties document says no artifact exists for
+  CONF-2 (the combiner games) or the transparency log. Also in the same
+  batch: the encodings the completeness pass pinned (node numbering,
+  blank nodes, the tree-wrap AEAD, commit authentication, the sync
+  blob's cipher, the onion AEAD, the KT placeholder, the locator
+  response maps), and Harshit Joshi's author entry.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
