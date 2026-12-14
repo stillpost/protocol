@@ -435,6 +435,48 @@ an appendix.
   time`, never through a stored blob; the new device drops a message it
   already holds (same peer, direction, type and payload within five
   minutes).
+- Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
+  0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
+  the -00 drafts was checked against the three implementations. The
+  BLE and LoRa bearers, envelope files and threshold custody are not
+  implemented; their MUSTs bind an implementation of those parts only.
+  The relay's TLS 1.3-only rule is now enforced at Fly's proxy. Points
+  -00 leaves open, pinned for -01:
+  - (11) Content type 23, `sync-key-rotation`: `{1: secret, 2: counter,
+    3: device signature over "pamp/sync-rotate/1" || uint64be(counter)
+    || SHA-512/32(secret)}`, sent over own-device sessions; content type
+    24 delivers a `revocation` to the account's devices, the revoked one
+    included, carrying the remote-wipe request for a compromised device.
+  - (12) The sync mailbox's read and deposit capabilities are
+    `HKDF-Expand(HKDF-Extract("", sync-secret), "pamp/sync-read/1" |
+    "pamp/sync-deposit/1", 32)`, so every holder of the secret can use it.
+  - (13) Defect: `session-init` does not say which one-time key the
+    sender used. A receiver has to try its intro key and then each spool
+    key, and the right one is the key that opens the sealed content.
+    -01 should add the key id to session-init.
+  - (14) A one-time key's secret is kept for a day after its first use,
+    for a second sender who picked the same key; the spool holds 8 keys
+    and is refilled when half of it is used.
+  - (15) The kt-head item names no log; it is the log of the sender's
+    first home, gossiped only to contacts whose first home is the same.
+  - (16) Padding: a first message's session-init counts as overhead, so
+    the whole container fills its bucket; room messages pad with field 4
+    of the room plaintext. Where a CBOR length header makes an exact fit
+    impossible, a body can fall up to 2 bytes short of its bucket.
+  - (17) A DS's signed receipt for a room commit at sequence s, and a
+    log that shows another commit at s, are the rooms draft's
+    two-commit evidence; the member refuses the DS and takes over.
+  - (18) Media hygiene: a type the sealing client cannot strip is
+    refused, not sent. MP4 and QuickTime metadata boxes are overwritten
+    as `free` boxes of the same size, so chunk offsets stay valid.
+  - (19) A 1:1 call offer goes to each recipient device separately,
+    because field 5 is a counter of one device session.
+  - (20) Recovery: the restored device finds the account's record by its
+    log label, marks every other active device revoked (compromised),
+    and publishes a root-signed record with a new contact token and new
+    intro mailboxes.
+  - (21) Defect: the sync payload needs at least one conversation, so a
+    new account has no blob to store until it has one.
 - Done in pamp 1.0.8-draft00 and stillpost-client 0.21.0 (2026-12-15),
   resolving the gap below as recommended: (10) locator field 15, the
   roster chain, carries the rosters from the last root-signed one up to
