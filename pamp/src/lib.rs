@@ -52,7 +52,10 @@ pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
 pub use session::{
     EpochAnnouncement, FirstMessage, HybridKemCt, HybridKemPk, Rekey, SessionInit, SessionState,
 };
-pub use sync::{BackupContainer, ConversationEntry, ReadWatermark, SyncBlob, SyncPayload};
+pub use sync::{
+    AckLogEntry, BackupContainer, ConversationEntry, ReadWatermark, SyncBlob, SyncPayload,
+    sync_key, sync_token,
+};
 
 use hkdf::Hkdf;
 use hmac::{Hmac, KeyInit, Mac};
