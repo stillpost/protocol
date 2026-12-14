@@ -224,6 +224,13 @@ an appendix.
   the relay, canary and probes, onion-forward, rooms and calls
   alignment, the remaining bearers, the sync ack log, the pairing
   bundle.
+- Done in stillpost-client 0.9.0 (2026-12-14): two-home fan-out
+  (relay draft, "Homes, two of them"). Locator records name both homes
+  (locator2); registration, first contact, replies, fetch and epoch
+  announcements all mirror to the second home under per-home tokens
+  and capabilities; the replay window and session-existence checks
+  deduplicate the double delivery; a dead home costs latency, not
+  messages, verified by killing one home mid-test.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
