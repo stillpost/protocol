@@ -415,11 +415,22 @@ an appendix.
   update and a *grant* `{root pk, record, intro secret, contact packs,
   homes, sync secret}` under `"pamp/pair/grant/1"`, both in the pairing
   mailbox; (5) a new device opens sessions with every contact's devices
-  from the contact packs it was granted. Not yet: device-signed roster
-  updates (the signer rules), history transfer, sent-message sync
-  between one's own devices, the PSK device-to-device session, and
-  rooms per device (devices of one account share a room leaf, so a
-  self-update by one strands the other).
+  from the contact packs it was granted.
+- Done in stillpost-client 0.19.0 and pamp 1.0.7-draft00 (2026-12-14):
+  (6) an account's devices keep sessions with each other, opened by
+  first contact with the account's own record and code when a device
+  pairs; (7) content type 22, *sent transcript* `{1: peer account, 2:
+  content type, 3: payload, 4: parent id}`, sent over those sessions
+  after each send (not for receipts, typing, read state, announcements,
+  welcomes or transcripts), so every device shows the conversation;
+  (8) rooms place every device on its own leaf (leaf to account and
+  device, welcome field 16, added-member field 5), the room plaintext
+  carries the sender's leaf (field 3, checked against the sender
+  account), and bounded keys and signers are per leaf; adding an account
+  adds all its devices, removing it removes them all. Still open:
+  device-signed roster updates (the signer rules), history transfer,
+  the PSK device-to-device session, and a contact's new devices reaching
+  this account before it next looks the contact up.
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
