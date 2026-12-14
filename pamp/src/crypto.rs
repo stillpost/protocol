@@ -255,12 +255,20 @@ pub fn device_id(sig: &DeviceSigPublicKey, kem: &KemPublicKey) -> Result<[u8; 16
     Ok(out[..16].try_into().expect("16 bytes"))
 }
 
-pub fn account_id(pk: &RootPublicKey) -> Result<[u8; 48]> {
+/// The account identifier of a root public key given as its raw
+/// canonical encoding: SHA-512("pamp/account-id/1" ||
+/// deterministic-CBOR(bytes(pk)))[0:48]. (core draft, "Account
+/// identifiers"; locator draft, "Schema" field 13)
+pub fn account_id_from_pk_bytes(pk: &[u8]) -> Result<[u8; 48]> {
     let mut h = Sha512::new();
     h.update(b"pamp/account-id/1");
-    h.update(crate::encode(&crate::Value::Bytes(pk.to_bytes()))?);
+    h.update(crate::encode(&crate::Value::Bytes(pk.to_vec()))?);
     let out = h.finalize();
     Ok(out[..48].try_into().expect("48 bytes"))
+}
+
+pub fn account_id(pk: &RootPublicKey) -> Result<[u8; 48]> {
+    account_id_from_pk_bytes(&pk.to_bytes())
 }
 
 // ---------------------------------------------------------------------------

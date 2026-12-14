@@ -223,6 +223,115 @@ impl BearerCapabilities {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Mailbox tokens (relay draft, "Mailbox token")
+// ---------------------------------------------------------------------------
+
+/// The `home-id` used on bearers with no home (envelope file, BLE,
+/// LoRa): 32 zero bytes in the mailbox-token derivation.
+/// (relay draft, "Mailbox token")
+pub const ZERO_HOME_ID: [u8; 32] = [0u8; 32];
+
+/// The side that fetches a mailbox, in the token derivation: its
+/// account identifier, or, in a session between two devices of one
+/// account, its device identifier, so each direction of a session has
+/// its own tokens. (relay draft, "Mailbox token")
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecipientId {
+    Account([u8; 48]),
+    Device([u8; 16]),
+}
+
+impl RecipientId {
+    pub fn as_bytes(&self) -> &[u8] {
+        match self {
+            RecipientId::Account(a) => a.as_slice(),
+            RecipientId::Device(d) => d.as_slice(),
+        }
+    }
+}
+
+/// The epoch-0 mailbox key of a session:
+/// `K_mbox(0) = HKDF-Expand(K_root, "pamp/mailbox/key/1", 32)`.
+/// Every later epoch's key is 32 random bytes chosen by the recipient
+/// and carried in a sealed epoch announcement (session module), so
+/// mailbox keys heal with the session and both sides hold the same
+/// key for an epoch whatever order messages arrive in.
+/// (relay draft, "Mailbox token")
+pub fn mailbox_key_epoch0(k_root: &[u8; 64]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    crate::hkdf_expand(k_root, b"pamp/mailbox/key/1", &mut out);
+    out
+}
+
+/// A session mailbox token under the mailbox key in force for `epoch`:
+/// `HKDF-Expand(K_mbox, "pamp/mailbox/1" || recipient-id || home-id ||
+/// uint64(epoch), 32)`, with `epoch` as 8 bytes in network byte order.
+/// The derivation is keyed by a session secret, so a home cannot
+/// compute or test a token from account identifiers.
+/// (relay draft, "Mailbox token")
+///
+/// `K_mbox` is 32 bytes, so this is the single-block case of
+/// HKDF-Expand (RFC 5869): `T(1) = HMAC-SHA-512(K_mbox, info || 0x01)`,
+/// cut to 32.
+pub fn mailbox_token(
+    k_mbox: &[u8; 32],
+    recipient: &RecipientId,
+    home_id: &[u8; 32],
+    epoch: u64,
+) -> [u8; 32] {
+    use hmac::{Hmac, KeyInit, Mac};
+    use sha2::Sha512;
+    let mut m = Hmac::<Sha512>::new_from_slice(k_mbox).expect("hmac accepts any key");
+    m.update(b"pamp/mailbox/1");
+    m.update(recipient.as_bytes());
+    m.update(home_id);
+    m.update(&epoch.to_be_bytes());
+    m.update(&[1u8]);
+    let out = m.finalize().into_bytes();
+    let mut t = [0u8; 32];
+    t.copy_from_slice(&out[..32]);
+    t
+}
+
+/// The deposit acknowledgement: `{1: seq, 2: sig, 3: time-bucket}`.
+/// `sig` is the home's composite signature over [`ack_input`]. It
+/// returns the time bucket so the sender can rebuild the signed
+/// input. A client that has not pinned a key for the home accepts an
+/// empty `sig`; once it has pinned one, an empty `sig` is a pin break.
+/// (relay draft, "deposit"; envelope.cddl `deposit-ack`)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DepositAck {
+    pub seq: u64,
+    pub sig: Vec<u8>,
+    pub time_bucket: u64,
+}
+
+impl DepositAck {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Uint(self.seq)),
+            (Value::Uint(2), Value::Bytes(self.sig.clone())),
+            (Value::Uint(3), Value::Uint(self.time_bucket)),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        Ok(DepositAck {
+            seq: as_uint(get(m, 1)?)?,
+            sig: as_bytes(get(m, 2)?)?.to_vec(),
+            time_bucket: as_uint(get(m, 3)?)?,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
 // helpers
 fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
     m.iter()
@@ -314,6 +423,38 @@ mod tests {
     }
 
     #[test]
+    fn mailbox_token_separates_inputs() {
+        let k = [7u8; 32];
+        let acct = RecipientId::Account([1u8; 48]);
+        let dev = RecipientId::Device([2u8; 16]);
+        let h1 = [3u8; 32];
+        let t1 = mailbox_token(&k, &acct, &h1, 0);
+        assert_eq!(t1, mailbox_token(&k, &acct, &h1, 0));
+        assert_ne!(t1, mailbox_token(&k, &dev, &h1, 0));
+        assert_ne!(t1, mailbox_token(&k, &acct, &ZERO_HOME_ID, 0));
+        assert_ne!(t1, mailbox_token(&k, &acct, &h1, 1));
+        assert_ne!(t1, mailbox_token(&[8u8; 32], &acct, &h1, 0));
+    }
+
+    #[test]
+    fn mailbox_key_epoch0_binds_root() {
+        let a = mailbox_key_epoch0(&[1u8; 64]);
+        assert_eq!(a, mailbox_key_epoch0(&[1u8; 64]));
+        assert_ne!(a, mailbox_key_epoch0(&[2u8; 64]));
+    }
+
+    #[test]
+    fn deposit_ack_roundtrip() {
+        let d = DepositAck { seq: 5, sig: vec![0xab; 114], time_bucket: 12345 };
+        let b = d.encode().unwrap();
+        assert_eq!(d, DepositAck::decode(&b).unwrap());
+        // A client that has not pinned a key accepts an empty sig.
+        let empty = DepositAck { seq: 1, sig: Vec::new(), time_bucket: 2 };
+        let b = empty.encode().unwrap();
+        assert_eq!(empty, DepositAck::decode(&b).unwrap());
+    }
+
+    #[test]
     fn bearer_capabilities_roundtrip() {
         let bc = BearerCapabilities {
             max_frame: 182,
@@ -355,24 +496,34 @@ fn hex_full(b: &[u8]) -> String {
 }
 
 
-/// The signed deposit acknowledgement input, per the relay draft:
-/// `{1: "pamp/ack/1", 2: seq, 3: envelope-hash, 4: home-id, 5: time-bucket}`,
-/// deterministically encoded. This is the single normative implementation:
-/// the relay signs these bytes and the client verifies them.
+/// The signed deposit acknowledgement input, per the relay draft's
+/// "deposit" section:
+/// `{1: "pamp/ack/1", 2: seq, 3: envelope-hash, 4: home-id,
+///   5: time-bucket, 6: mailbox-commit}`,
+/// deterministically encoded, where `mailbox-commit` is
+/// `SHA-512("pamp/ack/mailbox/1" || mailbox-token)` cut to 32. This is
+/// the single normative implementation: the relay signs these bytes and
+/// the client verifies them.
 pub fn ack_input(
     home_id: &[u8; 32],
     seq: u64,
     envelope: &[u8],
     bucket: u64,
+    mailbox_token: &[u8; 32],
 ) -> Result<Vec<u8>> {
     use sha2::{Digest, Sha512};
     let hash = Sha512::digest(envelope);
+    let mut mh = Sha512::new();
+    mh.update(b"pamp/ack/mailbox/1");
+    mh.update(mailbox_token);
+    let commit: [u8; 64] = mh.finalize().into();
     let input = Value::Map(vec![
         (Value::Uint(1), Value::Text("pamp/ack/1".into())),
         (Value::Uint(2), Value::Uint(seq)),
         (Value::Uint(3), Value::Bytes(hash[..32].to_vec())),
         (Value::Uint(4), Value::Bytes(home_id.to_vec())),
         (Value::Uint(5), Value::Uint(bucket)),
+        (Value::Uint(6), Value::Bytes(commit[..32].to_vec())),
     ]);
     encode(&input)
 }
@@ -392,16 +543,16 @@ mod ack_and_types_tests {
     fn ack_input_is_pinned() {
         let home_id = [3u8; 32];
         let env = vec![5u8; 40];
-        let out = ack_input(&home_id, 9, &env, 12345).unwrap();
-        // Structure pin: map(5), key 1, text "pamp/ack/1" first; the two
-        // 32-byte hash fields in the middle; the bucket last.
-        assert_eq!(&hex(&out)[..14], "a5016a70616d70", "map(5), key 1, text");
-        assert_eq!(&hex(&out)[out.len() * 2 - 6..], "193039", "bucket last");
+        let out = ack_input(&home_id, 9, &env, 12345, &[0x0c; 32]).unwrap();
+        // Structure pin: map(6), key 1, text "pamp/ack/1" first; the
+        // mailbox commitment last.
+        assert_eq!(&hex(&out)[..14], "a6016a70616d70", "map(6), key 1, text");
         let v = decode(&out).unwrap();
         let m = as_map(&v).unwrap();
         assert_eq!(as_text(get(m, 1).unwrap()).unwrap(), "pamp/ack/1");
         assert_eq!(as_uint(get(m, 2).unwrap()).unwrap(), 9);
         assert_eq!(as_uint(get(m, 5).unwrap()).unwrap(), 12345);
+        assert_eq!(as_bytes(get(m, 6).unwrap()).unwrap().len(), 32);
     }
 
     #[test]

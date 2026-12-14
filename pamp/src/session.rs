@@ -75,6 +75,10 @@ pub struct SessionInit {
     /// session then rests on the intro KEM alone).
     pub psk_commit: Option<[u8; 32]>,
     pub profile_id: u64,
+    /// The sender's epoch announcement for its own mailboxes, sent
+    /// sealed with the first message. (relay draft, "The first message
+    /// and the reply path")
+    pub epoch_announcement: Option<EpochAnnouncement>,
 }
 
 impl SessionInit {
@@ -89,6 +93,9 @@ impl SessionInit {
             m.push((Value::Uint(5), Value::Bytes(c.to_vec())));
         }
         m.push((Value::Uint(6), Value::Uint(self.profile_id)));
+        if let Some(a) = &self.epoch_announcement {
+            m.push((Value::Uint(7), a.to_value()));
+        }
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
@@ -118,6 +125,10 @@ impl SessionInit {
             }
             None => None,
         };
+        let epoch_announcement = match m.iter().find(|(kk, _)| *kk == Value::Uint(7)) {
+            Some((_, v)) => Some(EpochAnnouncement::from_value(v)?),
+            None => None,
+        };
         Ok(SessionInit {
             account_id,
             device_id,
@@ -125,6 +136,7 @@ impl SessionInit {
             ratchet_pk,
             psk_commit,
             profile_id: as_uint(get(m, 6)?)?,
+            epoch_announcement,
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -177,6 +189,91 @@ impl Rekey {
     }
 }
 
+
+// ---------------------------------------------------------------------------
+// Epoch announcements (relay draft, "The first message and the reply
+// path"; session.cddl `epoch-announcement`)
+// ---------------------------------------------------------------------------
+
+/// A mailbox epoch announcement, sent sealed: the new epoch, its
+/// mailbox key (random for epochs > 0; epoch 0's key is derived from
+/// `K_root`, see the relay draft's "Mailbox token") and, for each of
+/// the announcer's homes, a fresh delivery capability for the
+/// announcer's mailbox at that home. It travels in `session-init`
+/// field 7 on first contact and as content type 20 afterwards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EpochAnnouncement {
+    pub epoch: u64,
+    pub mailbox_key: [u8; 32],
+    /// One `[home-id, delivery-capability]` pair per home.
+    pub homes: Vec<([u8; 32], [u8; 32])>,
+}
+
+impl EpochAnnouncement {
+    pub fn to_value(&self) -> Value {
+        let homes = Value::Array(
+            self.homes
+                .iter()
+                .map(|(h, c)| {
+                    Value::Array(vec![
+                        Value::Bytes(h.to_vec()),
+                        Value::Bytes(c.to_vec()),
+                    ])
+                })
+                .collect(),
+        );
+        Value::Map(vec![
+            (Value::Uint(1), Value::Uint(self.epoch)),
+            (Value::Uint(2), Value::Bytes(self.mailbox_key.to_vec())),
+            (Value::Uint(3), homes),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        let key = as_bytes(get(m, 2)?)?;
+        if key.len() != 32 {
+            return Err(Error::new("mailbox key size"));
+        }
+        let mut mailbox_key = [0u8; 32];
+        mailbox_key.copy_from_slice(key);
+        let homes_v = match get(m, 3)? {
+            Value::Array(a) => a,
+            _ => return Err(Error::new("expected array")),
+        };
+        let mut homes = Vec::new();
+        for h in homes_v {
+            let pair = match h {
+                Value::Array(p) => p,
+                _ => return Err(Error::new("expected home pair")),
+            };
+            if pair.len() != 2 {
+                return Err(Error::new("home pair length"));
+            }
+            let hb = as_bytes(&pair[0])?;
+            let cb = as_bytes(&pair[1])?;
+            if hb.len() != 32 || cb.len() != 32 {
+                return Err(Error::new("home pair size"));
+            }
+            let mut home_id = [0u8; 32];
+            home_id.copy_from_slice(hb);
+            let mut cap = [0u8; 32];
+            cap.copy_from_slice(cb);
+            homes.push((home_id, cap));
+        }
+        Ok(EpochAnnouncement {
+            epoch: as_uint(get(m, 1)?)?,
+            mailbox_key,
+            homes,
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
 // helpers
 fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
     m.iter()
@@ -207,6 +304,14 @@ fn as_bytes(v: &Value) -> Result<&[u8]> {
 mod tests {
     use super::*;
 
+    fn sample_announcement() -> EpochAnnouncement {
+        EpochAnnouncement {
+            epoch: 1,
+            mailbox_key: [0x1c; 32],
+            homes: vec![([0x2a; 32], [0x2b; 32])],
+        }
+    }
+
     #[test]
     fn session_init_roundtrip() {
         let si = SessionInit {
@@ -222,6 +327,7 @@ mod tests {
             },
             psk_commit: Some([0x66; 32]),
             profile_id: 1,
+            epoch_announcement: Some(sample_announcement()),
         };
         let b = si.encode().unwrap();
         assert_eq!(si, SessionInit::decode(&b).unwrap());
@@ -243,10 +349,39 @@ mod tests {
             },
             psk_commit: None,
             profile_id: 1,
+            epoch_announcement: Some(sample_announcement()),
         };
         let b = si.encode().unwrap();
         assert_eq!(si, SessionInit::decode(&b).unwrap());
         assert!(!b.windows(32).any(|w| w.iter().all(|&x| x == 0x66)));
+    }
+
+    #[test]
+    fn epoch_announcement_roundtrip() {
+        let a = sample_announcement();
+        let b = a.encode().unwrap();
+        assert_eq!(a, EpochAnnouncement::decode(&b).unwrap());
+    }
+
+    #[test]
+    fn session_init_without_announcement_roundtrip() {
+        let si = SessionInit {
+            account_id: [0x11; 48],
+            device_id: [0x22; 16],
+            hybrid_kem_ct: HybridKemCt {
+                ct_x: [0x33; 56],
+                ct_ml: vec![0x44; 1568],
+            },
+            ratchet_pk: HybridKemPk {
+                pk_x: [0x55; 56],
+                pk_ml: vec![0x56; 1568],
+            },
+            psk_commit: Some([0x66; 32]),
+            profile_id: 1,
+            epoch_announcement: None,
+        };
+        let b = si.encode().unwrap();
+        assert_eq!(si, SessionInit::decode(&b).unwrap());
     }
 
     #[test]

@@ -28,13 +28,16 @@ pub use fragment::{
 };
 pub use error::{Error, Result};
 pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, SuccessionStatement};
-pub use locator::{HomeEntry, KtProof, LocatorRecord};
+pub use locator::{
+    ContactCode, HomeEntry, KtProof, LocatorRecord, check_contact_token, contact_token, intro_cap,
+};
 pub use relay::{
-    Ack, BearerCapabilities, DeliveryCapability, DepositRequest, FailureReport, FetchRequest,
-    RelayError, ack_input,
+    Ack, BearerCapabilities, DeliveryCapability, DepositAck, DepositRequest, FailureReport,
+    FetchRequest, RecipientId, RelayError, ZERO_HOME_ID, ack_input, mailbox_key_epoch0,
+    mailbox_token,
 };
 pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
-pub use session::{HybridKemCt, HybridKemPk, Rekey, SessionInit};
+pub use session::{EpochAnnouncement, HybridKemCt, HybridKemPk, Rekey, SessionInit};
 pub use sync::{BackupContainer, ConversationEntry, ReadWatermark, SyncBlob, SyncPayload};
 
 use hkdf::Hkdf;

@@ -7,27 +7,57 @@ use crate::OneTimeKem;
 use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
 
+/// One of the account's two homes. (locator draft, "Homes, exactly
+/// two"; locator.cddl `home-entry`)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HomeEntry {
+    /// 1: home URL or hint.
     pub url: String,
-    pub home_pk: Vec<u8>,
+    /// 2: home-id, SHA-512 of the home public key, cut to 32.
+    pub home_id: [u8; 32],
+    /// 3: preferred bearer profile.
     pub bearer_profile: u64,
+    /// 4: optional TURN URL; the empty string when absent.
+    pub turn_url: String,
+    /// 5: the intro mailbox token at this home, random and published;
+    /// a first-contact deposit goes there under the intro capability.
+    /// (relay draft, "Intro mailbox")
+    pub intro_mailbox_token: [u8; 32],
 }
 
 impl HomeEntry {
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), Value::Text(self.url.clone())),
-            (Value::Uint(2), Value::Bytes(self.home_pk.clone())),
+            (Value::Uint(2), Value::Bytes(self.home_id.to_vec())),
             (Value::Uint(3), Value::Uint(self.bearer_profile)),
+            (Value::Uint(4), Value::Text(self.turn_url.clone())),
+            (
+                Value::Uint(5),
+                Value::Bytes(self.intro_mailbox_token.to_vec()),
+            ),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
+        let id = as_bytes(get(m, 2)?)?;
+        if id.len() != 32 {
+            return Err(Error::new("home id size"));
+        }
+        let mut home_id = [0u8; 32];
+        home_id.copy_from_slice(id);
+        let tok = as_bytes(get(m, 5)?)?;
+        if tok.len() != 32 {
+            return Err(Error::new("intro mailbox token size"));
+        }
+        let mut intro_mailbox_token = [0u8; 32];
+        intro_mailbox_token.copy_from_slice(tok);
         Ok(HomeEntry {
             url: as_text(get(m, 1)?)?.to_string(),
-            home_pk: as_bytes(get(m, 2)?)?.to_vec(),
+            home_id,
             bearer_profile: as_uint(get(m, 3)?)?,
+            turn_url: as_text(get(m, 4)?)?.to_string(),
+            intro_mailbox_token,
         })
     }
 }
@@ -39,6 +69,8 @@ pub struct KtProof {
     pub consistency: Vec<u8>,
     pub vrf_output: Vec<u8>,
     pub witness_sigs: Vec<Vec<u8>>,
+    /// 6: the VRF proof for the label. (locator.cddl `kt-proof`)
+    pub vrf_proof: Vec<u8>,
 }
 
 impl KtProof {
@@ -57,6 +89,7 @@ impl KtProof {
                         .collect(),
                 ),
             ),
+            (Value::Uint(6), Value::Bytes(self.vrf_proof.clone())),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
@@ -72,6 +105,7 @@ impl KtProof {
             consistency: as_bytes(get(m, 3)?)?.to_vec(),
             vrf_output: as_bytes(get(m, 4)?)?.to_vec(),
             witness_sigs: sigs,
+            vrf_proof: as_bytes(get(m, 6)?)?.to_vec(),
         })
     }
 }
@@ -94,6 +128,15 @@ pub struct LocatorRecord {
     /// Optional staged update: effective at this Unix time. Absent means
     /// effective immediately.
     pub effective_time: Option<u64>,
+    /// 13: the root public key (4217 bytes, the composite encoding of
+    /// the core document), so a sender with no prior contact can verify
+    /// the record: SHA-512 under `pamp/account-id/1` of this field
+    /// must equal field 1. (locator draft, "Schema")
+    pub root_pk: Vec<u8>,
+    /// 14: the salt of the contact token in field 6 (16 bytes), so a
+    /// sender can check that the token belongs to the account it
+    /// resolves to. (locator draft, "Contact token")
+    pub token_salt: [u8; 16],
 }
 
 impl LocatorRecord {
@@ -121,6 +164,8 @@ impl LocatorRecord {
         if let Some(t) = self.effective_time {
             fields.push((Value::Uint(12), Value::Uint(t)));
         }
+        fields.push((Value::Uint(13), Value::Bytes(self.root_pk.clone())));
+        fields.push((Value::Uint(14), Value::Bytes(self.token_salt.to_vec())));
         Value::Map(fields)
     }
 
@@ -163,6 +208,16 @@ impl LocatorRecord {
         contact_token.copy_from_slice(ct);
         let signer_map = as_map(get(m, 11)?)?;
         let signer = as_uint(get(signer_map, 1)?)?;
+        let root_pk = as_bytes(get(m, 13)?)?.to_vec();
+        if root_pk.len() != 4217 {
+            return Err(Error::new("root pk size"));
+        }
+        let salt_b = as_bytes(get(m, 14)?)?;
+        if salt_b.len() != 16 {
+            return Err(Error::new("token salt size"));
+        }
+        let mut token_salt = [0u8; 16];
+        token_salt.copy_from_slice(salt_b);
         Ok(LocatorRecord {
             account_id,
             version: as_uint(get(m, 2)?)?,
@@ -191,6 +246,8 @@ impl LocatorRecord {
                 }
             },
             effective_time: get(m, 12).ok().and_then(|v| as_uint(v).ok()),
+            root_pk,
+            token_salt,
         })
     }
 
@@ -201,7 +258,103 @@ impl LocatorRecord {
         let v = decode(data)?;
         Self::from_value(&v)
     }
+
+    /// The account identifier must be the account-id derivation of
+    /// the root public key in field 13 (locator draft, "Schema"; core
+    /// draft, "Account identifiers"). A record whose identifier does
+    /// not check is refused by a first-contact sender.
+    pub fn check_account_id(&self) -> Result<bool> {
+        let derived = crate::crypto::account_id_from_pk_bytes(&self.root_pk)?;
+        Ok(derived == self.account_id)
+    }
 }
+
+
+// ---------------------------------------------------------------------------
+// Contact tokens and contact codes (locator draft, "Contact token";
+// relay draft, "Intro mailbox")
+// ---------------------------------------------------------------------------
+
+/// A contact token: SHA-512("pamp/contact-token/1" || account_id ||
+/// salt), cut to 32, where `account_id` is the 48-byte canonical form
+/// and `salt` is 16 random bytes chosen per token by the account.
+/// The token is public: it may be printed, scanned, sent in a message
+/// or posted. (locator draft, "Contact token")
+pub fn contact_token(account_id: &[u8; 48], salt: &[u8; 16]) -> [u8; 32] {
+    use sha2::{Digest, Sha512};
+    let mut h = Sha512::new();
+    h.update(b"pamp/contact-token/1");
+    h.update(account_id);
+    h.update(salt);
+    let out = h.finalize();
+    let mut t = [0u8; 32];
+    t.copy_from_slice(&out[..32]);
+    t
+}
+
+/// Check that a token belongs to the account it resolved to, using the
+/// token's salt: the salt of the token published in the record is in
+/// field 14, and the salt of any other token travels in the contact
+/// code that carried it, so privately handed-out tokens are checkable
+/// without being published. A token that does not check is a forged
+/// index entry and the client refuses it. (locator draft, "Contact
+/// token", "Resolution")
+pub fn check_contact_token(token: &[u8; 32], account_id: &[u8; 48], salt: &[u8; 16]) -> bool {
+    *token == contact_token(account_id, salt)
+}
+
+/// What a person hands to a new contact: the token, its 16-byte salt
+/// and a 16-byte intro secret, 64 bytes in all, in a fixed layout (not
+/// CBOR). The intro secret is chosen per token and never published; it
+/// lets its holder deposit a first message (relay draft, "Intro
+/// mailbox"), which the token alone does not. A code lives as long as
+/// its token: revoking or rotating the token withdraws its intro
+/// capability at every home. (locator draft, "Contact token")
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContactCode {
+    pub token: [u8; 32],
+    pub salt: [u8; 16],
+    pub intro_secret: [u8; 16],
+}
+
+impl ContactCode {
+    pub fn to_bytes(&self) -> [u8; 64] {
+        let mut b = [0u8; 64];
+        b[..32].copy_from_slice(&self.token);
+        b[32..48].copy_from_slice(&self.salt);
+        b[48..64].copy_from_slice(&self.intro_secret);
+        b
+    }
+    pub fn from_bytes(b: &[u8; 64]) -> Self {
+        let mut c = ContactCode {
+            token: [0; 32],
+            salt: [0; 16],
+            intro_secret: [0; 16],
+        };
+        c.token.copy_from_slice(&b[..32]);
+        c.salt.copy_from_slice(&b[32..48]);
+        c.intro_secret.copy_from_slice(&b[48..64]);
+        c
+    }
+}
+
+/// The intro capability of a contact code's intro secret:
+/// SHA-512("pamp/intro-cap/1" || intro-secret), cut to 32. Only a
+/// holder of the code can compute it; the account registers its hash
+/// at its homes and removes it when it revokes or rotates the token.
+/// (relay draft, "Intro mailbox")
+pub fn intro_cap(intro_secret: &[u8; 16]) -> [u8; 32] {
+    use sha2::{Digest, Sha512};
+    let mut h = Sha512::new();
+    h.update(b"pamp/intro-cap/1");
+    h.update(intro_secret);
+    let out = h.finalize();
+    let mut t = [0u8; 32];
+    t.copy_from_slice(&out[..32]);
+    t
+}
+
+
 
 // helpers
 fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
@@ -250,17 +403,18 @@ fn as_text(v: &Value) -> Result<&str> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn locator_roundtrip() {
-        let lr = LocatorRecord {
+    fn sample_record() -> LocatorRecord {
+        LocatorRecord {
             effective_time: None,
             account_id: [0x11; 48],
             version: 7,
             devices: vec![[0x22; 16]],
             homes: vec![HomeEntry {
                 url: "https://home.example".into(),
-                home_pk: vec![0x33; 32],
+                home_id: [0x33; 32],
                 bearer_profile: 1,
+                turn_url: String::new(),
+                intro_mailbox_token: [0x3a; 32],
             }],
             intro_key: IntroKey {
                 intro_kem_pk: HybridKemPk {
@@ -284,6 +438,7 @@ mod tests {
                 consistency: vec![0x88; 16],
                 vrf_output: vec![0x99; 32],
                 witness_sigs: vec![vec![0xaa; 64], vec![0xbb; 64], vec![0xcc; 64]],
+                vrf_proof: vec![0x9a; 80],
             },
             roster: Roster {
                 account_id: [0x11; 48],
@@ -295,62 +450,78 @@ mod tests {
             },
             signer: 0,
             signer_device: None,
-        };
-        let b = lr.encode().unwrap();
-        let d = LocatorRecord::decode(&b).unwrap();
-        assert_eq!(lr, d);
+            root_pk: vec![0xdd; 4217],
+            token_salt: [0xee; 16],
+        }
     }
 
     #[test]
-    fn print_locator_vector() {
-        let lr = LocatorRecord {
-            effective_time: None,
-            account_id: [0x11; 48],
-            version: 7,
-            devices: vec![[0x22; 16]],
-            homes: vec![HomeEntry {
-                url: "https://home.example".into(),
-                home_pk: vec![0x33; 32],
-                bearer_profile: 1,
-            }],
-            intro_key: IntroKey {
-                intro_kem_pk: HybridKemPk {
-                    pk_x: [0x44; 56],
-                    pk_ml: vec![0x44; 1568],
-                },
-                one_time: vec![OneTimeKem {
-                    key_id: 7,
-                    kem_pk: HybridKemPk {
-                        pk_x: [0x55; 56],
-                        pk_ml: vec![0x55; 1568],
-                    },
-                }],
-            },
-            contact_token: [0x55; 32],
-            issued_at: 1700000000,
-            root_sig: vec![0x66; 100],
-            kt_proof: KtProof {
-                tree_size: 42,
-                inclusion: vec![0x77; 16],
-                consistency: vec![0x88; 16],
-                vrf_output: vec![0x99; 32],
-                witness_sigs: vec![vec![0xaa; 64], vec![0xbb; 64], vec![0xcc; 64]],
-            },
-            roster: Roster {
-                account_id: [0x11; 48],
-                version: 7,
-                devices: Vec::new(),
-                root_sig: vec![0xcc; 100],
-                signer: 0,
-                signer_device: None,
-            },
-            signer: 0,
-            signer_device: None,
-        };
+    fn locator_roundtrip() {
+        let lr = sample_record();
         let b = lr.encode().unwrap();
-        // print length and first 64 hex chars
+        let d = LocatorRecord::decode(&b).unwrap();
+        assert_eq!(lr, d);
         std::fs::write("/tmp/locator_hex.txt", hex_full(&b)).unwrap();
-        println!("LOCATOR_LEN={}", b.len());
+    }
+
+    #[test]
+    fn locator_field_sizes_enforced() {
+        let mut bad = sample_record().to_value();
+        if let Value::Map(m) = &mut bad {
+            m.retain(|(k, _)| *k != Value::Uint(13));
+        }
+        assert!(LocatorRecord::from_value(&bad).is_err());
+        let mut short = sample_record();
+        short.root_pk = vec![0xdd; 2048];
+        assert!(LocatorRecord::from_value(&short.to_value()).is_err());
+    }
+
+    #[test]
+    fn account_id_checks_against_root_pk() {
+        let mut lr = sample_record();
+        let good = crate::crypto::account_id_from_pk_bytes(&lr.root_pk).unwrap();
+        lr.account_id = good;
+        assert!(lr.check_account_id().unwrap());
+        lr.account_id[0] ^= 1;
+        assert!(!lr.check_account_id().unwrap());
+    }
+
+    #[test]
+    fn contact_token_binds_account_and_salt() {
+        let a = [0x11u8; 48];
+        let s1 = [0x22u8; 16];
+        let s2 = [0x33u8; 16];
+        let t = contact_token(&a, &s1);
+        assert_eq!(t, contact_token(&a, &s1));
+        assert_ne!(t, contact_token(&a, &s2));
+        let mut b = a;
+        b[0] ^= 1;
+        assert_ne!(t, contact_token(&b, &s1));
+        assert!(check_contact_token(&t, &a, &s1));
+        assert!(!check_contact_token(&t, &a, &s2));
+    }
+
+    #[test]
+    fn contact_code_is_64_fixed_bytes() {
+        let c = ContactCode {
+            token: [0x11; 32],
+            salt: [0x22; 16],
+            intro_secret: [0x33; 16],
+        };
+        let b = c.to_bytes();
+        assert_eq!(b.len(), 64);
+        assert_eq!(ContactCode::from_bytes(&b), c);
+        assert_eq!(&b[..32], &[0x11; 32][..]);
+        assert_eq!(&b[32..48], &[0x22; 16][..]);
+        assert_eq!(&b[48..64], &[0x33; 16][..]);
+    }
+
+    #[test]
+    fn intro_cap_is_deterministic_and_binds_the_secret() {
+        let s = [0x42u8; 16];
+        let c = intro_cap(&s);
+        assert_eq!(c, intro_cap(&s));
+        assert_ne!(c, intro_cap(&[0x43u8; 16]));
     }
 }
 
