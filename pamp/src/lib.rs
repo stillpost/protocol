@@ -48,6 +48,14 @@ pub type DeviceId = [u8; 16];
 pub type SessionId = [u8; 32];
 pub type RoomId = [u8; 32];
 
+/// Revision of the PAMP document set this crate implements. The crate
+/// version carries it as a pre-release tag: 1.0.0-draft00, and draft-01
+/// lands as 1.0.0-draft01. 1.0.0 itself is reserved for RFC
+/// publication.
+pub const SPEC_REVISION: &str = "00";
+/// Documents in the PAMP set at this revision.
+pub const SPEC_DOCUMENTS: usize = 20;
+
 pub const ACCOUNT_ID_FULL: usize = 48;
 pub const ACCOUNT_ID_COMMIT: usize = 32;
 pub const DEVICE_ID_LEN: usize = 16;
