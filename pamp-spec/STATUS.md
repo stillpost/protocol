@@ -368,6 +368,35 @@ an appendix.
   offers register, trust only or cancel. For -01: the drafts should say
   a client never assumes a home, and name "registered at a home" as
   exactly that log check.
+- Done in stillpost-client 0.17.0 (2026-12-14): rooms complete for
+  -00's room surface except MLS interop and channels. Members are added
+  and removed by commit (the commit-log item carries `{3: added [leaf,
+  account, leaf public, [signer keys]], 4: removed leaves, 5: HMAC tag
+  under K_room_mac, 6: committer signature in signed rooms}`; the tree
+  doubles when an add outgrows it). Bounded mode: a type-18 key per
+  sender per epoch, first one kept, messages tagged under
+  `"pamp/room/app-bounded/1"`. Signed profile: room-message field 5 is
+  a device signature over `"pamp/room/signed/1" || epoch || nonce ||
+  ct`, commits are composite-signed, member signers come from verified
+  rosters (first contact now records them). DS takeover: the candidate
+  list `[[url, home key]]` rides the welcome (authenticated by the 1:1
+  session, not a separate owner signature: a -01 pin), and a takeover
+  commit naming the next index is posted to that candidate's log, where
+  members look when the serving DS fails. Room call bases come from the
+  epoch exporter; the sync payload carries the ack log. DENY-2/ROOM-3
+  verified in Tamarin (`rooms-deny`, with `--auto-sources`).
+- Found while implementing pairing (core draft "Pairing", devices
+  draft): -00 cannot pair a second device as written. (1) The key bundle
+  carries no account identifier or root public key, so the new device
+  cannot enroll under the account. (2) Sessions and mailboxes are per
+  account: every device of the recipient fetches the same mailbox, so
+  the account's devices would share one ratchet session, and two
+  devices sending on one sending chain reuse keys or desynchronise. The
+  relay draft's `recipient-id` already allows device ids "in a session
+  between two devices of one account", which points at per-device
+  sessions (each sender device to each recipient device). -01 needs to
+  choose that fan-out model, or a shared-state model with a defined
+  sending discipline, before multi-device can be implemented compliantly.
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
