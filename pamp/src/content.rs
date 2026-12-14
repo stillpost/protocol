@@ -32,6 +32,11 @@ pub mod content_type {
     pub const ABUSE_REPORT: u64 = 19;
     /// session.cddl `epoch-announcement`.
     pub const EPOCH_ANNOUNCEMENT: u64 = 20;
+    /// A room welcome, sealed over a 1:1 session to an initial member.
+    /// Not in the -00 registry, which defines no room welcome: pinned
+    /// here for -01 (rooms draft; the welcome's form is the reference
+    /// client's `room` module).
+    pub const ROOM_WELCOME: u64 = 21;
     pub const ALL: &[u64] = &[
         TEXT,
         ATTACHMENT,
@@ -52,6 +57,7 @@ pub mod content_type {
         SENDER_EPOCH_KEY,
         ABUSE_REPORT,
         EPOCH_ANNOUNCEMENT,
+        ROOM_WELCOME,
     ];
 }
 
