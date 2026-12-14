@@ -11,6 +11,7 @@ pub mod custody;
 pub mod envelope;
 pub mod error;
 pub mod fragment;
+pub mod groups;
 pub mod identity;
 pub mod kt;
 pub mod locator;
