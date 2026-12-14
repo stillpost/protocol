@@ -288,6 +288,11 @@ an appendix.
   "CONF-2 rests on H2" become a citation of this artifact; H2 changes
   from an assumption to a proved statement under those named
   assumptions. The Tamarin half of CONF-2 (`tamarin/core-pq`) remains.
+- For -01: Harshit Joshi joins the author list (which documents is to
+  be decided). New documents added to the set at -01 time follow the
+  IETF convention and enter at their own -00; the generation is named
+  by cross-references and the status sections, not by matching
+  revision numbers.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
