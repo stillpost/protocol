@@ -435,6 +435,15 @@ an appendix.
   time`, never through a stored blob; the new device drops a message it
   already holds (same peer, direction, type and payload within five
   minutes).
+- Done in pamp 1.0.8-draft00 and stillpost-client 0.21.0 (2026-12-15),
+  resolving the gap below as recommended: (10) locator field 15, the
+  roster chain, carries the rosters from the last root-signed one up to
+  field 10, oldest first, under the record's field-8 signature; each
+  step names the same account, advances the version and is signed by
+  the root or by a device active in the step before it; only the
+  current roster's device signer needs a lease covering now; at most 32
+  steps (then the root signs again). A device without the root key adds
+  a device this way, and a first lookup verifies the chain.
 - Found for -01: device-signed roster updates cannot be verified at a
   first lookup. The devices draft accepts a device-signed roster "only
   if the signing device is itself current and unexpired", which is a
