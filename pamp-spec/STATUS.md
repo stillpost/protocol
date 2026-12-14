@@ -1,4 +1,4 @@
-# pamp-spec status (2026-12-14)
+# pamp-spec status (2026-12-14, -00 submitting)
 
 ## Documents
 
@@ -139,6 +139,13 @@ an appendix.
   fingerprint; one device capability per mailbox.
 - Open for -01: crossing rekeys in the core chain (two encapsulations in
   flight at once) need a defined mix order.
+- Deferred to -01, title harmonisation: keep the long "Private
+  Asynchronous Messaging Protocol (PAMP)" title for architecture and
+  properties, "PAMP X" for the rest, and expand the full name once in
+  every abstract (calls, content, core, https, locator, relay, rooms
+  and stillcode never write it out today).
+- Deferred to -01: the author block country (India), omitted from the
+  -00 uploads.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
