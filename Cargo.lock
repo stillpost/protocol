@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "pamp"
-version = "1.0.9-draft00"
+version = "1.0.10-draft00"
 dependencies = [
  "aes-gcm",
  "argon2",

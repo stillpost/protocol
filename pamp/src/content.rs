@@ -55,6 +55,11 @@ pub mod content_type {
     /// device it carries the signed remote-wipe request (core draft,
     /// "Revocation"). Pinned for -01.
     pub const DEVICE_REVOCATION: u64 = 24;
+    /// This account's BLE secret for a contact (BLE draft, "Discovery":
+    /// the secret is given to each contact when the contact is added,
+    /// and drawn anew when a contact is removed): `{1: secret}`, sealed
+    /// over the 1:1 session. -00 fixes no item for it; pinned for -01.
+    pub const BEARER_SECRET: u64 = 25;
     pub const ALL: &[u64] = &[
         TEXT,
         ATTACHMENT,
@@ -79,6 +84,7 @@ pub mod content_type {
         SENT_TRANSCRIPT,
         SYNC_KEY_ROTATION,
         DEVICE_REVOCATION,
+        BEARER_SECRET,
     ];
 }
 
