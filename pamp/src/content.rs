@@ -1,6 +1,7 @@
 //! Content CBOR types (cddl/content.cddl).
 
 use crate::cbor::{Value, decode, encode};
+use crate::session::Rekey;
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,17 +94,26 @@ pub struct SealedBody {
     pub mac: [u8; 16],
     pub content: Content,
     pub fill: Vec<u8>,
+    /// An optional rekey riding this message (core draft, "Healing
+    /// triggers": a rekey is sealed as part of an ordinary message).
+    /// The framing is pinned here until content.cddl carries it at
+    /// -01.
+    pub rekey: Option<Rekey>,
 }
 
 impl SealedBody {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
+        let mut m = vec![
             (Value::Uint(1), Value::Uint(self.counter)),
             (Value::Uint(2), Value::Bytes(self.nonce.to_vec())),
             (Value::Uint(3), Value::Bytes(self.mac.to_vec())),
             (Value::Uint(4), self.content.to_value()),
             (Value::Uint(5), Value::Bytes(self.fill.clone())),
-        ])
+        ];
+        if let Some(r) = &self.rekey {
+            m.push((Value::Uint(6), r.to_value()));
+        }
+        Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
@@ -119,12 +129,17 @@ impl SealedBody {
         }
         let mut a = [0u8; 16];
         a.copy_from_slice(mac);
+        let rekey = match m.iter().find(|(kk, _)| *kk == Value::Uint(6)) {
+            Some((_, v)) => Some(Rekey::from_value(v)?),
+            None => None,
+        };
         Ok(SealedBody {
             counter: as_uint(get(m, 1)?)?,
             nonce: n,
             mac: a,
             content: Content::from_value(get(m, 4)?)?,
             fill: as_bytes(get(m, 5)?)?.to_vec(),
+            rekey,
         })
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -380,10 +395,38 @@ mod tests {
                 parent_id: 0,
             },
             fill: vec![0x33; 4],
+            rekey: None,
         };
         let b = sb.encode().unwrap();
         assert_eq!(sb, SealedBody::decode(&b).unwrap());
         std::fs::write("/tmp/sealed_body_hex.txt", hex_full(&b)).unwrap();
+    }
+
+    #[test]
+    fn sealed_body_with_rekey_roundtrip() {
+        let sb = SealedBody {
+            counter: 9,
+            nonce: [0x11; 12],
+            mac: [0x22; 16],
+            content: Content {
+                content_type: 1,
+                payload: b"hello".to_vec(),
+                ttl_seconds: 0,
+                thread_id: 0,
+                parent_id: 0,
+            },
+            fill: vec![0x33; 4],
+            rekey: Some(Rekey {
+                new_ratchet_pk: crate::session::HybridKemPk {
+                    pk_x: [0x55; 56],
+                    pk_ml: vec![0x56; 1568],
+                },
+                hybrid_kem_ct: None,
+                round: 1,
+            }),
+        };
+        let b = sb.encode().unwrap();
+        assert_eq!(sb, SealedBody::decode(&b).unwrap());
     }
 
     #[test]

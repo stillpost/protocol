@@ -54,9 +54,12 @@ pub type SessionId = [u8; 32];
 pub type RoomId = [u8; 32];
 
 /// Revision of the PAMP document set this crate implements. The crate
-/// version carries it as a pre-release tag: 1.0.0-draft00, and draft-01
-/// lands as 1.0.0-draft01. 1.0.0 itself is reserved for RFC
-/// publication.
+/// version is read as `1.0.<build>-draft<NN>`: the pre-release names
+/// the draft revision, and the patch counts builds within the draft
+/// band. A new draft's wire changes land as `-draft<NN+1>`, which
+/// Cargo treats as a separate matching island, so every consumer
+/// re-pins consciously. RFC publication day is 1.1.0; the 1.0.x line
+/// stays as the draft-era record.
 pub const SPEC_REVISION: &str = "00";
 /// Documents in the PAMP set at this revision.
 pub const SPEC_DOCUMENTS: usize = 20;
