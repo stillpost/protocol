@@ -1,18 +1,82 @@
-//! Relay operation CBOR types (cddl/relay.cddl, cddl/envelope.cddl).
+//! Relay operations (cddl/relay.cddl) and the request and response maps
+//! of envelope.cddl. Every decoder is strict: closed maps, exact sizes,
+//! CDDL choices checked.
 
-use crate::cbor::{Value, decode, encode};
+use crate::cbor::{MapReader, Value, decode, encode};
+use crate::crypto::HYBRID_SIG_SIZE;
 use crate::envelope::Envelope;
 use crate::{Error, Result};
 
+/// envelope.cddl `delivery-capability`: `bytes .size 32`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryCapability(pub [u8; 32]);
 
+/// relay.cddl `relay-op`.
+pub mod relay_op {
+    pub const DEPOSIT: u64 = 1;
+    pub const FETCH: u64 = 2;
+    pub const ACK: u64 = 3;
+    pub const CAPABILITY_ISSUE: u64 = 4;
+    pub const CAPABILITY_REVOKE: u64 = 5;
+    pub const LOCATOR_GET: u64 = 6;
+    pub const LOCATOR_RESOLVE: u64 = 7;
+    pub const LOCATOR_PUBLISH: u64 = 8;
+    pub const PREKEY_COUNT: u64 = 9;
+    pub const MAILBOX_DELETE: u64 = 10;
+    pub const PUSH_SUBSCRIBE: u64 = 11;
+    /// onion document.
+    pub const ONION_FORWARD: u64 = 12;
+}
+
+/// relay.cddl `relay-error-code`.
+pub mod error_code {
+    pub const CAPABILITY_MISSING: u64 = 1;
+    pub const CAPABILITY_INVALID: u64 = 2;
+    pub const CAPABILITY_EXPIRED: u64 = 3;
+    pub const SIZE_MISMATCH: u64 = 4;
+    pub const MAILBOX_UNKNOWN: u64 = 5;
+    pub const RATE_LIMITED: u64 = 6;
+    pub const PROOF_INVALID: u64 = 7;
+    pub const VERSION_STALE: u64 = 8;
+    pub const NOT_FOUND: u64 = 9;
+    pub const INTERNAL: u64 = 10;
+    pub const VERSION_UNSUPPORTED: u64 = 11;
+    pub const UNSUPPORTED_MEDIA_TYPE: u64 = 12;
+}
+
+/// envelope.cddl `failure-reason`.
+pub mod failure_reason {
+    pub const TTL_EXPIRED: u64 = 1;
+    pub const MAILBOX_FULL: u64 = 2;
+    pub const CAPABILITY_REVOKED: u64 = 3;
+    pub const UNKNOWN_MAILBOX: u64 = 4;
+    pub const ALL: &[u64] = &[
+        TTL_EXPIRED,
+        MAILBOX_FULL,
+        CAPABILITY_REVOKED,
+        UNKNOWN_MAILBOX,
+    ];
+}
+
+/// Capability scopes (envelope.cddl `capability-issue-request` field 3).
+pub mod scope {
+    pub const DEPOSIT: u64 = 1;
+    pub const DEVICE: u64 = 2;
+    pub const HOP: u64 = 3;
+    pub const ALL: &[u64] = &[DEPOSIT, DEVICE, HOP];
+}
+
+fn push_cap(m: &mut Vec<(Value, Value)>, key: u64, cap: &Option<[u8; 32]>) {
+    if let Some(c) = cap {
+        m.push((Value::Uint(key), Value::Bytes(c.to_vec())));
+    }
+}
+
+/// envelope.cddl `deposit-request`. The capability (field 2) is omitted
+/// in the HTTPS binding, which carries it in the Authorization header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DepositRequest {
     pub mailbox_token: [u8; 32],
-    /// The delivery capability. Omitted in the HTTPS binding, which
-    /// carries the capability in the Authorization header only
-    /// (https draft, "Operation paths").
     pub capability: Option<[u8; 32]>,
     pub envelope: Envelope,
 }
@@ -20,37 +84,19 @@ pub struct DepositRequest {
 impl DepositRequest {
     pub fn to_value(&self) -> Value {
         let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
-        if let Some(c) = self.capability {
-            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
-        }
+        push_cap(&mut m, 2, &self.capability);
         m.push((Value::Uint(3), self.envelope.to_value()));
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let mt = as_bytes(get(m, 1)?)?;
-        if mt.len() != 32 {
-            return Err(Error::new("size mismatch"));
-        }
-        let mut mailbox_token = [0u8; 32];
-        mailbox_token.copy_from_slice(mt);
-        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
-            Some((_, v)) => {
-                let cap = as_bytes(v)?;
-                if cap.len() != 32 {
-                    return Err(Error::new("size mismatch"));
-                }
-                let mut c = [0u8; 32];
-                c.copy_from_slice(cap);
-                Some(c)
-            }
-            None => None,
+        let mut r = MapReader::new(v, "deposit-request")?;
+        let out = DepositRequest {
+            mailbox_token: r.fixed(1)?,
+            capability: r.opt_fixed(2)?,
+            envelope: Envelope::from_value(r.req(3)?)?,
         };
-        Ok(DepositRequest {
-            mailbox_token,
-            capability,
-            envelope: Envelope::from_value(get(m, 3)?)?,
-        })
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -60,12 +106,11 @@ impl DepositRequest {
     }
 }
 
+/// envelope.cddl `fetch-request`: field 3 is the cursor (0 = from the
+/// start).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchRequest {
     pub mailbox_token: [u8; 32],
-    /// The delivery capability. Omitted in the HTTPS binding, which
-    /// carries the capability in the Authorization header only
-    /// (https draft, "Operation paths").
     pub capability: Option<[u8; 32]>,
     pub from_counter: u64,
 }
@@ -73,37 +118,19 @@ pub struct FetchRequest {
 impl FetchRequest {
     pub fn to_value(&self) -> Value {
         let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
-        if let Some(c) = self.capability {
-            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
-        }
+        push_cap(&mut m, 2, &self.capability);
         m.push((Value::Uint(3), Value::Uint(self.from_counter)));
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let mt = as_bytes(get(m, 1)?)?;
-        if mt.len() != 32 {
-            return Err(Error::new("size mismatch"));
-        }
-        let mut mailbox_token = [0u8; 32];
-        mailbox_token.copy_from_slice(mt);
-        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
-            Some((_, v)) => {
-                let cap = as_bytes(v)?;
-                if cap.len() != 32 {
-                    return Err(Error::new("size mismatch"));
-                }
-                let mut c = [0u8; 32];
-                c.copy_from_slice(cap);
-                Some(c)
-            }
-            None => None,
+        let mut r = MapReader::new(v, "fetch-request")?;
+        let out = FetchRequest {
+            mailbox_token: r.fixed(1)?,
+            capability: r.opt_fixed(2)?,
+            from_counter: r.uint(3)?,
         };
-        Ok(FetchRequest {
-            mailbox_token,
-            capability,
-            from_counter: as_uint(get(m, 3)?)?,
-        })
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -113,12 +140,11 @@ impl FetchRequest {
     }
 }
 
+/// envelope.cddl `ack-request`: field 3 is the sequence number
+/// acknowledged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
     pub mailbox_token: [u8; 32],
-    /// The delivery capability. Omitted in the HTTPS binding, which
-    /// carries the capability in the Authorization header only
-    /// (https draft, "Operation paths").
     pub capability: Option<[u8; 32]>,
     pub seq: u64,
 }
@@ -126,37 +152,19 @@ pub struct Ack {
 impl Ack {
     pub fn to_value(&self) -> Value {
         let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
-        if let Some(c) = self.capability {
-            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
-        }
+        push_cap(&mut m, 2, &self.capability);
         m.push((Value::Uint(3), Value::Uint(self.seq)));
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let mt = as_bytes(get(m, 1)?)?;
-        if mt.len() != 32 {
-            return Err(Error::new("size mismatch"));
-        }
-        let mut mailbox_token = [0u8; 32];
-        mailbox_token.copy_from_slice(mt);
-        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
-            Some((_, v)) => {
-                let cap = as_bytes(v)?;
-                if cap.len() != 32 {
-                    return Err(Error::new("size mismatch"));
-                }
-                let mut c = [0u8; 32];
-                c.copy_from_slice(cap);
-                Some(c)
-            }
-            None => None,
+        let mut r = MapReader::new(v, "ack-request")?;
+        let out = Ack {
+            mailbox_token: r.fixed(1)?,
+            capability: r.opt_fixed(2)?,
+            seq: r.uint(3)?,
         };
-        Ok(Ack {
-            mailbox_token,
-            capability,
-            seq: as_uint(get(m, 3)?)?,
-        })
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -166,11 +174,210 @@ impl Ack {
     }
 }
 
+/// envelope.cddl `mailbox-delete-request`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailboxDeleteRequest {
+    pub capability: Option<[u8; 32]>,
+    pub mailbox_token: [u8; 32],
+}
+
+impl MailboxDeleteRequest {
+    pub fn to_value(&self) -> Value {
+        let mut m = Vec::new();
+        push_cap(&mut m, 1, &self.capability);
+        m.push((Value::Uint(2), Value::Bytes(self.mailbox_token.to_vec())));
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "mailbox-delete-request")?;
+        let out = MailboxDeleteRequest {
+            capability: r.opt_fixed(1)?,
+            mailbox_token: r.fixed(2)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `capability-issue-request`. Scopes 1 (deposit) and 2
+/// (device) name a mailbox token; scope 3 is the hop form, which carries
+/// neither a device capability nor a token (relay draft,
+/// "capability-issue"; onion draft).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapabilityIssueRequest {
+    pub capability: Option<[u8; 32]>,
+    pub mailbox_token: Option<[u8; 32]>,
+    pub scope: u64,
+    /// Unix seconds; 0 = no expiry.
+    pub expiry: u64,
+    /// SHA-512 of the new capability, cut to 32.
+    pub hash: [u8; 32],
+}
+
+impl CapabilityIssueRequest {
+    pub fn to_value(&self) -> Value {
+        let mut m = Vec::new();
+        push_cap(&mut m, 1, &self.capability);
+        push_cap(&mut m, 2, &self.mailbox_token);
+        m.push((Value::Uint(3), Value::Uint(self.scope)));
+        m.push((Value::Uint(4), Value::Uint(self.expiry)));
+        m.push((Value::Uint(5), Value::Bytes(self.hash.to_vec())));
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "capability-issue-request")?;
+        let out = CapabilityIssueRequest {
+            capability: r.opt_fixed(1)?,
+            mailbox_token: r.opt_fixed(2)?,
+            scope: r.choice(3, scope::ALL)?,
+            expiry: r.uint(4)?,
+            hash: r.fixed(5)?,
+        };
+        r.finish()?;
+        out.check_shape()?;
+        Ok(out)
+    }
+    /// The hop form carries no capability and no token; the other scopes
+    /// name a mailbox token.
+    pub fn check_shape(&self) -> Result<()> {
+        match self.scope {
+            scope::HOP if self.capability.is_some() || self.mailbox_token.is_some() => Err(
+                Error::new("capability-issue-request: the hop form carries no capability or token"),
+            ),
+            scope::DEPOSIT | scope::DEVICE if self.mailbox_token.is_none() => Err(Error::new(
+                "capability-issue-request: scopes 1 and 2 name a mailbox token",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// envelope.cddl `capability-revoke-request`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CapabilityRevokeRequest {
+    pub capability: Option<[u8; 32]>,
+    /// 2: the capability to revoke.
+    pub revoke: [u8; 32],
+}
+
+impl CapabilityRevokeRequest {
+    pub fn to_value(&self) -> Value {
+        let mut m = Vec::new();
+        push_cap(&mut m, 1, &self.capability);
+        m.push((Value::Uint(2), Value::Bytes(self.revoke.to_vec())));
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "capability-revoke-request")?;
+        let out = CapabilityRevokeRequest {
+            capability: r.opt_fixed(1)?,
+            revoke: r.fixed(2)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `prekey-count-request` (reserved in this revision: a
+/// home answers `not_found`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrekeyCountRequest {
+    pub capability: Option<[u8; 32]>,
+}
+
+impl PrekeyCountRequest {
+    pub fn to_value(&self) -> Value {
+        let mut m = Vec::new();
+        push_cap(&mut m, 1, &self.capability);
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "prekey-count-request")?;
+        let out = PrekeyCountRequest {
+            capability: r.opt_fixed(1)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `prekey-count-response`: keys left in the spool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrekeyCountResponse {
+    pub count: u64,
+}
+
+impl PrekeyCountResponse {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![(Value::Uint(1), Value::Uint(self.count))])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "prekey-count-response")?;
+        let out = PrekeyCountResponse { count: r.uint(1)? };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `push-subscribe-request`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushSubscribeRequest {
+    pub capability: Option<[u8; 32]>,
+    pub endpoint: String,
+    pub keys: Vec<u8>,
+}
+
+impl PushSubscribeRequest {
+    pub fn to_value(&self) -> Value {
+        let mut m = Vec::new();
+        push_cap(&mut m, 1, &self.capability);
+        m.push((Value::Uint(2), Value::Text(self.endpoint.clone())));
+        m.push((Value::Uint(3), Value::Bytes(self.keys.clone())));
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "push-subscribe-request")?;
+        let out = PushSubscribeRequest {
+            capability: r.opt_fixed(1)?,
+            endpoint: r.text(2)?.to_string(),
+            keys: r.bytes(3)?.to_vec(),
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `push-subscribe-response`: the wake-up token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PushSubscribeResponse {
+    pub wake_token: Vec<u8>,
+}
+
+impl PushSubscribeResponse {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![(
+            Value::Uint(1),
+            Value::Bytes(self.wake_token.clone()),
+        )])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "push-subscribe-response")?;
+        let out = PushSubscribeResponse {
+            wake_token: r.bytes(1)?.to_vec(),
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+/// envelope.cddl `failure-report`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FailureReport {
     pub mailbox_token: [u8; 32],
     pub counter: u64,
+    /// 3: [`failure_reason`].
     pub reason: u64,
+    /// 4: `hybrid-sig` (4741 bytes).
     pub sig: Vec<u8>,
 }
 
@@ -184,19 +391,15 @@ impl FailureReport {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let mt = as_bytes(get(m, 1)?)?;
-        if mt.len() != 32 {
-            return Err(Error::new("mailbox token size"));
-        }
-        let mut mailbox_token = [0u8; 32];
-        mailbox_token.copy_from_slice(mt);
-        Ok(FailureReport {
-            mailbox_token,
-            counter: as_uint(get(m, 2)?)?,
-            reason: as_uint(get(m, 3)?)?,
-            sig: as_bytes(get(m, 4)?)?.to_vec(),
-        })
+        let mut r = MapReader::new(v, "failure-report")?;
+        let out = FailureReport {
+            mailbox_token: r.fixed(1)?,
+            counter: r.uint(2)?,
+            reason: r.choice(3, failure_reason::ALL)?,
+            sig: r.sized(4, HYBRID_SIG_SIZE)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -206,6 +409,9 @@ impl FailureReport {
     }
 }
 
+/// relay.cddl `relay-error`: `{1: code, 2: title, 3: detail}`. The code
+/// is from [`error_code`]; a later revision may add codes, so an unknown
+/// one is carried, not rejected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelayError {
     pub code: u64,
@@ -222,45 +428,188 @@ impl RelayError {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(RelayError {
-            code: as_uint(get(m, 1)?)?,
-            title: as_text(get(m, 2)?)?.to_string(),
-            detail: as_text(get(m, 3)?)?.to_string(),
-        })
+        let mut r = MapReader::new(v, "relay-error")?;
+        let out = RelayError {
+            code: r.uint(1)?,
+            title: r.text(2)?.to_string(),
+            detail: r.text(3)?.to_string(),
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
+/// The shaping levels of relay.cddl `bearer-capabilities` field 5.
+pub mod shaping_level {
+    pub const OFF: u64 = 0;
+    pub const MINIMAL: u64 = 1;
+    pub const REDUCED: u64 = 2;
+    pub const FULL: u64 = 3;
+    pub const ALL: &[u64] = &[OFF, MINIMAL, REDUCED, FULL];
+}
+
+/// relay.cddl `bearer-capabilities`. A rekey happens after
+/// `rekey_messages` messages or `rekey_days` days, whichever comes first
+/// (relay draft, "Capabilities").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BearerCapabilities {
+    /// 1: max frame size in bytes, 0 = no limit.
     pub max_frame: u64,
+    /// 2: supports resume.
     pub resume: bool,
+    /// 3: supports push wake-up.
     pub push: bool,
-    pub rekey_cadence: u64,
-    pub shaping_budget: u64,
+    /// 4: rekey cadence: messages between rekeys.
+    pub rekey_messages: u64,
+    /// 5: [`shaping_level`].
+    pub shaping_level: u64,
+    /// 6: rekey cadence: most days between rekeys.
+    pub rekey_days: Option<u64>,
 }
 
 impl BearerCapabilities {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
+        let mut m = vec![
             (Value::Uint(1), Value::Uint(self.max_frame)),
-            (Value::Uint(2), Value::Uint(if self.resume { 1 } else { 0 })),
-            (Value::Uint(3), Value::Uint(if self.push { 1 } else { 0 })),
-            (Value::Uint(4), Value::Uint(self.rekey_cadence)),
-            (Value::Uint(5), Value::Uint(self.shaping_budget)),
+            (Value::Uint(2), Value::Bool(self.resume)),
+            (Value::Uint(3), Value::Bool(self.push)),
+            (Value::Uint(4), Value::Uint(self.rekey_messages)),
+            (Value::Uint(5), Value::Uint(self.shaping_level)),
+        ];
+        if let Some(d) = self.rekey_days {
+            m.push((Value::Uint(6), Value::Uint(d)));
+        }
+        Value::Map(m)
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "bearer-capabilities")?;
+        let out = BearerCapabilities {
+            max_frame: r.uint(1)?,
+            resume: r.bool(2)?,
+            push: r.bool(3)?,
+            rekey_messages: r.uint(4)?,
+            shaping_level: r.choice(5, shaping_level::ALL)?,
+            rekey_days: r.opt_uint(6)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Coercion visibility (relay draft, "Canary and seizure disclosure")
+// ---------------------------------------------------------------------------
+
+/// A statement a home signs: relay.cddl `canary` or `seizure-disclosure`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Statement {
+    /// relay.cddl `canary`: `{1: "pamp/canary/1", 2: time-bucket}`, "as
+    /// of this bucket no disclosure has been compelled".
+    Canary { bucket: u64 },
+    /// relay.cddl `seizure-disclosure`: `{1: "pamp/seizure/1", 2: [+
+    /// mailbox-token], 3: time-bucket}`; burns the named mailboxes.
+    Seizure { tokens: Vec<[u8; 32]>, bucket: u64 },
+}
+
+impl Statement {
+    pub fn to_value(&self) -> Value {
+        match self {
+            Statement::Canary { bucket } => Value::Map(vec![
+                (Value::Uint(1), Value::Text("pamp/canary/1".into())),
+                (Value::Uint(2), Value::Uint(*bucket)),
+            ]),
+            Statement::Seizure { tokens, bucket } => Value::Map(vec![
+                (Value::Uint(1), Value::Text("pamp/seizure/1".into())),
+                (
+                    Value::Uint(2),
+                    Value::Array(tokens.iter().map(|t| Value::Bytes(t.to_vec())).collect()),
+                ),
+                (Value::Uint(3), Value::Uint(*bucket)),
+            ]),
+        }
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "statement")?;
+        let out = match r.text(1)? {
+            "pamp/canary/1" => Statement::Canary { bucket: r.uint(2)? },
+            "pamp/seizure/1" => {
+                let tokens = r
+                    .array(2)?
+                    .iter()
+                    .map(|t| crate::cbor::fixed_bytes::<32>(t, "seizure-disclosure token"))
+                    .collect::<Result<Vec<_>>>()?;
+                if tokens.is_empty() {
+                    return Err(Error::new("seizure-disclosure: at least one token"));
+                }
+                Statement::Seizure {
+                    tokens,
+                    bucket: r.uint(3)?,
+                }
+            }
+            other => return Err(Error::new(format!("statement: unknown label {other:?}"))),
+        };
+        r.finish()?;
+        Ok(out)
+    }
+    /// The time bucket the statement covers.
+    pub fn bucket(&self) -> u64 {
+        match self {
+            Statement::Canary { bucket } | Statement::Seizure { bucket, .. } => *bucket,
+        }
+    }
+}
+
+/// relay.cddl `signed-statement`: `{1: canary / seizure-disclosure, 2:
+/// hybrid-sig}`, the home's signature over the deterministic encoding
+/// of field 1.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedStatement {
+    pub statement: Statement,
+    pub sig: Vec<u8>,
+}
+
+impl SignedStatement {
+    pub fn sign(statement: Statement, home: &crate::crypto::RootSecretKey) -> Result<Self> {
+        let sig = crate::crypto::root_sign(home, &encode(&statement.to_value())?);
+        Ok(SignedStatement { statement, sig })
+    }
+    pub fn verify(&self, home: &crate::crypto::RootPublicKey) -> Result<()> {
+        crate::crypto::root_verify(home, &encode(&self.statement.to_value())?, &self.sig)
+    }
+    /// The canary rule (relay draft): a client that pinned the home key
+    /// treats a canary older than `deadline_buckets` (the profile
+    /// deadline, 48 hours = 2880 buckets by default) as the home being
+    /// dead or coerced, and refuses loudly and migrates.
+    pub fn canary_is_current(&self, now_bucket: u64, deadline_buckets: u64) -> bool {
+        matches!(self.statement, Statement::Canary { .. })
+            && now_bucket.saturating_sub(self.statement.bucket()) <= deadline_buckets
+    }
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), self.statement.to_value()),
+            (Value::Uint(2), Value::Bytes(self.sig.clone())),
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(BearerCapabilities {
-            max_frame: as_uint(get(m, 1)?)?,
-            resume: as_uint(get(m, 2)?)? != 0,
-            push: as_uint(get(m, 3)?)? != 0,
-            rekey_cadence: as_uint(get(m, 4)?)?,
-            shaping_budget: as_uint(get(m, 5)?)?,
-        })
+        let mut r = MapReader::new(v, "signed-statement")?;
+        let out = SignedStatement {
+            statement: Statement::from_value(r.req(1)?)?,
+            sig: r.sized(2, HYBRID_SIG_SIZE)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
     }
 }
+
+/// The default canary deadline: 48 hours, in time buckets (relay draft,
+/// "Parameters").
+pub const CANARY_DEADLINE_BUCKETS: u64 = 48 * 60;
 
 // ---------------------------------------------------------------------------
 // Mailbox tokens (relay draft, "Mailbox token")
@@ -355,12 +704,14 @@ impl DepositAck {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(DepositAck {
-            seq: as_uint(get(m, 1)?)?,
-            sig: as_bytes(get(m, 2)?)?.to_vec(),
-            time_bucket: as_uint(get(m, 3)?)?,
-        })
+        let mut r = MapReader::new(v, "deposit-ack")?;
+        let out = DepositAck {
+            seq: r.uint(1)?,
+            sig: r.bytes(2)?.to_vec(),
+            time_bucket: r.uint(3)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -370,125 +721,149 @@ impl DepositAck {
     }
 }
 
-// helpers
-fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
-    m.iter()
-        .find(|(kk, _)| *kk == Value::Uint(k))
-        .map(|(_, vv)| vv)
-        .ok_or_else(|| Error::new(format!("missing field {}", k)))
-}
-fn as_map(v: &Value) -> Result<&[(Value, Value)]> {
-    match v {
-        Value::Map(m) => Ok(m),
-        _ => Err(Error::new("expected map")),
-    }
-}
-fn as_uint(v: &Value) -> Result<u64> {
-    match v {
-        Value::Uint(n) => Ok(*n),
-        _ => Err(Error::new("expected uint")),
-    }
-}
-fn as_bytes(v: &Value) -> Result<&[u8]> {
-    match v {
-        Value::Bytes(b) => Ok(b),
-        _ => Err(Error::new("expected bytes")),
-    }
-}
-fn as_text(v: &Value) -> Result<&str> {
-    match v {
-        Value::Text(t) => Ok(t),
-        _ => Err(Error::new("expected text")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn deposit_request_roundtrip() {
-        let d = DepositRequest {
-            mailbox_token: [0x11; 32],
-            capability: Some([0x22; 32]),
-            envelope: Envelope {
-                mailbox_token: [0x33; 32],
-                size_class: 2,
-                time_class: 1,
-                body: vec![0xaa],
-            },
-        };
-        let b = d.encode().unwrap();
-        assert_eq!(d, DepositRequest::decode(&b).unwrap());
-        std::fs::write("/tmp/deposit_request_hex.txt", hex_full(&b)).unwrap();
+    fn envelope() -> Envelope {
+        Envelope {
+            mailbox_token: [0x33; 32],
+            size_class: 2,
+            time_class: 1,
+            body: vec![0xaa],
+        }
+    }
+
+    fn closed(mut v: Value, extra: u64) -> Value {
+        if let Value::Map(m) = &mut v {
+            m.push((Value::Uint(extra), Value::Uint(0)));
+        }
+        v
     }
 
     #[test]
-    fn fetch_request_roundtrip() {
-        let f = FetchRequest {
-            mailbox_token: [0x44; 32],
-            capability: Some([0x45; 32]),
-            from_counter: 5,
-        };
-        let b = f.encode().unwrap();
-        assert_eq!(f, FetchRequest::decode(&b).unwrap());
-        std::fs::write("/tmp/fetch_request_hex.txt", hex_full(&b)).unwrap();
+    fn requests_roundtrip_with_and_without_capability() {
+        for cap in [Some([0x22; 32]), None] {
+            let d = DepositRequest {
+                mailbox_token: [0x11; 32],
+                capability: cap,
+                envelope: envelope(),
+            };
+            assert_eq!(d, DepositRequest::decode(&d.encode().unwrap()).unwrap());
+            let f = FetchRequest {
+                mailbox_token: [0x44; 32],
+                capability: cap,
+                from_counter: 5,
+            };
+            assert_eq!(f, FetchRequest::decode(&f.encode().unwrap()).unwrap());
+            let a = Ack {
+                mailbox_token: [0x55; 32],
+                capability: cap,
+                seq: 9,
+            };
+            assert_eq!(a, Ack::decode(&a.encode().unwrap()).unwrap());
+            let del = MailboxDeleteRequest {
+                capability: cap,
+                mailbox_token: [1; 32],
+            };
+            assert_eq!(
+                del,
+                MailboxDeleteRequest::from_value(&del.to_value()).unwrap()
+            );
+            let rev = CapabilityRevokeRequest {
+                capability: cap,
+                revoke: [2; 32],
+            };
+            assert_eq!(
+                rev,
+                CapabilityRevokeRequest::from_value(&rev.to_value()).unwrap()
+            );
+            let pc = PrekeyCountRequest { capability: cap };
+            assert_eq!(pc, PrekeyCountRequest::from_value(&pc.to_value()).unwrap());
+            let ps = PushSubscribeRequest {
+                capability: cap,
+                endpoint: "https://push.example/x".into(),
+                keys: vec![9; 65],
+            };
+            assert_eq!(
+                ps,
+                PushSubscribeRequest::from_value(&ps.to_value()).unwrap()
+            );
+        }
+        assert!(
+            DepositRequest::from_value(&closed(
+                DepositRequest {
+                    mailbox_token: [0; 32],
+                    capability: None,
+                    envelope: envelope()
+                }
+                .to_value(),
+                4
+            ))
+            .is_err()
+        );
     }
 
     #[test]
-    fn ack_roundtrip() {
-        let a = Ack {
-            mailbox_token: [0x55; 32],
-            capability: Some([0x66; 32]),
-            seq: 9,
-        };
-        let b = a.encode().unwrap();
-        assert_eq!(a, Ack::decode(&b).unwrap());
-        std::fs::write("/tmp/ack_hex.txt", hex_full(&b)).unwrap();
-    }
-
-    #[test]
-    fn header_only_capability_roundtrips() {
-        // The HTTPS binding omits the capability from the body.
-        let d = DepositRequest {
-            mailbox_token: [0x11; 32],
+    fn capability_issue_shapes() {
+        let hop = CapabilityIssueRequest {
             capability: None,
-            envelope: Envelope {
-                mailbox_token: [0x33; 32],
-                size_class: 2,
-                time_class: 1,
-                body: vec![0xaa],
-            },
+            mailbox_token: None,
+            scope: scope::HOP,
+            expiry: 0,
+            hash: [3; 32],
         };
-        let b = d.encode().unwrap();
-        assert_eq!(d, DepositRequest::decode(&b).unwrap());
-        let f = FetchRequest {
-            mailbox_token: [0x44; 32],
-            capability: None,
-            from_counter: 5,
-        };
-        let b = f.encode().unwrap();
-        assert_eq!(f, FetchRequest::decode(&b).unwrap());
-        let a = Ack {
-            mailbox_token: [0x55; 32],
-            capability: None,
-            seq: 9,
-        };
-        let b = a.encode().unwrap();
-        assert_eq!(a, Ack::decode(&b).unwrap());
+        assert_eq!(
+            hop,
+            CapabilityIssueRequest::from_value(&hop.to_value()).unwrap()
+        );
+        let mut bad_hop = hop.clone();
+        bad_hop.mailbox_token = Some([1; 32]);
+        assert!(CapabilityIssueRequest::from_value(&bad_hop.to_value()).is_err());
+        let mut device = hop.clone();
+        device.scope = scope::DEVICE;
+        assert!(CapabilityIssueRequest::from_value(&device.to_value()).is_err());
+        device.mailbox_token = Some([1; 32]);
+        assert_eq!(
+            device,
+            CapabilityIssueRequest::from_value(&device.to_value()).unwrap()
+        );
+        let mut bad_scope = device.to_value();
+        if let Value::Map(m) = &mut bad_scope {
+            for (k, v) in m.iter_mut() {
+                if *k == Value::Uint(3) {
+                    *v = Value::Uint(4);
+                }
+            }
+        }
+        assert!(CapabilityIssueRequest::from_value(&bad_scope).is_err());
     }
 
     #[test]
-    fn failure_report_roundtrip() {
+    fn responses_roundtrip() {
+        let p = PrekeyCountResponse { count: 3 };
+        assert_eq!(p, PrekeyCountResponse::from_value(&p.to_value()).unwrap());
+        let w = PushSubscribeResponse {
+            wake_token: vec![1; 16],
+        };
+        assert_eq!(w, PushSubscribeResponse::from_value(&w.to_value()).unwrap());
+    }
+
+    #[test]
+    fn failure_report_rules() {
         let fr = FailureReport {
             mailbox_token: [0x88; 32],
             counter: 99,
-            reason: 1,
-            sig: vec![0xaa; 64],
+            reason: failure_reason::MAILBOX_FULL,
+            sig: vec![0xaa; HYBRID_SIG_SIZE],
         };
-        let b = fr.encode().unwrap();
-        assert_eq!(fr, FailureReport::decode(&b).unwrap());
-        std::fs::write("/tmp/failure_report_hex.txt", hex_full(&b)).unwrap();
+        assert_eq!(fr, FailureReport::decode(&fr.encode().unwrap()).unwrap());
+        let mut bad = fr.clone();
+        bad.reason = 5;
+        assert!(FailureReport::decode(&bad.encode().unwrap()).is_err());
+        let mut short = fr.clone();
+        short.sig = vec![0; 64];
+        assert!(FailureReport::decode(&short.encode().unwrap()).is_err());
     }
 
     #[test]
@@ -519,57 +894,83 @@ mod tests {
             sig: vec![0xab; 114],
             time_bucket: 12345,
         };
-        let b = d.encode().unwrap();
-        assert_eq!(d, DepositAck::decode(&b).unwrap());
-        // A client that has not pinned a key accepts an empty sig.
+        assert_eq!(d, DepositAck::decode(&d.encode().unwrap()).unwrap());
         let empty = DepositAck {
             seq: 1,
             sig: Vec::new(),
             time_bucket: 2,
         };
-        let b = empty.encode().unwrap();
-        assert_eq!(empty, DepositAck::decode(&b).unwrap());
+        assert_eq!(empty, DepositAck::decode(&empty.encode().unwrap()).unwrap());
     }
 
     #[test]
-    fn bearer_capabilities_roundtrip() {
+    fn bearer_capabilities_use_cbor_bools_and_levels() {
         let bc = BearerCapabilities {
             max_frame: 182,
             resume: true,
             push: false,
-            rekey_cadence: 8,
-            shaping_budget: 1,
+            rekey_messages: 8,
+            shaping_level: shaping_level::MINIMAL,
+            rekey_days: Some(7),
         };
-        let v = bc.to_value();
-        let b = crate::cbor::encode(&v).unwrap();
-        let d = BearerCapabilities::from_value(&crate::cbor::decode(&b).unwrap()).unwrap();
-        assert_eq!(bc, d);
-        std::fs::write("/tmp/bearer_capabilities_hex.txt", hex_full(&b)).unwrap();
+        let b = encode(&bc.to_value()).unwrap();
+        assert_eq!(
+            bc,
+            BearerCapabilities::from_value(&decode(&b).unwrap()).unwrap()
+        );
+        assert!(
+            b.windows(2).any(|w| w == [0x02, 0xf5]),
+            "resume is a CBOR true"
+        );
+        let mut bad = bc.clone();
+        bad.shaping_level = 4;
+        assert!(BearerCapabilities::from_value(&bad.to_value()).is_err());
     }
 
     #[test]
     fn relay_error_roundtrip() {
         let re = RelayError {
-            code: 2,
-            title: "unavailable".into(),
-            detail: "mailbox full".into(),
+            code: error_code::NOT_FOUND,
+            title: "not_found".into(),
+            detail: "no mailbox".into(),
         };
-        let v = re.to_value();
-        let b = crate::cbor::encode(&v).unwrap();
-        let d = RelayError::from_value(&crate::cbor::decode(&b).unwrap()).unwrap();
-        assert_eq!(re, d);
-        std::fs::write("/tmp/relay_error_hex.txt", hex_full(&b)).unwrap();
+        assert_eq!(re, RelayError::from_value(&re.to_value()).unwrap());
     }
-}
 
-fn hex_full(b: &[u8]) -> String {
-    const LUT: &[u8] = b"0123456789abcdef";
-    let mut s = String::with_capacity(b.len() * 2);
-    for &x in b {
-        s.push(LUT[(x >> 4) as usize] as char);
-        s.push(LUT[(x & 0x0f) as usize] as char);
+    #[test]
+    fn statements_sign_verify_and_round_trip() {
+        let (sk, pk) = crate::crypto::root_keygen().unwrap();
+        let canary = SignedStatement::sign(Statement::Canary { bucket: 1000 }, &sk).unwrap();
+        canary.verify(&pk).unwrap();
+        assert_eq!(
+            canary,
+            SignedStatement::decode(&canary.encode().unwrap()).unwrap()
+        );
+        assert!(canary.canary_is_current(1000 + CANARY_DEADLINE_BUCKETS, CANARY_DEADLINE_BUCKETS));
+        assert!(!canary.canary_is_current(1001 + CANARY_DEADLINE_BUCKETS, CANARY_DEADLINE_BUCKETS));
+        let seizure = SignedStatement::sign(
+            Statement::Seizure {
+                tokens: vec![[1; 32], [2; 32]],
+                bucket: 1001,
+            },
+            &sk,
+        )
+        .unwrap();
+        seizure.verify(&pk).unwrap();
+        assert_eq!(
+            seizure,
+            SignedStatement::decode(&seizure.encode().unwrap()).unwrap()
+        );
+        assert!(!seizure.canary_is_current(1001, CANARY_DEADLINE_BUCKETS));
+        let mut forged = canary.clone();
+        forged.statement = Statement::Canary { bucket: 2000 };
+        assert!(forged.verify(&pk).is_err());
+        let empty = Statement::Seizure {
+            tokens: Vec::new(),
+            bucket: 1,
+        };
+        assert!(Statement::from_value(&empty.to_value()).is_err());
     }
-    s
 }
 
 /// The signed deposit acknowledgement input, per the relay draft's
@@ -580,6 +981,7 @@ fn hex_full(b: &[u8]) -> String {
 /// `SHA-512("pamp/ack/mailbox/1" || mailbox-token)` cut to 32. This is
 /// the single normative implementation: the relay signs these bytes and
 /// the client verifies them.
+/// relay.cddl `ack-input`.
 pub fn ack_input(
     home_id: &[u8; 32],
     seq: u64,
@@ -607,6 +1009,14 @@ pub fn ack_input(
 #[cfg(test)]
 mod ack_and_types_tests {
     use super::*;
+    use crate::cbor::{as_bytes, as_map, as_text, as_uint};
+
+    fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
+        m.iter()
+            .find(|(kk, _)| *kk == Value::Uint(k))
+            .map(|(_, vv)| vv)
+            .ok_or_else(|| Error::new(format!("missing field {k}")))
+    }
     use crate::{AbuseReport, SenderEpochKey};
     use crate::{franking_key, franking_tag};
 

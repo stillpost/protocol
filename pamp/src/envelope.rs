@@ -8,6 +8,9 @@ pub const ENVELOPE_VERSION: u64 = 1;
 pub type MailboxToken = [u8; 32];
 pub type EnvelopeNonce = [u8; 12];
 
+/// envelope.cddl `envelope`: routing label, size class, time class,
+/// sealed body. The body decrypts to envelope.cddl `envelope-body`
+/// ([`crate::SealedBody`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Envelope {
     pub mailbox_token: MailboxToken,
@@ -27,27 +30,15 @@ impl Envelope {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = match v {
-            Value::Map(p) => p,
-            _ => return Err(Error::new("envelope: not a map")),
+        let mut r = crate::cbor::MapReader::new(v, "envelope")?;
+        let out = Envelope {
+            mailbox_token: r.fixed(1)?,
+            size_class: crate::common::size_class(r.uint(2)?)?,
+            time_class: crate::common::time_class(r.uint(3)?)?,
+            body: r.bytes(4)?.to_vec(),
         };
-        let get = |k: u64| -> Result<&Value> {
-            m.iter()
-                .find(|(kk, _)| *kk == Value::Uint(k))
-                .map(|(_, vv)| vv)
-                .ok_or_else(|| Error::new(format!("envelope: missing field {}", k)))
-        };
-        let mt = get(1)?;
-        let mailbox_token: MailboxToken = get_bytes::<32>(mt)?;
-        let size_class = as_uint(get(2)?)?;
-        let time_class = as_uint(get(3)?)?;
-        let body = as_bytes(get(4)?)?.to_vec();
-        Ok(Envelope {
-            mailbox_token,
-            size_class,
-            time_class,
-            body,
-        })
+        r.finish()?;
+        Ok(out)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {

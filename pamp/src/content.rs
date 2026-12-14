@@ -88,6 +88,10 @@ impl CallControl {
 
 /// The plaintext inside an envelope (cddl `sealed-body`).
 #[derive(Clone, Debug, PartialEq, Eq)]
+/// envelope.cddl `envelope-body`, the content draft's `sealed-body`
+/// (the same map). Field 6 (`rekey`) is a pinned extension: the core
+/// draft requires a rekey to ride an ordinary message, -00's CDDL has
+/// no field for it, and -01 adds one.
 pub struct SealedBody {
     pub counter: u64,
     pub nonce: [u8; 12],

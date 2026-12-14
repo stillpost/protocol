@@ -1,6 +1,6 @@
 //! Session handshake CBOR types (cddl/session.cddl).
 
-use crate::cbor::{Value, decode, encode};
+use crate::cbor::{MapReader, Value, decode, encode, fixed_bytes};
 use crate::{Error, Result};
 
 /// crypto.cddl `hybrid-kem-ct`: `{1: ct_x (56 bytes), 2: ct_ml (1568
@@ -61,6 +61,7 @@ impl HybridKemPk {
     }
 }
 
+/// session.cddl `session-init`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionInit {
     pub account_id: [u8; 48],
@@ -95,45 +96,18 @@ impl SessionInit {
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let acct = as_bytes(get(m, 1)?)?;
-        if acct.len() != 48 {
-            return Err(Error::new("account id size"));
-        }
-        let mut account_id = [0u8; 48];
-        account_id.copy_from_slice(acct);
-        let dev = as_bytes(get(m, 2)?)?;
-        if dev.len() != 16 {
-            return Err(Error::new("device id size"));
-        }
-        let mut device_id = [0u8; 16];
-        device_id.copy_from_slice(dev);
-        let ratchet_pk = HybridKemPk::from_value(get(m, 4)?)?;
-        let psk_commit = match m.iter().find(|(kk, _)| *kk == Value::Uint(5)) {
-            Some((_, v)) => {
-                let psk = as_bytes(v)?;
-                if psk.len() != 32 {
-                    return Err(Error::new("psk commit size"));
-                }
-                let mut c = [0u8; 32];
-                c.copy_from_slice(psk);
-                Some(c)
-            }
-            None => None,
+        let mut r = MapReader::new(v, "session-init")?;
+        let out = SessionInit {
+            account_id: r.fixed(1)?,
+            device_id: r.fixed(2)?,
+            hybrid_kem_ct: HybridKemCt::from_value(r.req(3)?)?,
+            ratchet_pk: HybridKemPk::from_value(r.req(4)?)?,
+            psk_commit: r.opt_fixed(5)?,
+            profile_id: r.uint(6)?,
+            epoch_announcement: r.opt(7).map(EpochAnnouncement::from_value).transpose()?,
         };
-        let epoch_announcement = match m.iter().find(|(kk, _)| *kk == Value::Uint(7)) {
-            Some((_, v)) => Some(EpochAnnouncement::from_value(v)?),
-            None => None,
-        };
-        Ok(SessionInit {
-            account_id,
-            device_id,
-            hybrid_kem_ct: HybridKemCt::from_value(get(m, 3)?)?,
-            ratchet_pk,
-            psk_commit,
-            profile_id: as_uint(get(m, 6)?)?,
-            epoch_announcement,
-        })
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -143,6 +117,7 @@ impl SessionInit {
     }
 }
 
+/// session.cddl `rekey`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rekey {
     pub new_ratchet_pk: HybridKemPk,
@@ -165,17 +140,14 @@ impl Rekey {
         Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let new_ratchet_pk = HybridKemPk::from_value(get(m, 1)?)?;
-        let hybrid_kem_ct = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
-            Some((_, v)) => Some(HybridKemCt::from_value(v)?),
-            None => None,
+        let mut r = MapReader::new(v, "rekey")?;
+        let out = Rekey {
+            new_ratchet_pk: HybridKemPk::from_value(r.req(1)?)?,
+            hybrid_kem_ct: r.opt(2).map(HybridKemCt::from_value).transpose()?,
+            round: r.uint(3)?,
         };
-        Ok(Rekey {
-            new_ratchet_pk,
-            hybrid_kem_ct,
-            round: as_uint(get(m, 3)?)?,
-        })
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -221,39 +193,26 @@ impl EpochAnnouncement {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let key = as_bytes(get(m, 2)?)?;
-        if key.len() != 32 {
-            return Err(Error::new("mailbox key size"));
-        }
-        let mut mailbox_key = [0u8; 32];
-        mailbox_key.copy_from_slice(key);
-        let homes_v = match get(m, 3)? {
-            Value::Array(a) => a,
-            _ => return Err(Error::new("expected array")),
-        };
+        let mut r = MapReader::new(v, "epoch-announcement")?;
+        let epoch = r.uint(1)?;
+        let mailbox_key = r.fixed(2)?;
         let mut homes = Vec::new();
-        for h in homes_v {
-            let pair = match h {
-                Value::Array(p) => p,
-                _ => return Err(Error::new("expected home pair")),
-            };
-            if pair.len() != 2 {
-                return Err(Error::new("home pair length"));
+        for h in r.array(3)? {
+            match h {
+                Value::Array(pair) if pair.len() == 2 => homes.push((
+                    fixed_bytes::<32>(&pair[0], "epoch-announcement home-id")?,
+                    fixed_bytes::<32>(&pair[1], "epoch-announcement capability")?,
+                )),
+                _ => {
+                    return Err(Error::new(
+                        "epoch-announcement: a home is a [home-id, capability] pair",
+                    ));
+                }
             }
-            let hb = as_bytes(&pair[0])?;
-            let cb = as_bytes(&pair[1])?;
-            if hb.len() != 32 || cb.len() != 32 {
-                return Err(Error::new("home pair size"));
-            }
-            let mut home_id = [0u8; 32];
-            home_id.copy_from_slice(hb);
-            let mut cap = [0u8; 32];
-            cap.copy_from_slice(cb);
-            homes.push((home_id, cap));
         }
+        r.finish()?;
         Ok(EpochAnnouncement {
-            epoch: as_uint(get(m, 1)?)?,
+            epoch,
             mailbox_key,
             homes,
         })
@@ -292,11 +251,13 @@ impl FirstMessage {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(FirstMessage {
-            init: SessionInit::from_value(get(m, 1)?)?,
-            sealed: as_bytes(get(m, 2)?)?.to_vec(),
-        })
+        let mut r = MapReader::new(v, "first message")?;
+        let out = FirstMessage {
+            init: SessionInit::from_value(r.req(1)?)?,
+            sealed: r.bytes(2)?.to_vec(),
+        };
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())
@@ -306,35 +267,91 @@ impl FirstMessage {
     }
 }
 
-// helpers
-fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
-    m.iter()
-        .find(|(kk, _)| *kk == Value::Uint(k))
-        .map(|(_, vv)| vv)
-        .ok_or_else(|| Error::new(format!("missing field {}", k)))
+/// session.cddl `session-state`: a session's ratchet position. Field 6
+/// (the root key) is marked "in memory only" and is required, so the
+/// whole map is an in-memory structure: it is never written to storage
+/// or sent. A client that persists sessions uses its own store format.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionState {
+    pub session_id: [u8; 32],
+    pub send_counter: u64,
+    pub recv_counter: u64,
+    /// 4: skipped message keys used, at most MAX-SKIPPED-KEYS.
+    pub skipped_used: u64,
+    pub chain_key: [u8; 64],
+    pub root_key: [u8; 64],
 }
-fn as_map(v: &Value) -> Result<&[(Value, Value)]> {
-    match v {
-        Value::Map(m) => Ok(m),
-        _ => Err(Error::new("expected map")),
+
+impl SessionState {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), Value::Bytes(self.session_id.to_vec())),
+            (Value::Uint(2), Value::Uint(self.send_counter)),
+            (Value::Uint(3), Value::Uint(self.recv_counter)),
+            (Value::Uint(4), Value::Uint(self.skipped_used)),
+            (Value::Uint(5), Value::Bytes(self.chain_key.to_vec())),
+            (Value::Uint(6), Value::Bytes(self.root_key.to_vec())),
+        ])
     }
-}
-fn as_uint(v: &Value) -> Result<u64> {
-    match v {
-        Value::Uint(n) => Ok(*n),
-        _ => Err(Error::new("expected uint")),
-    }
-}
-fn as_bytes(v: &Value) -> Result<&[u8]> {
-    match v {
-        Value::Bytes(b) => Ok(b),
-        _ => Err(Error::new("expected bytes")),
+
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "session-state")?;
+        let out = SessionState {
+            session_id: r.fixed(1)?,
+            send_counter: r.uint(2)?,
+            recv_counter: r.uint(3)?,
+            skipped_used: r.uint(4)?,
+            chain_key: r.fixed(5)?,
+            root_key: r.fixed(6)?,
+        };
+        r.finish()?;
+        if out.skipped_used > crate::common::MAX_SKIPPED_KEYS as u64 {
+            return Err(Error::new(
+                "session-state: skipped keys exceed MAX-SKIPPED-KEYS",
+            ));
+        }
+        Ok(out)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_state_roundtrip_and_bounds() {
+        let st = SessionState {
+            session_id: [1; 32],
+            send_counter: 4,
+            recv_counter: 2,
+            skipped_used: 3,
+            chain_key: [5; 64],
+            root_key: [6; 64],
+        };
+        let b = encode(&st.to_value()).unwrap();
+        assert_eq!(st, SessionState::from_value(&decode(&b).unwrap()).unwrap());
+        let mut over = st.clone();
+        over.skipped_used = 1001;
+        assert!(SessionState::from_value(&over.to_value()).is_err());
+    }
+
+    #[test]
+    fn session_maps_are_closed() {
+        let mut v = sample_announcement().to_value();
+        if let Value::Map(m) = &mut v {
+            m.push((Value::Uint(4), Value::Uint(0)));
+        }
+        assert!(EpochAnnouncement::from_value(&v).is_err());
+        let bad_pair = Value::Map(vec![
+            (Value::Uint(1), Value::Uint(1)),
+            (Value::Uint(2), Value::Bytes(vec![0; 32])),
+            (
+                Value::Uint(3),
+                Value::Array(vec![Value::Array(vec![Value::Bytes(vec![0; 32])])]),
+            ),
+        ]);
+        assert!(EpochAnnouncement::from_value(&bad_pair).is_err());
+    }
 
     fn sample_announcement() -> EpochAnnouncement {
         EpochAnnouncement {
