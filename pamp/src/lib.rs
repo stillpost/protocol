@@ -4,8 +4,10 @@
 //! can be tested against the test vectors without a runtime.
 
 pub mod cbor;
+pub mod common;
 pub mod content;
 pub mod crypto;
+pub mod custody;
 pub mod envelope;
 pub mod error;
 pub mod fragment;

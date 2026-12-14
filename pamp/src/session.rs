@@ -3,6 +3,8 @@
 use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
 
+/// crypto.cddl `hybrid-kem-ct`: `{1: ct_x (56 bytes), 2: ct_ml (1568
+/// bytes)}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HybridKemCt {
     pub ct_x: [u8; 56],
@@ -17,20 +19,18 @@ impl HybridKemCt {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let x = as_bytes(get(m, 1)?)?;
-        if x.len() != 56 {
-            return Err(Error::new("ct_x size"));
-        }
-        let mut ct_x = [0u8; 56];
-        ct_x.copy_from_slice(x);
-        Ok(HybridKemCt {
-            ct_x,
-            ct_ml: as_bytes(get(m, 2)?)?.to_vec(),
-        })
+        let mut r = crate::cbor::MapReader::new(v, "hybrid-kem-ct")?;
+        let out = HybridKemCt {
+            ct_x: r.fixed(1)?,
+            ct_ml: r.sized(2, crate::crypto::MLKEM1024_PUB_SIZE)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
+/// crypto.cddl `hybrid-kem-pk`: `{1: pk_x (56 bytes), 2: pk_ml (1568
+/// bytes)}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HybridKemPk {
     pub pk_x: [u8; 56],
@@ -45,17 +45,13 @@ impl HybridKemPk {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let x = as_bytes(get(m, 1)?)?;
-        if x.len() != 56 {
-            return Err(Error::new("pk_x size"));
-        }
-        let mut pk_x = [0u8; 56];
-        pk_x.copy_from_slice(x);
-        Ok(HybridKemPk {
-            pk_x,
-            pk_ml: as_bytes(get(m, 2)?)?.to_vec(),
-        })
+        let mut r = crate::cbor::MapReader::new(v, "hybrid-kem-pk")?;
+        let out = HybridKemPk {
+            pk_x: r.fixed(1)?,
+            pk_ml: r.sized(2, crate::crypto::MLKEM1024_PUB_SIZE)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
     pub fn encode(&self) -> Result<Vec<u8>> {
         encode(&self.to_value())

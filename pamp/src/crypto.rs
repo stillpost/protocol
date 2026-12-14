@@ -27,12 +27,46 @@ pub const MLKEM1024_PUB_SIZE: usize = 1568;
 pub const MLDSA87_PUB_SIZE: usize = 2592;
 pub const MLDSA87_SIG_SIZE: usize = 4627;
 
-// Composite order follows RFC 10073 and cddl/crypto.cddl: the PQ half
-// first, then the traditional half.
+// --- crypto.cddl: algorithm identifiers (registry values) ---
+
+/// crypto.cddl `alg-kem-hybrid`: X448 + ML-KEM-1024, the PAMP dual-PRF
+/// combiner.
+pub const ALG_KEM_HYBRID: u64 = 1;
+/// crypto.cddl `alg-sig-hybrid`: Ed448 + ML-DSA-87.
+pub const ALG_SIG_HYBRID: u64 = 1;
+/// crypto.cddl `alg-aead-aes`: AES-256-GCM.
+pub const ALG_AEAD_AES: u64 = 1;
+/// crypto.cddl `alg-aead-chacha`: ChaCha20-Poly1305.
+pub const ALG_AEAD_CHACHA: u64 = 2;
+/// crypto.cddl `alg-hash-sha512`.
+pub const ALG_HASH_SHA512: u64 = 1;
+/// crypto.cddl `alg-hash-sha3-256`.
+pub const ALG_HASH_SHA3_256: u64 = 2;
+/// crypto.cddl `alg-hash-blake3`.
+pub const ALG_HASH_BLAKE3: u64 = 3;
+
+/// crypto.cddl `ratchet-mac`: `bytes .size 16`, the truncated
+/// per-message MAC.
+pub const RATCHET_MAC_SIZE: usize = 16;
+/// crypto.cddl `aead-nonce`: `bytes .size 12`.
+pub const AEAD_NONCE_SIZE: usize = 12;
+
+// Byte orders, as the core draft fixes them: a hybrid signature is
+// ml-dsa-87-sig || ed448-sig (the post-quantum half first), a plain
+// concatenation of two independent signatures over the same message,
+// not the composite construction of RFC 10073 (core draft, "Root
+// keys"); a device signature key is ml-dsa-87-pk || ed448-pk
+// (crypto.cddl); the root public key is ed448-pk || ml-dsa-87-pk ||
+// ml-kem-1024-pk (core draft, "Root keys").
+
+/// crypto.cddl `hybrid-sig-pk`: `bytes .size 2649`.
+/// crypto.cddl `root-pk`: `bytes .size 4217` (see ROOT_PK_SIZE).
 pub const ROOT_SIG_PK_SIZE: usize = MLDSA87_PUB_SIZE + ED448_PUB_SIZE;
 pub const ROOT_PK_SIZE: usize = ROOT_SIG_PK_SIZE + MLKEM1024_PUB_SIZE;
 pub const DEVICE_SIG_PK_SIZE: usize = MLDSA87_PUB_SIZE + ED448_PUB_SIZE;
 pub const DEVICE_KEM_PK_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
+/// crypto.cddl `hybrid-sig`: `bytes .size 4741`. crypto.cddl `root-sig`
+/// is the same type.
 pub const HYBRID_SIG_SIZE: usize = MLDSA87_SIG_SIZE + ED448_SIG_SIZE;
 pub const HYBRID_KEM_CT_SIZE: usize = X448_PUB_SIZE + MLKEM1024_PUB_SIZE;
 
@@ -537,6 +571,45 @@ pub fn kem_decapsulate(sk: &KemSecretKey, ct: &[u8]) -> Result<[u8; 64]> {
         ct_x.as_bytes(),
         pk_x.as_bytes(),
     ))
+}
+
+/// crypto.cddl `cose-composite-profile`: `{1: label, 2: ctx, 3: ph}`.
+///
+/// The PAMP-defined COSE composite signature profile, proposed to
+/// LAMPS. It is NOT used on the -00 wire: the core draft makes a hybrid
+/// signature a plain concatenation of two independent signatures and
+/// names the RFC 10073 composite construction a candidate for a later
+/// revision. The type exists so the structure round-trips exactly.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CoseCompositeProfile {
+    /// 1: the per-algorithm label, e.g. "COMPSIG-MLDSA87-ED448-SHA512".
+    pub label: String,
+    /// 2: the context string.
+    pub ctx: Vec<u8>,
+    /// 3: the pre-hash: 0 = SHA-512, 1 = SHA3-256.
+    pub ph: u64,
+}
+
+impl CoseCompositeProfile {
+    pub fn to_value(&self) -> crate::cbor::Value {
+        use crate::cbor::Value;
+        Value::Map(vec![
+            (Value::Uint(1), Value::Text(self.label.clone())),
+            (Value::Uint(2), Value::Bytes(self.ctx.clone())),
+            (Value::Uint(3), Value::Uint(self.ph)),
+        ])
+    }
+
+    pub fn from_value(v: &crate::cbor::Value) -> Result<Self> {
+        let mut r = crate::cbor::MapReader::new(v, "cose-composite-profile")?;
+        let out = CoseCompositeProfile {
+            label: r.text(1)?.to_string(),
+            ctx: r.bytes(2)?.to_vec(),
+            ph: r.uint(3)?,
+        };
+        r.finish()?;
+        Ok(out)
+    }
 }
 
 #[cfg(test)]

@@ -1,11 +1,13 @@
 //! Locator record CBOR types (cddl/locator.cddl).
 
-use crate::HybridKemPk;
 use crate::IntroKey;
-use crate::OneTimeKem;
 use crate::Roster;
-use crate::cbor::{Value, decode, encode};
+use crate::cbor::{MapReader, Value, decode, encode};
+use crate::crypto::{HYBRID_SIG_SIZE, ROOT_PK_SIZE};
 use crate::{Error, Result};
+
+/// locator.cddl `bearer-profile-id`: `uint .le 15`.
+pub const MAX_BEARER_PROFILE: u64 = 15;
 
 /// One of the account's two homes. (locator draft, "Homes, exactly
 /// two"; locator.cddl `home-entry`)
@@ -39,29 +41,25 @@ impl HomeEntry {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let id = as_bytes(get(m, 2)?)?;
-        if id.len() != 32 {
-            return Err(Error::new("home id size"));
+        let mut r = MapReader::new(v, "home-entry")?;
+        let out = HomeEntry {
+            url: r.text(1)?.to_string(),
+            home_id: r.fixed(2)?,
+            bearer_profile: r.uint(3)?,
+            turn_url: r.text(4)?.to_string(),
+            intro_mailbox_token: r.fixed(5)?,
+        };
+        r.finish()?;
+        if out.bearer_profile > MAX_BEARER_PROFILE {
+            return Err(Error::new("home-entry: bearer-profile-id is at most 15"));
         }
-        let mut home_id = [0u8; 32];
-        home_id.copy_from_slice(id);
-        let tok = as_bytes(get(m, 5)?)?;
-        if tok.len() != 32 {
-            return Err(Error::new("intro mailbox token size"));
-        }
-        let mut intro_mailbox_token = [0u8; 32];
-        intro_mailbox_token.copy_from_slice(tok);
-        Ok(HomeEntry {
-            url: as_text(get(m, 1)?)?.to_string(),
-            home_id,
-            bearer_profile: as_uint(get(m, 3)?)?,
-            turn_url: as_text(get(m, 4)?)?.to_string(),
-            intro_mailbox_token,
-        })
+        Ok(out)
     }
 }
 
+/// locator.cddl `kt-proof`. Field 5 is `[1* bytes]`: at least one
+/// witness signature. A record not yet logged carries
+/// [`KtProof::placeholder`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KtProof {
     pub tree_size: u64,
@@ -93,23 +91,45 @@ impl KtProof {
         ])
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let arr = as_array(get(m, 5)?)?;
-        let mut sigs = Vec::new();
-        for x in arr {
-            sigs.push(as_bytes(x)?.to_vec());
+        let mut r = MapReader::new(v, "kt-proof")?;
+        let out = KtProof {
+            tree_size: r.uint(1)?,
+            inclusion: r.bytes(2)?.to_vec(),
+            consistency: r.bytes(3)?.to_vec(),
+            vrf_output: r.bytes(4)?.to_vec(),
+            witness_sigs: r
+                .array(5)?
+                .iter()
+                .map(|x| crate::cbor::as_bytes(x).map(<[u8]>::to_vec))
+                .collect::<Result<Vec<_>>>()?,
+            vrf_proof: r.bytes(6)?.to_vec(),
+        };
+        r.finish()?;
+        if out.witness_sigs.is_empty() {
+            return Err(Error::new("kt-proof: at least one witness signature"));
         }
-        Ok(KtProof {
-            tree_size: as_uint(get(m, 1)?)?,
-            inclusion: as_bytes(get(m, 2)?)?.to_vec(),
-            consistency: as_bytes(get(m, 3)?)?.to_vec(),
-            vrf_output: as_bytes(get(m, 4)?)?.to_vec(),
-            witness_sigs: sigs,
-            vrf_proof: as_bytes(get(m, 6)?)?.to_vec(),
-        })
+        Ok(out)
+    }
+
+    /// The proof a record carries before the log has proved it: the
+    /// relay draft calls it "the KT proof placeholder" without fixing
+    /// its form. This crate pins it as tree size 0, empty byte strings,
+    /// and a single empty witness entry, which satisfies `[1* bytes]`;
+    /// the form is recorded for -01. The log replaces it.
+    pub fn placeholder() -> Self {
+        KtProof {
+            tree_size: 0,
+            inclusion: Vec::new(),
+            consistency: Vec::new(),
+            vrf_output: Vec::new(),
+            witness_sigs: vec![Vec::new()],
+            vrf_proof: Vec::new(),
+        }
     }
 }
 
+/// locator.cddl `locator-record`. Field 11 is locator.cddl
+/// `locator-signer` (`signer`, `signer_device`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocatorRecord {
     pub account_id: [u8; 48],
@@ -248,75 +268,50 @@ impl LocatorRecord {
         Value::Map(fields)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let dev_arr = as_array(get(m, 3)?)?;
-        let mut devices = Vec::new();
-        for d in dev_arr {
-            let b = as_bytes(d)?;
-            if b.len() != 16 {
-                return Err(Error::new("device id size"));
-            }
-            let mut a = [0u8; 16];
-            a.copy_from_slice(b);
-            devices.push(a);
+        let mut r = MapReader::new(v, "locator-record")?;
+        let account_id = r.fixed(1)?;
+        let version = r.uint(2)?;
+        let devices = r
+            .array(3)?
+            .iter()
+            .map(|d| crate::cbor::fixed_bytes::<16>(d, "locator-record device"))
+            .collect::<Result<Vec<_>>>()?;
+        let homes = r
+            .array(4)?
+            .iter()
+            .map(HomeEntry::from_value)
+            .collect::<Result<Vec<_>>>()?;
+        let intro_key = IntroKey::from_value(r.req(5)?)?;
+        let contact_token = r.fixed(6)?;
+        let issued_at = r.uint(7)?;
+        let root_sig = r.sized(8, HYBRID_SIG_SIZE)?;
+        let kt_proof = KtProof::from_value(r.req(9)?)?;
+        let roster = Roster::from_value(r.req(10)?)?;
+        let (signer, signer_device) = decode_signer(r.req(11)?)?;
+        let effective_time = r.opt_uint(12)?;
+        let root_pk = r.sized(13, ROOT_PK_SIZE)?;
+        let token_salt = r.fixed(14)?;
+        r.finish()?;
+        if devices.is_empty() {
+            return Err(Error::new("locator-record: at least one device"));
         }
-        let home_arr = as_array(get(m, 4)?)?;
-        let mut homes = Vec::new();
-        for h in home_arr {
-            homes.push(HomeEntry::from_value(h)?);
+        if homes.is_empty() {
+            return Err(Error::new("locator-record: at least one home"));
         }
-        let acct = as_bytes(get(m, 1)?)?;
-        if acct.len() != 48 {
-            return Err(Error::new("account id size"));
-        }
-        let mut account_id = [0u8; 48];
-        account_id.copy_from_slice(acct);
-        let ct = as_bytes(get(m, 6)?)?;
-        if ct.len() != 32 {
-            return Err(Error::new("contact token size"));
-        }
-        let mut contact_token = [0u8; 32];
-        contact_token.copy_from_slice(ct);
-        let signer_map = as_map(get(m, 11)?)?;
-        let signer = as_uint(get(signer_map, 1)?)?;
-        let root_pk = as_bytes(get(m, 13)?)?.to_vec();
-        if root_pk.len() != 4217 {
-            return Err(Error::new("root pk size"));
-        }
-        let salt_b = as_bytes(get(m, 14)?)?;
-        if salt_b.len() != 16 {
-            return Err(Error::new("token salt size"));
-        }
-        let mut token_salt = [0u8; 16];
-        token_salt.copy_from_slice(salt_b);
         Ok(LocatorRecord {
             account_id,
-            version: as_uint(get(m, 2)?)?,
+            version,
             devices,
             homes,
-            intro_key: IntroKey::from_value(get(m, 5)?)?,
+            intro_key,
             contact_token,
-            issued_at: as_uint(get(m, 7)?)?,
-            root_sig: as_bytes(get(m, 8)?)?.to_vec(),
-            kt_proof: KtProof::from_value(get(m, 9)?)?,
-            roster: Roster::from_value(get(m, 10)?)?,
+            issued_at,
+            root_sig,
+            kt_proof,
+            roster,
             signer,
-            signer_device: {
-                let s = as_map(get(m, 11)?)?;
-                match s.iter().find(|(k, _)| *k == Value::Uint(2)) {
-                    Some((_, v)) => {
-                        let b = as_bytes(v)?;
-                        if b.len() != 16 {
-                            return Err(Error::new("signer device id size"));
-                        }
-                        let mut d = [0u8; 16];
-                        d.copy_from_slice(b);
-                        Some(d)
-                    }
-                    None => None,
-                }
-            },
-            effective_time: get(m, 12).ok().and_then(|v| as_uint(v).ok()),
+            signer_device,
+            effective_time,
             root_pk,
             token_salt,
         })
@@ -444,52 +439,70 @@ pub fn locator_commitment(record: &LocatorRecord) -> Result<[u8; 32]> {
     Ok(c)
 }
 
-// helpers
-fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
-    m.iter()
-        .find(|(kk, _)| *kk == Value::Uint(k))
-        .map(|(_, vv)| vv)
-        .ok_or_else(|| Error::new(format!("missing field {}", k)))
-}
-
-fn as_map(v: &Value) -> Result<&[(Value, Value)]> {
-    match v {
-        Value::Map(m) => Ok(m),
-        _ => Err(Error::new("expected map")),
+/// Decodes locator.cddl `locator-signer`: `{1: 0}` for the root,
+/// `{1: 1, 2: device-id}` for a device.
+fn decode_signer(v: &Value) -> Result<(u64, Option<[u8; 16]>)> {
+    let mut r = MapReader::new(v, "locator-signer")?;
+    let signer = r.choice(1, crate::identity::roster_signer::ALL)?;
+    let device = r.opt_fixed(2)?;
+    r.finish()?;
+    match (signer, device) {
+        (0, None) | (1, Some(_)) => Ok((signer, device)),
+        _ => Err(Error::new(
+            "locator-signer: field 2 is present exactly when field 1 is 1",
+        )),
     }
 }
 
-fn as_array(v: &Value) -> Result<&[Value]> {
-    match v {
-        Value::Array(a) => Ok(a),
-        _ => Err(Error::new("expected array")),
+/// locator.cddl `locator-resolve-request`: `{1: contact token}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatorResolveRequest {
+    pub contact_token: [u8; 32],
+}
+
+impl LocatorResolveRequest {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![(
+            Value::Uint(1),
+            Value::Bytes(self.contact_token.to_vec()),
+        )])
+    }
+
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "locator-resolve-request")?;
+        let out = LocatorResolveRequest {
+            contact_token: r.fixed(1)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
-fn as_uint(v: &Value) -> Result<u64> {
-    match v {
-        Value::Uint(n) => Ok(*n),
-        _ => Err(Error::new("expected uint")),
-    }
+/// locator.cddl `locator-publish-request`: `{1: signed record}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocatorPublishRequest {
+    pub record: LocatorRecord,
 }
 
-fn as_bytes(v: &Value) -> Result<&[u8]> {
-    match v {
-        Value::Bytes(b) => Ok(b),
-        _ => Err(Error::new("expected bytes")),
+impl LocatorPublishRequest {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![(Value::Uint(1), self.record.to_value())])
     }
-}
 
-fn as_text(v: &Value) -> Result<&str> {
-    match v {
-        Value::Text(t) => Ok(t),
-        _ => Err(Error::new("expected text")),
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let mut r = MapReader::new(v, "locator-publish-request")?;
+        let out = LocatorPublishRequest {
+            record: LocatorRecord::from_value(r.req(1)?)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{HybridKemPk, OneTimeKem};
 
     fn sample_record() -> LocatorRecord {
         LocatorRecord {
@@ -519,7 +532,7 @@ mod tests {
             },
             contact_token: [0x55; 32],
             issued_at: 1700000000,
-            root_sig: vec![0x66; 100],
+            root_sig: vec![0x66; HYBRID_SIG_SIZE],
             kt_proof: KtProof {
                 tree_size: 42,
                 inclusion: vec![0x77; 16],
@@ -531,10 +544,22 @@ mod tests {
             roster: Roster {
                 account_id: [0x11; 48],
                 version: 7,
-                devices: Vec::new(),
-                root_sig: vec![0xcc; 100],
+                devices: vec![crate::DeviceEntry {
+                    device_id: [0x22; 16],
+                    sig_pk: vec![0x33; crate::crypto::DEVICE_SIG_PK_SIZE],
+                    kem_pk: HybridKemPk {
+                        pk_x: [0x44; 56],
+                        pk_ml: vec![0x44; 1568],
+                    },
+                    lease_start: 0,
+                    lease_end: 0,
+                    role: 1,
+                    status: 1,
+                }],
+                root_sig: vec![0xcc; HYBRID_SIG_SIZE],
                 signer: 0,
                 signer_device: None,
+                custody: None,
             },
             signer: 0,
             signer_device: None,
@@ -574,6 +599,7 @@ mod tests {
             root_sig: Vec::new(),
             signer: 0,
             signer_device: None,
+            custody: None,
         };
         roster.root_sig = crate::crypto::root_sign(&root_sk, &roster.encode().unwrap());
         let mut record = sample_record();

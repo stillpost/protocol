@@ -341,6 +341,144 @@ fn decode_array_or_map(
 // Typed accessors
 // ---------------------------------------------------------------------------
 
+/// Reads a CDDL map strictly (RFC 8610: a map without `* any` is
+/// closed). Each accessor consumes its key; [`MapReader::finish`]
+/// rejects any key the decoder did not read, so two implementations
+/// agree on what is valid. PAMP maps use only unsigned integer keys.
+pub struct MapReader<'a> {
+    pairs: &'a [(Value, Value)],
+    used: Vec<bool>,
+    what: &'static str,
+}
+
+impl<'a> MapReader<'a> {
+    pub fn new(v: &'a Value, what: &'static str) -> Result<Self> {
+        match v {
+            Value::Map(pairs) => Ok(MapReader {
+                pairs,
+                used: vec![false; pairs.len()],
+                what,
+            }),
+            _ => err!("{what}: expected a map"),
+        }
+    }
+
+    /// The value at `key`, if present; marks it read.
+    pub fn opt(&mut self, key: u64) -> Option<&'a Value> {
+        let pairs = self.pairs;
+        for (i, (k, v)) in pairs.iter().enumerate() {
+            if *k == Value::Uint(key) {
+                self.used[i] = true;
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    /// The value at `key`; an error when absent.
+    pub fn req(&mut self, key: u64) -> Result<&'a Value> {
+        let what = self.what;
+        self.opt(key)
+            .ok_or_else(|| Error::new(format!("{what}: missing field {key}")))
+    }
+
+    pub fn uint(&mut self, key: u64) -> Result<u64> {
+        as_uint(self.req(key)?)
+    }
+
+    pub fn opt_uint(&mut self, key: u64) -> Result<Option<u64>> {
+        self.opt(key).map(as_uint).transpose()
+    }
+
+    pub fn bytes(&mut self, key: u64) -> Result<&'a [u8]> {
+        as_bytes(self.req(key)?)
+    }
+
+    pub fn opt_bytes(&mut self, key: u64) -> Result<Option<&'a [u8]>> {
+        self.opt(key).map(as_bytes).transpose()
+    }
+
+    /// A byte string of exactly `N` bytes (CDDL `bytes .size N`).
+    pub fn fixed<const N: usize>(&mut self, key: u64) -> Result<[u8; N]> {
+        let what = self.what;
+        fixed_bytes(self.req(key)?, what)
+    }
+
+    pub fn opt_fixed<const N: usize>(&mut self, key: u64) -> Result<Option<[u8; N]>> {
+        let what = self.what;
+        self.opt(key).map(|v| fixed_bytes(v, what)).transpose()
+    }
+
+    /// A byte string of exactly `n` bytes, returned as a vector.
+    pub fn sized(&mut self, key: u64, n: usize) -> Result<Vec<u8>> {
+        let what = self.what;
+        let b = self.bytes(key)?;
+        if b.len() != n {
+            return err!("{what}: field {key} must be {n} bytes, got {}", b.len());
+        }
+        Ok(b.to_vec())
+    }
+
+    pub fn bool(&mut self, key: u64) -> Result<bool> {
+        as_bool(self.req(key)?)
+    }
+
+    pub fn opt_bool(&mut self, key: u64) -> Result<Option<bool>> {
+        self.opt(key).map(as_bool).transpose()
+    }
+
+    pub fn text(&mut self, key: u64) -> Result<&'a str> {
+        as_text(self.req(key)?)
+    }
+
+    pub fn opt_text(&mut self, key: u64) -> Result<Option<&'a str>> {
+        self.opt(key).map(as_text).transpose()
+    }
+
+    pub fn array(&mut self, key: u64) -> Result<&'a [Value]> {
+        as_array(self.req(key)?)
+    }
+
+    /// A value constrained to a CDDL choice (`&( ... )`).
+    pub fn choice(&mut self, key: u64, allowed: &[u64]) -> Result<u64> {
+        let what = self.what;
+        choice(self.uint(key)?, allowed, what)
+    }
+
+    /// Fails if any key was not read by the decoder.
+    pub fn finish(self) -> Result<()> {
+        for (i, (k, _)) in self.pairs.iter().enumerate() {
+            if !self.used[i] {
+                return err!("{}: unexpected field {:?}", self.what, k);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A byte string of exactly `N` bytes.
+pub fn fixed_bytes<const N: usize>(v: &Value, what: &str) -> Result<[u8; N]> {
+    let b = as_bytes(v)?;
+    b.try_into()
+        .map_err(|_| Error::new(format!("{what}: expected {N} bytes, got {}", b.len())))
+}
+
+/// Checks a value against a CDDL choice.
+pub fn choice(n: u64, allowed: &[u64], what: &str) -> Result<u64> {
+    if allowed.contains(&n) {
+        Ok(n)
+    } else {
+        err!("{what}: {n} is not one of {allowed:?}")
+    }
+}
+
+pub fn as_bool(v: &Value) -> Result<bool> {
+    match v {
+        Value::Bool(b) => Ok(*b),
+        _ => err!("cbor: expected bool, got {:?}", v_kind(v)),
+    }
+}
+
 pub fn as_uint(v: &Value) -> Result<u64> {
     match v {
         Value::Uint(n) => Ok(*n),

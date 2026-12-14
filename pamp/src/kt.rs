@@ -24,7 +24,7 @@ use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
 use sha2::{Digest, Sha512};
 
-/// One leaf of the log: the `kt-log-entry` map of the locator CDDL.
+/// One leaf of the log: locator.cddl `kt-log-entry`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KtEntry {
     pub label: [u8; 32],
@@ -44,18 +44,15 @@ impl KtEntry {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = match v {
-            Value::Map(m) => m,
-            _ => return Err(Error::new("kt: expected a map")),
+        let mut r = crate::cbor::MapReader::new(v, "kt-log-entry")?;
+        let out = KtEntry {
+            label: r.fixed(1)?,
+            version: r.uint(2)?,
+            commitment: r.fixed(3)?,
+            timestamp: r.uint(4)?,
         };
-        let label = get_bytes(m, 1)?;
-        let commitment = get_bytes(m, 3)?;
-        Ok(KtEntry {
-            label,
-            version: get_uint(m, 2)?,
-            commitment,
-            timestamp: get_uint(m, 4)?,
-        })
+        r.finish()?;
+        Ok(out)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -98,15 +95,16 @@ impl KtHead {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = match v {
-            Value::Map(m) => m,
-            _ => return Err(Error::new("kt: expected a map")),
+        let mut r = crate::cbor::MapReader::new(v, "kt head")?;
+        if r.text(1)? != "pamp/kt/head/1" {
+            return Err(Error::new("kt head: field 1 must be \"pamp/kt/head/1\""));
+        }
+        let out = KtHead {
+            size: r.uint(2)?,
+            root: r.fixed(3)?,
         };
-        let root = get_bytes(m, 3)?;
-        Ok(KtHead {
-            size: get_uint(m, 2)?,
-            root,
-        })
+        r.finish()?;
+        Ok(out)
     }
 
     pub fn encode(&self) -> Result<Vec<u8>> {
@@ -459,11 +457,13 @@ impl SignedHead {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(SignedHead {
-            head: KtHead::from_value(field(m, 1)?)?,
-            sig: as_bytes(field(m, 2)?)?.to_vec(),
-        })
+        let mut r = crate::cbor::MapReader::new(v, "signed head")?;
+        let out = SignedHead {
+            head: KtHead::from_value(r.req(1)?)?,
+            sig: r.sized(2, crate::crypto::HYBRID_SIG_SIZE)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 
     /// Checks the signature against the log key the client pinned.
@@ -473,7 +473,7 @@ impl SignedHead {
     }
 }
 
-/// `locator-get-request` (locator.cddl), plus the reference's field 3.
+/// locator.cddl `locator-get-request`, plus the reference's field 3.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocatorGetRequest {
     pub label: [u8; 32],
@@ -494,22 +494,14 @@ impl LocatorGetRequest {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        let include_proof = match opt_field(m, 2) {
-            Some(Value::Bool(b)) => *b,
-            None => true,
-            _ => return Err(Error::new("kt: field 2 must be a bool")),
+        let mut r = crate::cbor::MapReader::new(v, "locator-get-request")?;
+        let out = LocatorGetRequest {
+            label: r.fixed(1)?,
+            include_proof: r.opt_bool(2)?.unwrap_or(true),
+            known_size: r.opt_uint(3)?,
         };
-        let known_size = match opt_field(m, 3) {
-            Some(Value::Uint(n)) => Some(*n),
-            None => None,
-            _ => return Err(Error::new("kt: field 3 must be a uint")),
-        };
-        Ok(LocatorGetRequest {
-            label: get_bytes(m, 1)?,
-            include_proof,
-            known_size,
-        })
+        r.finish()?;
+        Ok(out)
     }
 }
 
@@ -538,15 +530,14 @@ impl LocatorGetResponse {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(LocatorGetResponse {
-            record: crate::LocatorRecord::from_value(field(m, 1)?)?,
-            head: SignedHead::from_value(field(m, 2)?)?,
-            staged: match opt_field(m, 3) {
-                Some(r) => Some(crate::LocatorRecord::from_value(r)?),
-                None => None,
-            },
-        })
+        let mut r = crate::cbor::MapReader::new(v, "locator-get response")?;
+        let out = LocatorGetResponse {
+            record: crate::LocatorRecord::from_value(r.req(1)?)?,
+            head: SignedHead::from_value(r.req(2)?)?,
+            staged: r.opt(3).map(crate::LocatorRecord::from_value).transpose()?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
@@ -566,11 +557,13 @@ impl LocatorResolveResponse {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(LocatorResolveResponse {
-            label: get_bytes(m, 1)?,
-            head: SignedHead::from_value(field(m, 2)?)?,
-        })
+        let mut r = crate::cbor::MapReader::new(v, "locator-resolve response")?;
+        let out = LocatorResolveResponse {
+            label: r.fixed(1)?,
+            head: SignedHead::from_value(r.req(2)?)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
@@ -592,11 +585,13 @@ impl LocatorPublishResponse {
     }
 
     pub fn from_value(v: &Value) -> Result<Self> {
-        let m = as_map(v)?;
-        Ok(LocatorPublishResponse {
-            expected_size: get_uint(m, 1)?,
-            merge_at: get_uint(m, 2)?,
-        })
+        let mut r = crate::cbor::MapReader::new(v, "locator-publish response")?;
+        let out = LocatorPublishResponse {
+            expected_size: r.uint(1)?,
+            merge_at: r.uint(2)?,
+        };
+        r.finish()?;
+        Ok(out)
     }
 }
 
