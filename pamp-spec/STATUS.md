@@ -274,6 +274,20 @@ an appendix.
   /data/pamp.db). Known defect, for the push wake-up item:
   `push-subscribe` answers every subscriber with the same all-zero
   wake token, so each subscription replaces the last.
+- Done in stillpost-relay 0.7.0 (2026-12-14, deployed): the defect
+  above is fixed. Each subscription gets a random 32-byte wake token
+  bound to the hash of its device capability; a new deposit sends an
+  empty RFC 8030 push to the devices live on that mailbox; 404/410
+  drops the subscription, and revoking a device capability drops its
+  subscriptions. Endpoints must be https and resolve to public
+  addresses. Gaps for -01, https draft "Push wake-up": (1) the request
+  has no field selecting sealed push, so the mode "chosen per device at
+  subscription time" cannot be chosen; (2) nothing distributes the
+  home's VAPID public key (RFC 8292), which browsers need as
+  `applicationServerKey` and major push services require, so the bearer
+  capabilities or the descriptor should carry it; (3) the draft should
+  say the home MUST NOT send to non-public addresses (SSRF), and what
+  the wake token is for (unsubscribe is not specified).
 - Done 2026-12-14: the CONF-2 combiner artifact
   (`pamp-proofs/cryptoverif/hybrid-combiner`, CryptoVerif 2.13). H2 is
   proved for this instance, both halves: the classical half (ML-KEM
