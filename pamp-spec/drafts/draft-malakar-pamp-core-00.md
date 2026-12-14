@@ -462,8 +462,9 @@ where `salt_r = SHA-512("pamp/rekey/salt/1")`. Both sides use the same
 `K_ck_i` (the chain key in force when the rekey started) and the same
 `r`, so they arrive at the same `K_ck'`. After healing the per-message
 derivation above continues from `K_ck'`. Healing does not change
-`K_root`; the mailbox key of the relay document mixes in the same `r`,
-so mailbox tokens heal with the session.
+`K_root`; the relay document instead replaces the mailbox key with a
+fresh random one in each epoch announcement, sent sealed, so mailbox
+tokens heal with the session.
 
 ## Cadence
 

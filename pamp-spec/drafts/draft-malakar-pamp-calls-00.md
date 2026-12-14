@@ -103,9 +103,13 @@ new epoch, so a member who joins the room never receives the key of a
 call that began before it joined. Self-update commits (the healing of
 the groups document) that fall due while a call runs are deferred to
 the call's next hourly key rotation, so routine healing does not cut
-the call in mid-stream. At that rotation the deferred self-updates are
-committed and the call continues with `call-base` taken from the new
-epoch's exporter, with `n` and the per-sender sequences carried on. A
+the call in mid-stream. The committer of the deferred self-updates
+sends a call-control message whose field 6 names a rotation counter
+`n_s` above any counter it has seen in the call; every sender keeps the
+old base for `call-key(n)` below `n_s` and uses `call-base` from the new
+epoch's exporter for `n_s` and above, so senders switch at the same
+counter whatever their clocks say. `n` and the per-sender sequences
+carry on across the switch. A
 deferral therefore lasts at most one hour, and ROOM-4 holds with that
 added delay however long the call runs.
 

@@ -529,7 +529,12 @@ membership and no plaintext, except by breaking the underlying
 primitives or compromising an endpoint. Public locator data that a home
 serves (account identifiers, devices, published contact tokens) and
 each account's intro mailbox, which is linked to its account by
-design, are excluded: they are public or published by the account. Formally: the pair (dump(H), transcript) is
+design, are excluded: they are public or published by the account. The
+statement assumes that each mailbox has its own device capability and
+that a device fetches its intro mailbox and its session mailboxes over
+paths the transcript does not link (onion or shaping profile); without
+that, correlating fetch addresses and times links session tokens to the
+account, and that correlation is outside the statement. Formally: the pair (dump(H), transcript) is
 indistinguishable from a simulated dump produced by the seizure
 inventory over the same transcript.
 Adversary: A3, A11. Tool: Tamarin with an `Expose(H)` oracle, plus the

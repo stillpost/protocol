@@ -106,22 +106,26 @@ contact-token = SHA-512(
 ~~~
 
 where `account_id` is the 48-byte canonical form and `salt` is 16 random
-bytes chosen by the account. The salt is stored in the sync blob, and
-the salt of the current token is published in field 14 of the locator
-record, so that a sender can check that the
-token belongs to the account it resolves to. The token is public: it
+bytes chosen per token by the account. The salt is stored in the sync
+blob. A sender checks that a token belongs to the account it resolves
+to with the token's salt: the salt of the token published in the
+record is in field 14, and the salt of any other token travels in the
+contact code that carried it, so privately handed-out tokens are
+checkable without being published or linked to each other. The token is public: it
 may be printed, scanned, sent in a message, or posted.
 
-What a person hands to a new contact is a contact code: the token
-followed by a 16-byte intro secret, chosen per token and never
-published. The intro secret lets its holder deposit a first message
-(relay document); the token alone does not.
+What a person hands to a new contact is a contact code: the token, its
+16-byte salt and a 16-byte intro secret, 64 bytes in all. The intro
+secret is chosen per token and never published; it lets its holder
+deposit a first message (relay document), which the token alone does
+not. A code lives as long as its token: revoking or rotating a token
+withdraws its intro capability at every home.
 
 ## What it does not reveal
 
 A contact token does not contain the account identifier. A party that
-holds a token cannot derive the identifier from it without the salt, and
-the salt is not on the wire. A token is not unlinkable from its account
+holds only a token, without its code or the record, cannot derive the
+identifier from it. A token is not unlinkable from its account
 once it is published, however: the log operator's token-to-label index
 ties every published token to its account's label, and field 6 of the
 locator record carries the current token next to the account
@@ -148,7 +152,7 @@ log operator, which stores the token-to-label index built when the
 record was published. The operator learns the token and returns the
 label. The client fetches the record by label and checks that the token equals `SHA-512("pamp/contact-token/1" ||
 account_id || salt)[0:32]` for the record's account identifier and the
-salt in field 14; a token
+token's salt (field 14, or the contact code); a token
 that does not check is a forged index entry, and the client refuses
 loudly. Because the account identifier is the hash of the root public
 key in the record, an operator cannot point a token at another account.

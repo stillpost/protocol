@@ -31,7 +31,8 @@ room-auth-mode = &(
 
 ds-candidate-list = {
   1 => room-id,
-  2 => [1* device-id],       ; DS candidates in priority order
+  2 => [1* bytes .size 32], ; DS candidates in priority order, as the
+                             ; fingerprints of their home keys
   3 => hybrid-sig,           ; owner signature over fields 1 and 2
 }
 

@@ -266,7 +266,8 @@ sequence number, then by candidate order. The property is ROOM-2.
 
 The room owner signs a candidate list at room creation and carries it in
 `room-create` (field 7), where the owner's signature covers it. The list names
-the DS candidates in priority order. A member that detects DS failure
+the DS candidates in priority order by the fingerprints of their home
+keys, so it names services and no member device. A member that detects DS failure
 proposes the next candidate in a commit. Every member MUST accept it if
 the candidate is the next one on the signed list, and rejects it
 otherwise.

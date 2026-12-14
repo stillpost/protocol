@@ -453,7 +453,8 @@ are for private use.
 | 17 | key transparency head | locator document |
 | 18 | sender-epoch key | rooms document |
 | 19 | abuse report | this document |
-| 20-255 | unassigned | |
+| 20 | mailbox epoch announcement | relay document |
+| 21-255 | unassigned | |
 
 # Implementation status
 

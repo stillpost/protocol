@@ -346,24 +346,28 @@ returns success.
 ## Mailbox token
 
 A mailbox token is 32 bytes. A session's mailbox tokens are derived from
-a secret only the two parties hold, the session's root key `K_root` of
-the core document:
+a mailbox key only the two parties hold. Epoch 0 uses a key derived
+from the session's root key `K_root` of the core document; every later
+epoch uses a fresh random key that the recipient chooses and sends to
+its peer in a sealed epoch announcement:
 
 ~~~
 K_mbox(0)     = HKDF-Expand(K_root, "pamp/mailbox/key/1", 32)
-K_mbox(i+1)   = HKDF-Expand(HKDF-Extract(K_mbox(i), r),
-                  "pamp/mailbox/key/1", 32)
-mailbox-token = HKDF-Expand(K_mbox,
+K_mbox(e)     = 32 random bytes, for e > 0, in the announcement
+mailbox-token = HKDF-Expand(K_mbox(epoch),
                   "pamp/mailbox/1" || recipient-id
                   || home-id || uint64(epoch), 32)
 ~~~
 
-`K_mbox` is replaced at every completed rekey, with `r` the rekey
-secret of the core document, so mailbox keys heal as the session does:
-an adversary who read the session state once loses the tokens after
-the next completed rekey. A recipient announces a new epoch after each
-completed rekey, and an epoch's tokens use the `K_mbox` in force when it
-was announced. `recipient-id` names the side that fetches the mailbox:
+A recipient announces a new epoch after each completed rekey, in a
+message sealed under the healed chain, so mailbox keys heal as the
+session does: an adversary who read the session state once does not
+learn the next epoch's key. Because the announcement carries the key
+itself, both sides use the same key for an epoch whatever order
+messages arrive in and however rekeys cross. The recipient keeps
+fetching the previous epoch's mailboxes until the peer's first deposit
+to the new epoch arrives, or for one retention period, so deposits in
+flight are not lost. `recipient-id` names the side that fetches the mailbox:
 its account identifier, or, in a session between two devices of one
 account, its device identifier, so each direction of a session has its
 own tokens; `home-id` is the home's
@@ -393,15 +397,19 @@ intro-cap = SHA-512("pamp/intro-cap/1" || intro-secret)[0:32]
 ~~~
 
 The account registers the hash of each live code's intro capability at
-its homes and removes it when it revokes the code. The intro mailbox is
+its homes with capability-issue (deposit scope, the intro mailbox token,
+issued under a device capability), and deletes it with
+capability-revoke when it revokes or rotates the token. The intro mailbox is
 linked to the account by design: a home learns that someone holding a
 contact code wrote to the account, and not who.
 
 **The first message and the reply path.** The first message carries,
-sealed, the sender's epoch announcement for its own mailboxes. An epoch
-announcement, here and whenever a side rotates, is a map of the new
-epoch and, for each of the announcer's homes, a fresh delivery
-capability for the announcer's mailbox at that home; the session-init
+sealed, the sender's epoch announcement for its own mailboxes (field 7
+of `session-init`). An epoch announcement, here and whenever a side
+rotates, is the `epoch-announcement` map of the session CDDL module:
+the new epoch, its mailbox key and, for each of the announcer's homes,
+a fresh delivery capability for the announcer's mailbox at that home.
+Later announcements travel as content type 20 (content document); the session-init
 map of the core document names the sender's account, from which the
 recipient fetches the sender's locator and homes.
 
@@ -422,7 +430,9 @@ treated as revoked.
 
 An account registers with two homes. Setup may start with one; the client
 nags until the second exists. A sender deposits to both, and a recipient
-pulls from both. A home failure costs latency, not messages.
+pulls from both. A home failure costs latency, not messages. A device uses a separate
+device capability for each mailbox it fetches, so that one capability
+does not tie its intro mailbox to its session mailboxes.
 
 A home is disposable. Seizing one yields what the seizure inventory
 below lists; it holds no account, no contact list and no user key. A home SHOULD support address migration: the move is a

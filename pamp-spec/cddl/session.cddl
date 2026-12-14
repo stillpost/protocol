@@ -6,8 +6,15 @@ session-init = {
   2 => device-id,            ; sender device
   3 => hybrid-kem-ct,        ; encapsulation to the intro key
   4 => hybrid-kem-pk,        ; sender ratchet KEM public key
-  5 => bytes .size 32,       ; PSK commitment (32 bytes; empty if none)
+  ? 5 => bytes .size 32,     ; PSK commitment, absent without pairing
   6 => uint,                 ; profile id
+  ? 7 => epoch-announcement, ; sender's own mailboxes (sealed)
+}
+
+epoch-announcement = {
+  1 => uint,                 ; epoch
+  2 => bytes .size 32,       ; mailbox key for this epoch
+  3 => [* [bytes .size 32, bytes .size 32]], ; [home-id, capability]
 }
 
 rekey = {

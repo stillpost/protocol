@@ -29,6 +29,7 @@ content-type = &(
   kt-head: 17,
   sender-epoch-key: 18,
   abuse-report: 19,
+  epoch-announcement: 20,    ; session CDDL module
 )
 
 text-payload = {
@@ -96,6 +97,8 @@ call-control = {
   3 => [* bytes],            ; ICE candidates
   ? 4 => uint,               ; media scheme: 0 native frames, 1 SFrame
   ? 5 => uint,               ; offer only: chain counter of the 1:1 call key
+  ? 6 => uint,               ; rebase: rotation counter at which a room
+                             ; call switches to the new epoch's base
 }
 
 ; native call media (calls document)

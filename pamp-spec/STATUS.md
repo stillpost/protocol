@@ -131,6 +131,14 @@ an appendix.
   DS takeover in tree-commit field 8 and the candidate list in
   room-create field 7; envelopes opened at fetch; home-custody endpoint;
   rekey field 2 optional; sync ack log keyed by device id with epoch.
+- Quick check after the third pass (2026-12-14), code still to follow:
+  contact codes are 64 bytes (token, salt, intro secret); epoch
+  announcements carry a random mailbox key (session-init field 7,
+  content type 20); intro capabilities registered with capability-issue;
+  call-control field 6 (rebase counter); DS candidates by home key
+  fingerprint; one device capability per mailbox.
+- Open for -01: crossing rekeys in the core chain (two encapsulations in
+  flight at once) need a defined mix order.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
