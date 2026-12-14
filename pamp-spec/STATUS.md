@@ -167,6 +167,23 @@ an appendix.
   and what the receiving room learns; forward limits are client-side
   only, because no home sees a forward; relation to the parent-
   reference open item in rooms.
+- Done in pamp 1.0.0-draft00 (2026-12-14, commits 678d866 and
+  22ff584): session types aligned with session.cddl (optional psk
+  commit, optional rekey ct, round ordering); SPEC_REVISION; session
+  mailbox tokens (epoch-0 key from K_root, random per-epoch keys
+  carried in epoch announcements; recipient-id, zero home-id);
+  deposit-ack {seq, sig, time-bucket}; ack-input field 6 mailbox
+  commitment; contact codes (64 bytes), contact token with salt
+  check, intro-cap; locator fields 13 (root-pk) and 14 (salt),
+  home-entry fields 4/5, kt-proof field 6. Remaining for -00: client
+  transport wiring, per-device acks and sync log, relay endpoints
+  (intro mailbox, capability-issue, home-custody, prekey-count
+  not_found), bearer bindings, rooms and calls, the epoch tree.
+- -01 consideration found by the code: the mailbox-token HKDF-Expand
+  uses a 32-byte K_mbox, below RFC 5869's PRK sizing note for SHA-512.
+  Implemented as the single-block expand (HMAC accepts any key
+  length); the draft could state HMAC-SHA-512 directly or size K_mbox
+  at 64.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
