@@ -340,6 +340,34 @@ an appendix.
   refuse non-public next-hop addresses (SSRF), as for push; (8) rate
   limiting keys on the proxy's client address when behind one. Still
   missing: the client side of onion deposits, and hop lists.
+- Done in stillpost-client 0.15.0 and pamp 1.0.6-draft00 (2026-12-14):
+  rooms end to end, which -00 leaves without a wire flow. Pins for
+  -01 (rooms and groups drafts), as the client's `room` module states
+  them: (1) the DS is an ordinary PAMP home, so rooms need no new relay
+  operation; (2) per member per epoch, `token`, `read-cap` and
+  `deposit-cap` are `HKDF-Expand(K_exporter, label || home-id ||
+  uint64be(leaf), 32)` under `pamp/room/mbox/1`, `pamp/room/read/1`,
+  `pamp/room/deposit/1`, and the first member to reach an epoch creates
+  every leaf's mailbox; (3) one commit log per epoch (`ctx = home-id ||
+  "log"`), ordered by the home's sequence, lowest valid commit wins,
+  never acked, so two commits in one log are concurrency, not the
+  draft's "equivocation" (which needs two logs); (4) the room message
+  `{1: epoch, 2: nonce, 3: AES-256-GCM ciphertext of {1: sender, 2:
+  content}, 4: HMAC-SHA-512/32 tag}` with the sender inside the
+  ciphertext; (5) the commit-log item `{1: tree-commit, 2: path public
+  keys}`, since -00's commit map carries no public keys; (6) the room
+  welcome, content type 21, new: room id, leaf, leaf secret, the
+  pre-commit tree, the creation commit, members, DS URL and key, roster
+  version; the creator picks initial leaf secrets, so the first
+  self-update heals that. Not yet: bounded mode, the signed profile,
+  member add and remove, DS takeover.
+- Done in stillpost-client 0.16.0 (2026-12-14): an account holds any
+  number of user-added homes, none by default (the SPT relay flow:
+  address, fingerprint, trust); the TUI detects an existing
+  registration (the account's record in that home's log naming it) and
+  offers register, trust only or cancel. For -01: the drafts should say
+  a client never assumes a home, and name "registered at a home" as
+  exactly that log check.
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
