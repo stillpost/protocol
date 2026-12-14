@@ -169,6 +169,77 @@ impl LocatorRecord {
         Value::Map(fields)
     }
 
+    /// The bytes field 8 signs: the deterministic encoding of the map
+    /// holding fields 1 through 7, 10, 11, 13, 14 and, when present, 12
+    /// (locator draft, "Signing"). Field 8 (the signature) and field 9
+    /// (the KT proof, added by the log operator) are not covered, so
+    /// the log can fill in the proof without breaking the signature.
+    pub fn signed_bytes(&self) -> Result<Vec<u8>> {
+        let mut value = self.to_value();
+        if let Value::Map(m) = &mut value {
+            m.retain(|(k, _)| *k != Value::Uint(8) && *k != Value::Uint(9));
+        }
+        encode(&value)
+    }
+
+    /// Verifies the record under the signer rules (locator draft,
+    /// "Signing" and "Device list"): field 1 is the account identifier
+    /// of field 13; the roster carries a valid root signature, names
+    /// this account, and lists every device of field 3 as active; and
+    /// field 8 verifies under the root key (signer 0) or under the
+    /// signing key of an active roster device whose lease covers `now`
+    /// (signer 1). A record that fails any step is rejected before any
+    /// field is used.
+    pub fn verify_signature(&self, now: u64) -> Result<()> {
+        use crate::crypto::{DeviceSigPublicKey, RootPublicKey, device_verify, root_verify};
+        if !self.check_account_id()? {
+            return Err(Error::new(
+                "locator: account id does not match the root key",
+            ));
+        }
+        let root = RootPublicKey::from_bytes(&self.root_pk)?;
+        if self.roster.account_id != self.account_id {
+            return Err(Error::new("locator: the roster names another account"));
+        }
+        if self.roster.signer != 0 {
+            return Err(Error::new("locator: the roster must be root-signed"));
+        }
+        let mut unsigned_roster = self.roster.clone();
+        unsigned_roster.root_sig.clear();
+        root_verify(&root, &unsigned_roster.encode()?, &self.roster.root_sig)
+            .map_err(|_| Error::new("locator: the roster signature does not verify"))?;
+        for d in &self.devices {
+            let listed = self
+                .roster
+                .devices
+                .iter()
+                .any(|e| e.device_id == *d && e.status == 1);
+            if !listed {
+                return Err(Error::new("locator: a device is not active in the roster"));
+            }
+        }
+        let msg = self.signed_bytes()?;
+        match (self.signer, self.signer_device) {
+            (0, None) => root_verify(&root, &msg, &self.root_sig)
+                .map_err(|_| Error::new("locator: the root signature does not verify")),
+            (1, Some(dev)) => {
+                let entry = self
+                    .roster
+                    .devices
+                    .iter()
+                    .find(|e| e.device_id == dev && e.status == 1)
+                    .ok_or_else(|| Error::new("locator: the signing device is not active"))?;
+                if now < entry.lease_start || (entry.lease_end != 0 && now > entry.lease_end) {
+                    return Err(Error::new("locator: the signing device's lease has lapsed"));
+                }
+                let pk = DeviceSigPublicKey::from_bytes(&entry.sig_pk)?;
+                device_verify(&pk, &msg, &self.root_sig)
+                    .map_err(|_| Error::new("locator: the device signature does not verify"))
+            }
+            _ => Err(Error::new("locator: malformed signer field")),
+        }
+    }
+
     fn signer_value(&self) -> Value {
         let mut fields = vec![(Value::Uint(1), Value::Uint(self.signer))];
         if let Some(d) = self.signer_device {
@@ -470,6 +541,121 @@ mod tests {
             root_pk: vec![0xdd; 4217],
             token_salt: [0xee; 16],
         }
+    }
+
+    /// A real record: a fresh root key, a root-signed roster with one
+    /// active device, the record signed under the field-8 rules.
+    fn signed_record(
+        device_signed: bool,
+    ) -> (
+        LocatorRecord,
+        crate::crypto::RootSecretKey,
+        crate::crypto::DeviceSigSecretKey,
+    ) {
+        let (root_sk, root_pk) = crate::crypto::root_keygen().unwrap();
+        let (dev_sk, dev_pk) = crate::crypto::device_sig_keygen().unwrap();
+        let account_id = crate::crypto::account_id(&root_pk).unwrap();
+        let device_id = [0x22; 16];
+        let mut roster = Roster {
+            account_id,
+            version: 1,
+            devices: vec![crate::DeviceEntry {
+                device_id,
+                sig_pk: dev_pk.to_bytes(),
+                kem_pk: HybridKemPk {
+                    pk_x: [0x44; 56],
+                    pk_ml: vec![0x44; 1568],
+                },
+                lease_start: 0,
+                lease_end: 0,
+                role: 1,
+                status: 1,
+            }],
+            root_sig: Vec::new(),
+            signer: 0,
+            signer_device: None,
+        };
+        roster.root_sig = crate::crypto::root_sign(&root_sk, &roster.encode().unwrap());
+        let mut record = sample_record();
+        record.account_id = account_id;
+        record.devices = vec![device_id];
+        record.roster = roster;
+        record.root_pk = root_pk.to_bytes();
+        if device_signed {
+            record.signer = 1;
+            record.signer_device = Some(device_id);
+            record.root_sig = crate::crypto::device_sign(&dev_sk, &record.signed_bytes().unwrap());
+        } else {
+            record.root_sig = crate::crypto::root_sign(&root_sk, &record.signed_bytes().unwrap());
+        }
+        (record, root_sk, dev_sk)
+    }
+
+    #[test]
+    fn signatures_cover_the_draft_fields_and_not_the_proof() {
+        for device_signed in [false, true] {
+            let (record, _, _) = signed_record(device_signed);
+            record.verify_signature(1_700_000_000).unwrap();
+            // Field 9 is outside the signature: the log fills it in.
+            let mut proved = record.clone();
+            proved.kt_proof.tree_size = 99;
+            proved.kt_proof.inclusion = vec![1, 2, 3];
+            proved.verify_signature(1_700_000_000).unwrap();
+            // Every signed field is inside it.
+            let mut bumped = record.clone();
+            bumped.version += 1;
+            assert!(bumped.verify_signature(1_700_000_000).is_err());
+            let mut staged = record.clone();
+            staged.effective_time = Some(1_800_000_000);
+            assert!(staged.verify_signature(1_700_000_000).is_err());
+            let mut moved = record.clone();
+            moved.homes[0].url = "https://elsewhere.example".into();
+            assert!(moved.verify_signature(1_700_000_000).is_err());
+        }
+        // A device outside the roster cannot sign.
+        let (mut record, _, _) = signed_record(true);
+        record.roster.devices[0].status = 3;
+        assert!(record.verify_signature(1_700_000_000).is_err());
+    }
+
+    #[test]
+    fn a_logged_record_verifies_and_a_forked_log_does_not() {
+        use crate::kt::*;
+        let (mut record, _, _) = signed_record(false);
+        let mut log = KtLog::new();
+        log.append([0x01; 32]);
+        let old = log.head();
+        let entry = locator_entry(&record).unwrap();
+        let index = log.len();
+        log.append(entry.leaf_hash());
+        log.append([0x02; 32]);
+        let head = log.head();
+        record.kt_proof = KtProof {
+            tree_size: head.size,
+            inclusion: encode_inclusion(index, &log.inclusion_path(index, head.size).unwrap()),
+            consistency: encode_consistency(
+                old.size,
+                &log.consistency_path(old.size, head.size).unwrap(),
+            ),
+            vrf_output: entry.label.to_vec(),
+            witness_sigs: vec![vec![0u8; 4]],
+            vrf_proof: Vec::new(),
+        };
+        verify_locator_proof(&record, &head, Some((old.size, old.root))).unwrap();
+        // The signature still verifies with the proof in place.
+        record.verify_signature(1_700_000_000).unwrap();
+        // A record the log never committed does not verify.
+        let mut other = record.clone();
+        other.issued_at += 60;
+        assert!(verify_locator_proof(&other, &head, None).is_err());
+        // A head that forks from the remembered one does not verify.
+        assert!(verify_locator_proof(&record, &head, Some((old.size, [9u8; 32]))).is_err());
+        // A head older than the remembered one does not verify.
+        assert!(verify_locator_proof(&record, &head, Some((head.size + 1, head.root))).is_err());
+        // Another account's label does not verify.
+        let mut relabelled = record.clone();
+        relabelled.kt_proof.vrf_output = vec![0u8; 32];
+        assert!(verify_locator_proof(&relabelled, &head, None).is_err());
     }
 
     #[test]

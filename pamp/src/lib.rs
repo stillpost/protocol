@@ -29,7 +29,12 @@ pub use fragment::{
     BLE_FRAME, Fragment, fragment_ble, fragment_lora, reassemble_ble, reassemble_lora,
 };
 pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, SuccessionStatement};
-pub use kt::{KtEntry, KtHead, KtLog, kt_label, verify_consistency, verify_inclusion};
+pub use kt::{
+    KtEntry, KtHead, KtLog, LocatorGetRequest, LocatorGetResponse, LocatorPublishResponse,
+    LocatorResolveResponse, SignedHead, decode_consistency, decode_inclusion, encode_consistency,
+    encode_inclusion, kt_label, locator_entry, verify_consistency, verify_inclusion,
+    verify_locator_proof,
+};
 pub use locator::{
     ContactCode, HomeEntry, KtProof, LocatorRecord, check_contact_token, contact_token, intro_cap,
     locator_commitment,

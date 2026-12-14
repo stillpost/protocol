@@ -2,7 +2,9 @@
 //!
 //! Mirrors the Go profile in `server/internal/cbor`: minimal-length
 //! integers, sorted map keys by encoded bytes, duplicate-key rejection, no
-//! floats, no tags, no indefinite lengths, and strict decoding
+//! floats, no tags, no indefinite lengths, and strict decoding. The only
+//! simple values are `false` (0xf4) and `true` (0xf5), which the CDDL
+//! `bool` type needs (locator.cddl `locator-get-request` field 2)
 //! (non-minimal integers, unknown major types, and trailing garbage are
 //! rejected).
 
@@ -19,6 +21,7 @@ pub enum Value {
     Text(String),
     Array(Vec<Value>),
     Map(Vec<(Value, Value)>),
+    Bool(bool),
 }
 
 impl Value {
@@ -47,6 +50,7 @@ pub fn values_equal(a: &Value, b: &Value) -> bool {
         (Value::NInt(x), Value::NInt(y)) => x == y,
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::Text(x), Value::Text(y)) => x == y,
+        (Value::Bool(x), Value::Bool(y)) => x == y,
         _ => false,
     }
 }
@@ -95,6 +99,7 @@ fn encode_into(v: &Value, depth: usize, out: &mut Vec<u8>, budget: &mut usize) -
             }
         }
         Value::Map(pairs) => encode_map(pairs, depth, out, budget)?,
+        Value::Bool(b) => out.push(if *b { 0xf5 } else { 0xf4 }),
     }
     Ok(())
 }
@@ -223,6 +228,8 @@ fn decode_at(data: &[u8], depth: usize, budget: &mut usize) -> Result<(Value, us
             Ok((Value::Map(chunk_pairs(pairs)), consumed))
         }
         6 => bail!("cbor: major type (tag) not in profile"),
+        7 if ib == 0xf4 => Ok((Value::Bool(false), 1)),
+        7 if ib == 0xf5 => Ok((Value::Bool(true), 1)),
         _ => bail!("cbor: major type (float/simple) not in profile"),
     }
 }
@@ -384,6 +391,7 @@ fn v_kind(v: &Value) -> &'static str {
         Value::Text(_) => "text",
         Value::Array(_) => "array",
         Value::Map(_) => "map",
+        Value::Bool(_) => "bool",
     }
 }
 
@@ -449,7 +457,12 @@ mod tests {
         assert!(decode(&[0x18, 0x17]).is_err()); // non-minimal
         assert!(decode(&[0xbf, 0xff]).is_err()); // indefinite
         assert!(decode(&[0xc0, 0x00]).is_err()); // tag
-        assert!(decode(&[0xf5]).is_err()); // simple/float
+        assert!(decode(&[0xf6]).is_err()); // null: not in profile
+        assert!(decode(&[0xf7]).is_err()); // undefined
+        assert!(decode(&[0xf9, 0x00, 0x00]).is_err()); // half float
+        assert_eq!(decode(&[0xf5]).unwrap(), Value::Bool(true));
+        assert_eq!(decode(&[0xf4]).unwrap(), Value::Bool(false));
+        assert_eq!(encode(&Value::Bool(true)).unwrap(), vec![0xf5]);
         assert!(decode(&[0x44, 0x01, 0x02]).is_err()); // truncated
         assert!(decode(&[0x00, 0x00]).is_err()); // trailing
         assert!(decode(&[0xa2, 0x01, 0x02, 0x01, 0x03]).is_err()); // dup keys

@@ -42,7 +42,7 @@ spt1_1 = ["spt1"]
 pamp = ["dep:pamp"]
 
 [dependencies]
-pamp = { path = "pamp", version = "1.0.3-draft00", optional = true }
+pamp = { path = "pamp", version = "1.0.4-draft00", optional = true }
 stillcode = "0.1"
 aes-gcm = "0.11.1"
 aes-kw = "0.3.1"
