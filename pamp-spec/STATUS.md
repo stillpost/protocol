@@ -211,6 +211,19 @@ an appendix.
   epoch rotation and the automatic rekey cadence, two-home fan-out,
   locator resolve and verification, rooms and calls alignment, the
   sync ack log, the pairing bundle.
+- Done in pamp 1.0.2-draft00 and stillpost-client 0.8.0 (2026-12-14):
+  first contact through the intro mailbox (contact packs verified out
+  of band - root signature, account id, salt, home - intro-capability
+  deposits, session-init with epoch announcements, FirstMessage
+  container pinned, contact tokens derived per the locator draft); and
+  healing that runs (the 32-message cadence rides a rekey in the
+  sealed body, both chains heal across it, the healed side announces a
+  fresh random mailbox epoch as content type 20, peers address the
+  announced epoch, dual-epoch fetch overlap). Remaining for -00:
+  two-home fan-out, locator operations and the transparency log on
+  the relay, canary and probes, onion-forward, rooms and calls
+  alignment, the remaining bearers, the sync ack log, the pairing
+  bundle.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
