@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "pamp"
-version = "1.0.4-draft00"
+version = "1.0.5-draft00"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -568,6 +568,7 @@ dependencies = [
  "rand_core 0.6.4",
  "sha2",
  "signature 2.2.0",
+ "unicode-normalization",
  "x448",
 ]
 
