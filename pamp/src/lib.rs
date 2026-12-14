@@ -22,8 +22,9 @@ pub mod sync;
 
 pub use cbor::{Value, decode, encode};
 pub use content::{
-    AbuseReport, Attachment, CallControl, ChunkRef, Content, Poll, SealedBody, SenderEpochKey,
-    ViewOnce,
+    AbuseReport, Attachment, CallControl, ChunkRef, Content, Edit, KtHeadGossip, MediaFrame, Poll,
+    Reaction, ReadState, Receipt, SealedBody, SenderEpochKey, Sticker, TextPayload, Typing,
+    ViewOnce, Vote,
 };
 pub use envelope::{Envelope, EnvelopeEntry, EnvelopeFile};
 pub use error::{Error, Result};

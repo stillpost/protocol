@@ -275,6 +275,7 @@ mod tests {
                 ttl_seconds: 0,
                 thread_id: 0,
                 parent_id: 0,
+                parent_author: None,
             },
             author_sig: vec![0x99; 64],
             posted_at: 1700000000,
