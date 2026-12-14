@@ -37,6 +37,13 @@ pub mod content_type {
     /// here for -01 (rooms draft; the welcome's form is the reference
     /// client's `room` module).
     pub const ROOM_WELCOME: u64 = 21;
+    /// A sent transcript: a copy of a message this account sent from
+    /// one of its devices, sealed to its other devices over their own
+    /// sessions so every device shows the conversation. Not in -00
+    /// (which has per-account sessions and no multi-device sending):
+    /// pinned for -01, `{1: peer account id, 2: content type, 3: payload,
+    /// 4: parent id}`.
+    pub const SENT_TRANSCRIPT: u64 = 22;
     pub const ALL: &[u64] = &[
         TEXT,
         ATTACHMENT,
@@ -58,6 +65,7 @@ pub mod content_type {
         ABUSE_REPORT,
         EPOCH_ANNOUNCEMENT,
         ROOM_WELCOME,
+        SENT_TRANSCRIPT,
     ];
 }
 
