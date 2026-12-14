@@ -37,7 +37,9 @@ pub use relay::{
     mailbox_token,
 };
 pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
-pub use session::{EpochAnnouncement, HybridKemCt, HybridKemPk, Rekey, SessionInit};
+pub use session::{
+    EpochAnnouncement, FirstMessage, HybridKemCt, HybridKemPk, Rekey, SessionInit,
+};
 pub use sync::{BackupContainer, ConversationEntry, ReadWatermark, SyncBlob, SyncPayload};
 
 use hkdf::Hkdf;

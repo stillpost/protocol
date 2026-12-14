@@ -274,6 +274,46 @@ impl EpochAnnouncement {
     }
 }
 
+// ---------------------------------------------------------------------------
+// First-message container (implementation-defined framing, to be
+// pinned in session.cddl at -01)
+// ---------------------------------------------------------------------------
+
+/// The body of a first-contact envelope: the clear `session-init` map
+/// and the first sealed content item, the latter in the ordinary body
+/// layout (counter || nonce || ciphertext). The session-init cannot be
+/// sealed: its encapsulation to the recipient's intro key is what
+/// establishes the keys that seal the rest. The recipient finds this
+/// map in the body of an envelope fetched from its intro mailbox
+/// (relay draft, "Intro mailbox"; core draft, "Intro key").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstMessage {
+    pub init: SessionInit,
+    pub sealed: Vec<u8>,
+}
+
+impl FirstMessage {
+    pub fn to_value(&self) -> Value {
+        Value::Map(vec![
+            (Value::Uint(1), self.init.to_value()),
+            (Value::Uint(2), Value::Bytes(self.sealed.clone())),
+        ])
+    }
+    pub fn from_value(v: &Value) -> Result<Self> {
+        let m = as_map(v)?;
+        Ok(FirstMessage {
+            init: SessionInit::from_value(get(m, 1)?)?,
+            sealed: as_bytes(get(m, 2)?)?.to_vec(),
+        })
+    }
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        encode(&self.to_value())
+    }
+    pub fn decode(data: &[u8]) -> Result<Self> {
+        Self::from_value(&decode(data)?)
+    }
+}
+
 // helpers
 fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {
     m.iter()
@@ -382,6 +422,30 @@ mod tests {
         };
         let b = si.encode().unwrap();
         assert_eq!(si, SessionInit::decode(&b).unwrap());
+    }
+
+    #[test]
+    fn first_message_roundtrip() {
+        let fm = FirstMessage {
+            init: SessionInit {
+                account_id: [0x11; 48],
+                device_id: [0x22; 16],
+                hybrid_kem_ct: HybridKemCt {
+                    ct_x: [0x33; 56],
+                    ct_ml: vec![0x44; 1568],
+                },
+                ratchet_pk: HybridKemPk {
+                    pk_x: [0x55; 56],
+                    pk_ml: vec![0x56; 1568],
+                },
+                psk_commit: None,
+                profile_id: 1,
+                epoch_announcement: Some(sample_announcement()),
+            },
+            sealed: vec![0x9a; 40],
+        };
+        let b = fm.encode().unwrap();
+        assert_eq!(fm, FirstMessage::decode(&b).unwrap());
     }
 
     #[test]
