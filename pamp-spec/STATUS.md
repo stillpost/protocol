@@ -323,6 +323,23 @@ an appendix.
   (4) a canary MUST NOT be signed automatically by the serving
   process; (5) a two-generation sweep satisfies "retention limit"
   without storing deposit times, worth naming in the seizure inventory.
+- Done in stillpost-relay 0.9.0 (2026-12-14, deployed v116):
+  `onion-forward` (op 12). stillpost.dev is an onion hop with a signed
+  hop record. Pins for -01, onion and https drafts: (1) `POST
+  /pamp/v1/onion-forward`, body the `onion-layer`, no Authorization
+  header, answered 200 with an empty map before peeling, so success and
+  every drop look alike; (2) a next-hop address is the next relay's
+  base URL in UTF-8; (3) the final layer's deposit carries the delivery
+  capability in its field 2 and the last hop moves it to the header;
+  (4) "exactly the size class it received" as exactly the received
+  length (one byte short across a CBOR header boundary); (5) a hop
+  record CDDL, `{1: {1: "pamp/hop/1", 2: url, 3: channel key, 4: unix
+  day}, 2: hybrid-sig}` at `GET /pamp/v1/hop-record`, which -00 lacks
+  entirely; (6) channel keys random and stored, not derived from the
+  home key, or the draft's rotation bounds nothing; (7) the hop must
+  refuse non-public next-hop addresses (SSRF), as for push; (8) rate
+  limiting keys on the proxy's client address when behind one. Still
+  missing: the client side of onion deposits, and hop lists.
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
