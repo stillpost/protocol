@@ -47,8 +47,9 @@ The protocol is built around a few rules:
 
 ## Status
 
-The specification is revision 00 of twenty Internet-Drafts, not yet
-posted to the IETF. Forty-five properties are defined, all at target
+The specification is revision 00 of twenty Internet-Drafts, posted to
+the IETF Datatracker on 14 December 2026. They expire on 16 June 2027
+unless a revision renews them. Forty-five properties are defined, all at target
 status: the statement exists and no artifact establishes it yet.
 Seventeen Tamarin and two ProVerif models exist as early sketches. See
 the [security models](/pamp/proofs/).
@@ -56,7 +57,9 @@ the [security models](/pamp/proofs/).
 ## Documents
 
 - [The specification](/pamp/spec/): the twenty Internet-Drafts, CDDL,
-  and golden vectors.
+  and golden vectors, each linked to its Datatracker page.
+- [All twenty on the Datatracker](https://datatracker.ietf.org/doc/search/?name=draft-malakar-pamp):
+  the whole set in one list, on the tracker itself.
 - [Security properties](/pamp/drafts/properties/): the formal statement
   of every property and the verification program.
 - [The security models](/pamp/proofs/): the Tamarin and ProVerif
