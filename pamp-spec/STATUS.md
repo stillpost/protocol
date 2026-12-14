@@ -231,6 +231,35 @@ an appendix.
   and capabilities; the replay window and session-existence checks
   deduplicate the double delivery; a dead home costs latency, not
   messages, verified by killing one home mid-test.
+- Done in pamp 1.0.3/1.0.4-draft00, pamp-relay 0.4.0 and
+  stillpost-client 0.10.0 (2026-12-14): the key transparency log and
+  the locator operations (relay draft, "locator-get", "locator-resolve",
+  "locator-publish"; locator draft, "Key transparency", "Merge delay",
+  "Staged updates and the veto window"). An append-only Merkle log with
+  home-signed heads, inclusion and consistency proofs verified
+  exhaustively against generation, the 24-hour merge delay with
+  withdrawal of pending records, the contact index, staged updates
+  served as pending, and first contact from a contact code alone. Two
+  reference bugs fixed on the way: locator records signed the whole
+  encoding instead of the draft's field set (fields 8 and 9 excluded),
+  and the CBOR codec refused `true`/`false`, which six CDDL modules use.
+  The relay now answers unsupported-media-type with code 12, not 2.
+  Still target: VRF labels, a witness set beyond the operator itself,
+  gossip, checkpoints, and the automatic veto by a live device.
+- Also deferred to -01, pinned by the reference for the log: the
+  locator response maps (get `{1: record, 2: signed head, ? 3: staged
+  record}`, resolve `{1: label, 2: signed head}`, publish `{1: expected
+  tree size, 2: merge time}`, signed head `{1: head, 2: sig}`); the
+  head map `{1: "pamp/kt/head/1", 2: size, 3: root}`; the leaf, node
+  and label hashes (`pamp/kt/leaf/1`, `pamp/kt/node/1`,
+  `pamp/kt-label/1`); kt-proof field 2 as an 8-byte index plus audit
+  path, field 3 as an 8-byte old size plus nodes; field 4 carrying the
+  label until the VRF exists; the leaf timestamp as record field 7; and
+  an optional field 3 of locator-get-request, the newest size the
+  client has seen, which the consistency proof needs. Also: the relay
+  error registry has no too-large code (the reference sends 3, which is
+  capability-expired), and the HTTPS draft's implementation status still
+  says the locator operations return an error.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
@@ -241,7 +270,7 @@ an appendix.
   section says.
 - The relay binds a mailbox to one capability and signs deposit acks
   (home key from `PAMP_HOME_KEY`, else ephemeral; public key served at
-  `GET /pamp/v1/home-key`). It does not persist, run key transparency
-  or send push wake-ups.
+  `GET /pamp/v1/home-key`). It runs the key transparency log in
+  memory (pamp-relay 0.4.0); it does not persist or send push wake-ups.
 - MLS room-message and hybrid-crypto vectors still need the full
   implementation; the CBOR wire formats are covered.
