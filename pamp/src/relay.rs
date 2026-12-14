@@ -10,29 +10,42 @@ pub struct DeliveryCapability(pub [u8; 32]);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DepositRequest {
     pub mailbox_token: [u8; 32],
-    pub capability: [u8; 32],
+    /// The delivery capability. Omitted in the HTTPS binding, which
+    /// carries the capability in the Authorization header only
+    /// (https draft, "Operation paths").
+    pub capability: Option<[u8; 32]>,
     pub envelope: Envelope,
 }
 
 impl DepositRequest {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
-            (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Bytes(self.capability.to_vec())),
-            (Value::Uint(3), self.envelope.to_value()),
-        ])
+        let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
+        if let Some(c) = self.capability {
+            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
+        }
+        m.push((Value::Uint(3), self.envelope.to_value()));
+        Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        let cap = as_bytes(get(m, 2)?)?;
-        if mt.len() != 32 || cap.len() != 32 {
+        if mt.len() != 32 {
             return Err(Error::new("size mismatch"));
         }
         let mut mailbox_token = [0u8; 32];
-        let mut capability = [0u8; 32];
         mailbox_token.copy_from_slice(mt);
-        capability.copy_from_slice(cap);
+        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
+            Some((_, v)) => {
+                let cap = as_bytes(v)?;
+                if cap.len() != 32 {
+                    return Err(Error::new("size mismatch"));
+                }
+                let mut c = [0u8; 32];
+                c.copy_from_slice(cap);
+                Some(c)
+            }
+            None => None,
+        };
         Ok(DepositRequest {
             mailbox_token,
             capability,
@@ -50,29 +63,42 @@ impl DepositRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FetchRequest {
     pub mailbox_token: [u8; 32],
-    pub capability: [u8; 32],
+    /// The delivery capability. Omitted in the HTTPS binding, which
+    /// carries the capability in the Authorization header only
+    /// (https draft, "Operation paths").
+    pub capability: Option<[u8; 32]>,
     pub from_counter: u64,
 }
 
 impl FetchRequest {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
-            (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Bytes(self.capability.to_vec())),
-            (Value::Uint(3), Value::Uint(self.from_counter)),
-        ])
+        let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
+        if let Some(c) = self.capability {
+            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
+        }
+        m.push((Value::Uint(3), Value::Uint(self.from_counter)));
+        Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        let cap = as_bytes(get(m, 2)?)?;
-        if mt.len() != 32 || cap.len() != 32 {
+        if mt.len() != 32 {
             return Err(Error::new("size mismatch"));
         }
         let mut mailbox_token = [0u8; 32];
-        let mut capability = [0u8; 32];
         mailbox_token.copy_from_slice(mt);
-        capability.copy_from_slice(cap);
+        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
+            Some((_, v)) => {
+                let cap = as_bytes(v)?;
+                if cap.len() != 32 {
+                    return Err(Error::new("size mismatch"));
+                }
+                let mut c = [0u8; 32];
+                c.copy_from_slice(cap);
+                Some(c)
+            }
+            None => None,
+        };
         Ok(FetchRequest {
             mailbox_token,
             capability,
@@ -90,29 +116,42 @@ impl FetchRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ack {
     pub mailbox_token: [u8; 32],
-    pub capability: [u8; 32],
+    /// The delivery capability. Omitted in the HTTPS binding, which
+    /// carries the capability in the Authorization header only
+    /// (https draft, "Operation paths").
+    pub capability: Option<[u8; 32]>,
     pub seq: u64,
 }
 
 impl Ack {
     pub fn to_value(&self) -> Value {
-        Value::Map(vec![
-            (Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec())),
-            (Value::Uint(2), Value::Bytes(self.capability.to_vec())),
-            (Value::Uint(3), Value::Uint(self.seq)),
-        ])
+        let mut m = vec![(Value::Uint(1), Value::Bytes(self.mailbox_token.to_vec()))];
+        if let Some(c) = self.capability {
+            m.push((Value::Uint(2), Value::Bytes(c.to_vec())));
+        }
+        m.push((Value::Uint(3), Value::Uint(self.seq)));
+        Value::Map(m)
     }
     pub fn from_value(v: &Value) -> Result<Self> {
         let m = as_map(v)?;
         let mt = as_bytes(get(m, 1)?)?;
-        let cap = as_bytes(get(m, 2)?)?;
-        if mt.len() != 32 || cap.len() != 32 {
+        if mt.len() != 32 {
             return Err(Error::new("size mismatch"));
         }
         let mut mailbox_token = [0u8; 32];
-        let mut capability = [0u8; 32];
         mailbox_token.copy_from_slice(mt);
-        capability.copy_from_slice(cap);
+        let capability = match m.iter().find(|(kk, _)| *kk == Value::Uint(2)) {
+            Some((_, v)) => {
+                let cap = as_bytes(v)?;
+                if cap.len() != 32 {
+                    return Err(Error::new("size mismatch"));
+                }
+                let mut c = [0u8; 32];
+                c.copy_from_slice(cap);
+                Some(c)
+            }
+            None => None,
+        };
         Ok(Ack {
             mailbox_token,
             capability,
@@ -372,7 +411,7 @@ mod tests {
     fn deposit_request_roundtrip() {
         let d = DepositRequest {
             mailbox_token: [0x11; 32],
-            capability: [0x22; 32],
+            capability: Some([0x22; 32]),
             envelope: Envelope {
                 mailbox_token: [0x33; 32],
                 size_class: 2,
@@ -389,7 +428,7 @@ mod tests {
     fn fetch_request_roundtrip() {
         let f = FetchRequest {
             mailbox_token: [0x44; 32],
-            capability: [0x45; 32],
+            capability: Some([0x45; 32]),
             from_counter: 5,
         };
         let b = f.encode().unwrap();
@@ -401,12 +440,43 @@ mod tests {
     fn ack_roundtrip() {
         let a = Ack {
             mailbox_token: [0x55; 32],
-            capability: [0x66; 32],
+            capability: Some([0x66; 32]),
             seq: 9,
         };
         let b = a.encode().unwrap();
         assert_eq!(a, Ack::decode(&b).unwrap());
         std::fs::write("/tmp/ack_hex.txt", hex_full(&b)).unwrap();
+    }
+
+    #[test]
+    fn header_only_capability_roundtrips() {
+        // The HTTPS binding omits the capability from the body.
+        let d = DepositRequest {
+            mailbox_token: [0x11; 32],
+            capability: None,
+            envelope: Envelope {
+                mailbox_token: [0x33; 32],
+                size_class: 2,
+                time_class: 1,
+                body: vec![0xaa],
+            },
+        };
+        let b = d.encode().unwrap();
+        assert_eq!(d, DepositRequest::decode(&b).unwrap());
+        let f = FetchRequest {
+            mailbox_token: [0x44; 32],
+            capability: None,
+            from_counter: 5,
+        };
+        let b = f.encode().unwrap();
+        assert_eq!(f, FetchRequest::decode(&b).unwrap());
+        let a = Ack {
+            mailbox_token: [0x55; 32],
+            capability: None,
+            seq: 9,
+        };
+        let b = a.encode().unwrap();
+        assert_eq!(a, Ack::decode(&b).unwrap());
     }
 
     #[test]
