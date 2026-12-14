@@ -397,6 +397,29 @@ an appendix.
   sessions (each sender device to each recipient device). -01 needs to
   choose that fan-out model, or a shared-state model with a defined
   sending discipline, before multi-device can be implemented compliantly.
+- Done in stillpost-client 0.18.x (2026-12-14), resolving the
+  multi-device gap above with per-device sessions (user decision).
+  Pins for -01 (core, relay, devices drafts): (1) a session runs
+  between one device of each account, keyed by peer account and
+  device; account-level sends and receives fan out over them, so no two
+  devices share a sending chain; (2) session mailbox tokens use
+  `RecipientId::Device(recipient device id)`; (3) first contact
+  encapsulates once per active roster device, to that device's roster
+  KEM key (field 3), all into the intro mailbox; a device whose
+  decapsulation opens nothing treats the init as another device's
+  (ML-KEM implicit rejection), and every device's capability is bound
+  to the intro mailbox so all of them fetch and ack; (4) pairing
+  completes beyond -00's bundle: the new device's *hello* `{sig pk, KEM
+  pk, name, device-capability hash}` under `HKDF-Expand(K_pair,
+  "pamp/pair/hello/1")`, then the existing device's root-signed roster
+  update and a *grant* `{root pk, record, intro secret, contact packs,
+  homes, sync secret}` under `"pamp/pair/grant/1"`, both in the pairing
+  mailbox; (5) a new device opens sessions with every contact's devices
+  from the contact packs it was granted. Not yet: device-signed roster
+  updates (the signer rules), history transfer, sent-message sync
+  between one's own devices, the PSK device-to-device session, and
+  rooms per device (devices of one account share a room leaf, so a
+  self-update by one strands the other).
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
