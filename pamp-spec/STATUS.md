@@ -306,6 +306,23 @@ an appendix.
   "CONF-2 rests on H2" become a citation of this artifact; H2 changes
   from an assumption to a proved statement under those named
   assumptions. The Tamarin half of CONF-2 (`tamarin/core-pq`) remains.
+- Done in stillpost-relay 0.8.0 and stillpost-client 0.12.0
+  (2026-12-14, deployed): canary, seizure disclosure and retention.
+  Statements are signed by an operator command (`stillpost-relay canary`,
+  `stillpost-relay disclose TOKEN...`), never by the server on its own,
+  and served at `GET /pamp/v1/canary` (latest; `not_found` before the
+  first) and `GET /pamp/v1/disclosures` (CBOR array). A disclosure
+  burns the named mailboxes. Retention is a two-generation sweep (one
+  bit per envelope, no timestamps; default 7 days, so 7 to 14).
+  `Client::check_home` verifies under the pinned key and pins the
+  canary on first sight. Pins for -01: (1) both GET paths, in the https
+  draft's operation table; (2) the canary time bucket is unix minutes,
+  as the ack's, so the 48-hour deadline is 2880 buckets; (3) what a
+  client does before a home's first canary (this client reports and
+  does not refuse; "pin the canary" otherwise refuses every -00 home);
+  (4) a canary MUST NOT be signed automatically by the serving
+  process; (5) a two-generation sweep satisfies "retention limit"
+  without storing deposit times, worth naming in the seizure inventory.
 - For -01: Harshit Joshi joins the author list (which documents is to
   be decided). New documents added to the set at -01 time follow the
   IETF convention and enter at their own -00; the generation is named
