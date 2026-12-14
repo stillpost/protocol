@@ -11,8 +11,6 @@ The text is licensed CC-BY-4.0.
 
 ## Drafts
 
-| Document | Title |
-|---|---|
 | Document | Title | IETF Datatracker |
 |---|---|---|
 | [architecture](/pamp/drafts/architecture/) | Architecture and Threat Model | [Datatracker](https://datatracker.ietf.org/doc/draft-malakar-pamp-architecture/) |
