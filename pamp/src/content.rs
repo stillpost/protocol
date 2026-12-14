@@ -454,7 +454,6 @@ fn hex_full(b: &[u8]) -> String {
     s
 }
 
-
 /// The sender's per-epoch sending MAC key for a bounded room (rooms
 /// document, type 18). Sealed under the collective epoch protection like
 /// any other content item.

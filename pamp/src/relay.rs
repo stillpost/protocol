@@ -262,7 +262,6 @@ impl BearerCapabilities {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Mailbox tokens (relay draft, "Mailbox token")
 // ---------------------------------------------------------------------------
@@ -515,11 +514,19 @@ mod tests {
 
     #[test]
     fn deposit_ack_roundtrip() {
-        let d = DepositAck { seq: 5, sig: vec![0xab; 114], time_bucket: 12345 };
+        let d = DepositAck {
+            seq: 5,
+            sig: vec![0xab; 114],
+            time_bucket: 12345,
+        };
         let b = d.encode().unwrap();
         assert_eq!(d, DepositAck::decode(&b).unwrap());
         // A client that has not pinned a key accepts an empty sig.
-        let empty = DepositAck { seq: 1, sig: Vec::new(), time_bucket: 2 };
+        let empty = DepositAck {
+            seq: 1,
+            sig: Vec::new(),
+            time_bucket: 2,
+        };
         let b = empty.encode().unwrap();
         assert_eq!(empty, DepositAck::decode(&b).unwrap());
     }
@@ -565,7 +572,6 @@ fn hex_full(b: &[u8]) -> String {
     s
 }
 
-
 /// The signed deposit acknowledgement input, per the relay draft's
 /// "deposit" section:
 /// `{1: "pamp/ack/1", 2: seq, 3: envelope-hash, 4: home-id,
@@ -598,12 +604,11 @@ pub fn ack_input(
     encode(&input)
 }
 
-
 #[cfg(test)]
 mod ack_and_types_tests {
     use super::*;
-    use crate::{franking_key, franking_tag};
     use crate::{AbuseReport, SenderEpochKey};
+    use crate::{franking_key, franking_tag};
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
@@ -640,14 +645,20 @@ mod ack_and_types_tests {
 
     #[test]
     fn sender_epoch_key_roundtrip() {
-        let k = SenderEpochKey { key: [9u8; 32], epoch: 4 };
+        let k = SenderEpochKey {
+            key: [9u8; 32],
+            epoch: 4,
+        };
         let back = SenderEpochKey::decode(&k.encode().unwrap()).unwrap();
         assert_eq!(k, back);
     }
 
     #[test]
     fn abuse_report_roundtrip() {
-        let r = AbuseReport { envelope: vec![7u8; 33], tag: [2u8; 32] };
+        let r = AbuseReport {
+            envelope: vec![7u8; 33],
+            tag: [2u8; 32],
+        };
         let back = AbuseReport::decode(&r.encode().unwrap()).unwrap();
         assert_eq!(r, back);
     }

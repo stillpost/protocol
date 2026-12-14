@@ -189,7 +189,6 @@ impl Rekey {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Epoch announcements (relay draft, "The first message and the reply
 // path"; session.cddl `epoch-announcement`)
@@ -215,10 +214,7 @@ impl EpochAnnouncement {
             self.homes
                 .iter()
                 .map(|(h, c)| {
-                    Value::Array(vec![
-                        Value::Bytes(h.to_vec()),
-                        Value::Bytes(c.to_vec()),
-                    ])
+                    Value::Array(vec![Value::Bytes(h.to_vec()), Value::Bytes(c.to_vec())])
                 })
                 .collect(),
         );

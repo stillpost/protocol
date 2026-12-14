@@ -2,8 +2,8 @@
 
 use crate::HybridKemPk;
 use crate::IntroKey;
-use crate::Roster;
 use crate::OneTimeKem;
+use crate::Roster;
 use crate::cbor::{Value, decode, encode};
 use crate::{Error, Result};
 
@@ -269,7 +269,6 @@ impl LocatorRecord {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Contact tokens and contact codes (locator draft, "Contact token";
 // relay draft, "Intro mailbox")
@@ -354,7 +353,25 @@ pub fn intro_cap(intro_secret: &[u8; 16]) -> [u8; 32] {
     t
 }
 
-
+/// The commitment a log leaf carries for a locator record:
+/// `SHA-512("pamp/locator-commit/1" || canonical record without the
+/// KT proof)[0:32]` (locator draft, "kt-log-entry"). A client that
+/// receives a record recomputes this and checks it against the leaf.
+pub fn locator_commitment(record: &LocatorRecord) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha512};
+    let mut value = record.to_value();
+    if let Value::Map(m) = &mut value {
+        m.retain(|(k, _)| *k != Value::Uint(9));
+    }
+    let bytes = encode(&value)?;
+    let mut h = Sha512::new();
+    h.update(b"pamp/locator-commit/1");
+    h.update(&bytes);
+    let out = h.finalize();
+    let mut c = [0u8; 32];
+    c.copy_from_slice(&out[..32]);
+    Ok(c)
+}
 
 // helpers
 fn get(m: &[(Value, Value)], k: u64) -> Result<&Value> {

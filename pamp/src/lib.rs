@@ -10,6 +10,7 @@ pub mod envelope;
 pub mod error;
 pub mod fragment;
 pub mod identity;
+pub mod kt;
 pub mod locator;
 pub mod phrase;
 pub mod relay;
@@ -23,13 +24,15 @@ pub use content::{
     ViewOnce,
 };
 pub use envelope::{Envelope, EnvelopeEntry, EnvelopeFile};
+pub use error::{Error, Result};
 pub use fragment::{
     BLE_FRAME, Fragment, fragment_ble, fragment_lora, reassemble_ble, reassemble_lora,
 };
-pub use error::{Error, Result};
 pub use identity::{DeviceEntry, IntroKey, OneTimeKem, Revocation, Roster, SuccessionStatement};
+pub use kt::{KtEntry, KtHead, KtLog, kt_label, verify_consistency, verify_inclusion};
 pub use locator::{
     ContactCode, HomeEntry, KtProof, LocatorRecord, check_contact_token, contact_token, intro_cap,
+    locator_commitment,
 };
 pub use relay::{
     Ack, BearerCapabilities, DeliveryCapability, DepositAck, DepositRequest, FailureReport,
@@ -37,9 +40,7 @@ pub use relay::{
     mailbox_token,
 };
 pub use rooms::{Candidate, ChannelPost, DsTakeover, RoomCommit, RoomCreate};
-pub use session::{
-    EpochAnnouncement, FirstMessage, HybridKemCt, HybridKemPk, Rekey, SessionInit,
-};
+pub use session::{EpochAnnouncement, FirstMessage, HybridKemCt, HybridKemPk, Rekey, SessionInit};
 pub use sync::{BackupContainer, ConversationEntry, ReadWatermark, SyncBlob, SyncPayload};
 
 use hkdf::Hkdf;
