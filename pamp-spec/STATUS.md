@@ -198,6 +198,19 @@ an appendix.
   still on 0.5.3 (registry): its transport and first-contact flow are
   the next pass, and the relay-client ack_input drift test returns
   with it.
+- Done in stillpost-client 0.6.0 (2026-12-14): the https binding
+  (Authorization-only, no X-Pamp headers, the 1052672-byte ceiling,
+  relay error maps); draft-00 session mailbox tokens at epoch 0;
+  registered random capabilities (a per-device capability,
+  capability-issue, issued deposit capabilities); pin-before-deposit
+  with a loud pin break; exact-bucket six-field receipt verification;
+  per-device fetch and ack; locator records carry fields 13 and 14.
+  Both lockstep tests are restored in pamp-relay 0.3.0's suite (the
+  client-driven end-to-end and the ack_input drift canary). Remaining
+  for -00 in the client: first contact through the intro mailbox,
+  epoch rotation and the automatic rekey cadence, two-home fan-out,
+  locator resolve and verification, rooms and calls alignment, the
+  sync ack log, the pairing bundle.
 - Also deferred to -01: the welcome flow for a new room member; numbers
   for the Algorithm Identifiers, Bearer Identifiers and Envelope Versions
   registries; parent references in rooms; abuse reports in rooms.
