@@ -157,7 +157,16 @@ pub struct LocatorRecord {
     /// sender can check that the token belongs to the account it
     /// resolves to. (locator draft, "Contact token")
     pub token_salt: [u8; 16],
+    /// 15: the roster chain (pinned for -01): the rosters from the last
+    /// root-signed one up to, not including, field 10, oldest first.
+    /// Empty when field 10 is root-signed. It lets a first lookup judge a
+    /// device-signed roster, which the devices draft accepts only if its
+    /// signer is current in the roster before it.
+    pub roster_chain: Vec<Roster>,
 }
+
+/// The longest roster chain a record may carry.
+pub const MAX_ROSTER_CHAIN: usize = 32;
 
 impl LocatorRecord {
     pub fn to_value(&self) -> Value {
@@ -186,6 +195,12 @@ impl LocatorRecord {
         }
         fields.push((Value::Uint(13), Value::Bytes(self.root_pk.clone())));
         fields.push((Value::Uint(14), Value::Bytes(self.token_salt.to_vec())));
+        if !self.roster_chain.is_empty() {
+            fields.push((
+                Value::Uint(15),
+                Value::Array(self.roster_chain.iter().map(|r| r.to_value()).collect()),
+            ));
+        }
         Value::Map(fields)
     }
 
@@ -221,13 +236,12 @@ impl LocatorRecord {
         if self.roster.account_id != self.account_id {
             return Err(Error::new("locator: the roster names another account"));
         }
-        if self.roster.signer != 0 {
-            return Err(Error::new("locator: the roster must be root-signed"));
-        }
-        let mut unsigned_roster = self.roster.clone();
-        unsigned_roster.root_sig.clear();
-        root_verify(&root, &unsigned_roster.encode()?, &self.roster.root_sig)
-            .map_err(|_| Error::new("locator: the roster signature does not verify"))?;
+        // The roster: root-signed, or reached from a root-signed roster
+        // through the chain in field 15, each step judged against the
+        // one before it (devices draft, "Renewal": a device-signed
+        // update is accepted only if its signer is current).
+        crate::identity::verify_roster_chain(&root, &self.roster_chain, &self.roster, now)
+            .map_err(|e| Error::new(format!("locator: {e}")))?;
         for d in &self.devices {
             let listed = self
                 .roster
@@ -291,6 +305,18 @@ impl LocatorRecord {
         let effective_time = r.opt_uint(12)?;
         let root_pk = r.sized(13, ROOT_PK_SIZE)?;
         let token_salt = r.fixed(14)?;
+        let roster_chain = match r.opt(15) {
+            Some(Value::Array(items)) => {
+                if items.is_empty() {
+                    return Err(Error::new(
+                        "locator-record: an empty roster chain is omitted, not sent",
+                    ));
+                }
+                items.iter().map(Roster::from_value).collect::<Result<Vec<_>>>()?
+            }
+            Some(_) => return Err(Error::new("locator-record: field 15 is an array")),
+            None => Vec::new(),
+        };
         r.finish()?;
         if devices.is_empty() {
             return Err(Error::new("locator-record: at least one device"));
@@ -314,6 +340,7 @@ impl LocatorRecord {
             effective_time,
             root_pk,
             token_salt,
+            roster_chain,
         })
     }
 
@@ -565,6 +592,7 @@ mod tests {
             signer_device: None,
             root_pk: vec![0xdd; 4217],
             token_salt: [0xee; 16],
+            roster_chain: Vec::new(),
         }
     }
 
@@ -615,6 +643,79 @@ mod tests {
             record.root_sig = crate::crypto::root_sign(&root_sk, &record.signed_bytes().unwrap());
         }
         (record, root_sk, dev_sk)
+    }
+
+    /// A second device added by the first, its roster device-signed, the
+    /// record carrying the root-signed roster before it as the chain.
+    #[test]
+    fn a_device_signed_roster_verifies_through_its_chain() {
+        let (mut record, _root_sk, dev_sk) = signed_record(true);
+        let first = record.roster.clone();
+        let (new_sk, new_pk) = crate::crypto::device_sig_keygen().unwrap();
+        let mut next = first.clone();
+        next.version = 2;
+        let mut entry = next.devices[0].clone();
+        entry.device_id = [0x23; 16];
+        entry.sig_pk = new_pk.to_bytes();
+        next.devices.push(entry);
+        next.sign_by_device([0x22; 16], &dev_sk).unwrap();
+        let resign = |r: &mut LocatorRecord, sk: &crate::crypto::DeviceSigSecretKey, d: [u8; 16]| {
+            r.signer_device = Some(d);
+            r.root_sig = crate::crypto::device_sign(sk, &r.signed_bytes().unwrap());
+        };
+        record.roster = next.clone();
+        record.roster_chain = vec![first.clone()];
+        resign(&mut record, &dev_sk, [0x22; 16]);
+        record.verify_signature(1_700_000_000).unwrap();
+        // It survives the wire, chain included.
+        let back = LocatorRecord::decode(&record.encode().unwrap()).unwrap();
+        assert_eq!(back, record);
+        back.verify_signature(1_700_000_000).unwrap();
+
+        // The new device may sign the record too: it is in the roster.
+        let mut by_new = record.clone();
+        by_new.devices.push([0x23; 16]);
+        resign(&mut by_new, &new_sk, [0x23; 16]);
+        by_new.verify_signature(1_700_000_000).unwrap();
+
+        // Without the chain, a device-signed roster has nothing to be
+        // judged against.
+        let mut bare = record.clone();
+        bare.roster_chain.clear();
+        resign(&mut bare, &dev_sk, [0x22; 16]);
+        assert!(bare.verify_signature(1_700_000_000).is_err());
+
+        // A roster signed by a device the previous roster does not list.
+        let mut rogue = next.clone();
+        rogue.sign_by_device([0x23; 16], &new_sk).unwrap();
+        let mut forged = record.clone();
+        forged.roster = rogue;
+        resign(&mut forged, &dev_sk, [0x22; 16]);
+        assert!(forged.verify_signature(1_700_000_000).is_err());
+
+        // A chain that does not advance.
+        let mut stale = record.clone();
+        stale.roster.version = 1;
+        stale.roster.sign_by_device([0x22; 16], &dev_sk).unwrap();
+        resign(&mut stale, &dev_sk, [0x22; 16]);
+        assert!(stale.verify_signature(1_700_000_000).is_err());
+
+        // A chain step altered after signing.
+        let mut altered = record.clone();
+        altered.roster_chain[0].devices[0].role = 2;
+        resign(&mut altered, &dev_sk, [0x22; 16]);
+        assert!(altered.verify_signature(1_700_000_000).is_err());
+
+        // An empty field 15 is malformed on the wire.
+        let mut v = record.to_value();
+        if let Value::Map(m) = &mut v {
+            for (k, val) in m.iter_mut() {
+                if *k == Value::Uint(15) {
+                    *val = Value::Array(Vec::new());
+                }
+            }
+        }
+        assert!(LocatorRecord::from_value(&v).is_err());
     }
 
     #[test]

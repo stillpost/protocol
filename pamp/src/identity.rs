@@ -182,6 +182,89 @@ impl Roster {
     }
 }
 
+impl Roster {
+    /// The bytes a roster signature covers: the roster with field 4
+    /// empty.
+    pub fn signing_input(&self) -> Result<Vec<u8>> {
+        let mut unsigned = self.clone();
+        unsigned.root_sig.clear();
+        unsigned.encode()
+    }
+
+    /// Signs as a device of the account (signer 1, field 6 the device),
+    /// under the signer rules of the devices draft.
+    pub fn sign_by_device(
+        &mut self,
+        device_id: [u8; 16],
+        sk: &crate::crypto::DeviceSigSecretKey,
+    ) -> Result<()> {
+        self.signer = roster_signer::DEVICE;
+        self.signer_device = Some(device_id);
+        self.root_sig = Vec::new();
+        self.root_sig = crate::crypto::device_sign(sk, &self.signing_input()?);
+        Ok(())
+    }
+}
+
+/// Verifies a roster through its chain (pinned for -01): the first
+/// roster (the chain's first, or `current` when the chain is empty) is
+/// root-signed; every later one names the same account, has a higher
+/// version, and is signed by the root or by a device active in the
+/// roster before it. The device that signed `current` must also hold a
+/// lease covering `now`: intermediate signers only had to be current
+/// when they signed, which the next roster's acceptance already shows.
+pub fn verify_roster_chain(
+    root: &crate::crypto::RootPublicKey,
+    chain: &[Roster],
+    current: &Roster,
+    now: u64,
+) -> Result<()> {
+    if chain.len() > crate::locator::MAX_ROSTER_CHAIN {
+        return Err(Error::new("the roster chain is too long"));
+    }
+    let all: Vec<&Roster> = chain.iter().chain(std::iter::once(current)).collect();
+    let first = all[0];
+    if first.signer != roster_signer::ROOT {
+        return Err(Error::new("the roster chain does not start at a root-signed roster"));
+    }
+    crate::crypto::root_verify(root, &first.signing_input()?, &first.root_sig)
+        .map_err(|_| Error::new("the roster signature does not verify"))?;
+    for pair in all.windows(2) {
+        let (prev, next) = (pair[0], pair[1]);
+        if next.account_id != prev.account_id {
+            return Err(Error::new("the roster chain changes account"));
+        }
+        if next.version <= prev.version {
+            return Err(Error::new("the roster chain does not advance"));
+        }
+        match (next.signer, next.signer_device) {
+            (roster_signer::ROOT, None) => {
+                crate::crypto::root_verify(root, &next.signing_input()?, &next.root_sig)
+                    .map_err(|_| Error::new("a roster signature does not verify"))?;
+            }
+            (roster_signer::DEVICE, Some(dev)) => {
+                let entry = prev
+                    .devices
+                    .iter()
+                    .find(|e| e.device_id == dev && e.status == device_status::ACTIVE)
+                    .ok_or_else(|| {
+                        Error::new("a roster's signing device is not active in the roster before it")
+                    })?;
+                if std::ptr::eq(next, current)
+                    && (now < entry.lease_start || (entry.lease_end != 0 && now > entry.lease_end))
+                {
+                    return Err(Error::new("the roster's signing device's lease has lapsed"));
+                }
+                let pk = crate::crypto::DeviceSigPublicKey::from_bytes(&entry.sig_pk)?;
+                crate::crypto::device_verify(&pk, &next.signing_input()?, &next.root_sig)
+                    .map_err(|_| Error::new("a device roster signature does not verify"))?;
+            }
+            _ => return Err(Error::new("a malformed roster signer")),
+        }
+    }
+    Ok(())
+}
+
 /// identity.cddl `one-time-kem`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OneTimeKem {
