@@ -435,6 +435,53 @@ an appendix.
   time`, never through a stored blob; the new device drops a message it
   already holds (same peer, direction, type and payload within five
   minutes).
+- Bearers, 2026-12-15 (pamp 1.0.10-draft00, stillpost-client 0.23.0):
+  envelope files, BLE and LoRa are implemented in the client over the
+  zero-home mailbox tokens, and share the session and content path with
+  HTTPS. Each bearer has its own rekey cadence and shaping. The radios
+  are traits with loopback implementations that the tests drive; the
+  OS GATT and serial-modem adapters are hardware bindings. Pinned for
+  -01:
+  - (22) Content type 25 carries an account's BLE secret to a contact:
+    `{1: secret}`, sealed over each device session. A receiver of a
+    first message sends it with its reply. A first-contact sender sends
+    it once the reply has named a deposit capability, since -00 has no
+    earlier moment. Removing a contact draws a new secret and sends it
+    to the rest.
+  - (23) The sync blob's settings field (3) carries the BLE secret as
+    `{1: secret}`.
+  - (24) The LoRa retry window, which -00 names without a length, is 30
+    minutes.
+  - (25) BLE acknowledgements are sent for refused envelopes too
+    (status 1), so the sender drops them from its queue.
+  - (26) An envelope-file entry's field 5 repeats the AEAD nonce from
+    the sealed body's header (bytes 8 to 19); -00 does not say which
+    nonce field 5 is.
+  - (27) Defect, serious: -00 gives a session one chain key `K_ck`,
+    and a client that follows it to the letter desynchronises as soon as
+    two messages cross in flight. The two directions now have their own
+    chains, `K_ck_dir(X) = HKDF-Expand(K_ck, "pamp/chain/dir/1" ||
+    account_X || device_X, 64)` for the direction device X sends. A
+    rekey heals the chain it travels on, and each side rekeys its own
+    direction on its own cadence. The key-schedule vectors are
+    unchanged; -01 needs vectors for the direction chains.
+  - (28) A pairing code whose account has no home names the host `-`.
+    The bundle, the hello and the grant then travel over the bearer that
+    carried the code: envelope-file entries, or envelopes on a BLE link,
+    under the pairing mailbox token.
+  - (29) A first message without a home goes by envelope file or BLE
+    under the intro token of the recipient's first home. The receiver
+    routes it by that token. The epoch-0 offline tokens, derived from
+    the session, carry the replies, so the announcement names no home.
+  - (30) BLE: the acknowledgement characteristic is write and notify,
+    not notify only. A central acknowledges the envelopes it received as
+    fetch notifications by writing to it, and the peripheral notifies
+    its acknowledgements of deposits. -00 leaves a central no way to
+    acknowledge.
+  - (31) LoRa through RNode modems: RNode firmware fixes the sync word
+    (0x12 on SX127x, 0x1424 on SX126x). A link that names another word
+    is refused.
+
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
   the -00 drafts was checked against the three implementations. The
