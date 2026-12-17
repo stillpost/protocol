@@ -521,6 +521,12 @@ an appendix.
     absent; that field spans pamp, the client and the TUI, so it waits
     for the -01 locator revision. Until then a client verifies with the
     home key and the operator key only protects once clients know it.
+  - (37) Profile metadata (a display name, a line about the user, and
+    later an avatar) has no content type in -00. The TUI keeps it locally
+    (:profile name/about, a `tui-profile` file beside the account) and
+    publishes none of it. -01 should define a profile item, likely
+    `{1: display name, 2: about, ? 3: avatar attachment}`, published
+    like a locator update and fetched with the record.
 
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
