@@ -1,0 +1,24 @@
+{
+  "rewrites": [
+    {
+      "source": "/pamp/:path*",
+      "destination": "https://relay.stillpost.dev/pamp/:path*"
+    },
+    {
+      "source": "/v1/descriptor",
+      "destination": "https://relay.stillpost.dev/v1/descriptor"
+    },
+    {
+      "source": "/v1/control",
+      "destination": "https://relay.stillpost.dev/v1/control"
+    },
+    {
+      "source": "/v1/stream",
+      "destination": "https://relay.stillpost.dev/v1/stream"
+    },
+    {
+      "source": "/descriptor",
+      "destination": "https://relay.stillpost.dev/descriptor"
+    }
+  ]
+}

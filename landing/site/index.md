@@ -14,8 +14,8 @@ and a 1.0 client interoperates with everything here.
 
 | Version | Codename | Status | Document |
 |---|---|---|---|
-| 1.0 | Amanita | Frozen 1.0 | [Read the specification](/spec/v1/) |
-| **1.1** | **Boletus** | **Current, Frozen 1.1** | [Read the specification](/spec/v1.1/) |
+| 1.0 | Amanita | Frozen 1.0 | [Read the specification](/v1/) |
+| **1.1** | **Boletus** | **Current, Frozen 1.1** | [Read the specification](/v1.1/) |
 | PAMP | Candida | Draft, revision 00 | [Read the specification](/pamp/) |
 
 Versions carry a codename in the A–Z series of mushroom genera; the codename
