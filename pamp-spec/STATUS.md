@@ -493,6 +493,14 @@ an appendix.
     The grant's field 7 carries the existing device's epoch
     announcement for that session, since the new device cannot be
     deposited to before it has announced itself.
+  - (34) Attachment chunks over an envelope file: an entry's mailbox
+    token is the sealed chunk's SHA-256 hash, the hash the manifest's
+    chunk-ref carries, and a reader takes the entries whose token is a
+    wanted chunk hash (one its attachment messages name and its media
+    store, `{storage}/media/{hash}`, lacks). Optional compression is
+    gzip over the metadata-stripped file before sealing, with the mime
+    `application/gzip`; the original mime is not carried, and a
+    receiver decompresses when it saves.
 
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
