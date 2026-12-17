@@ -508,14 +508,19 @@ an appendix.
     a fork (same sequence, another statement) and a skipped step. The
     default deadline is 7 days (the relay draft leaves it to the
     profile).
-  - (36) Open, designed but not built: an operator-held canary key, so
-    a seized server cannot sign. It needs locator field 16 (the canary
-    public key, root-signed), a relay public PAMP_CANARY_KEY to verify
-    submitted statements, and operator commands to make the key, sign
-    offline (sequence and previous read from the served canary) and
-    submit the signed statement. Until then the relay holds the signing
-    key, and the chain only stops forks and rollbacks, not a coercer
-    who has the key.
+  - (36) Operator-held canary key. Built (relay 0.9.9): the relay
+    takes the operator's public key in PAMP_CANARY_KEY and verifies
+    canaries under it; `canary-keygen FILE` makes the key (kept off the
+    server), `canary-sign --key FILE [--chain-from HEX]` signs offline,
+    and `canary-submit HEX` stores the result after the key and chain
+    checks. The home-key `canary` command is refused once the operator
+    key is set. Still to do, and it needs a -01 decision: how a client
+    learns the canary public key. The design drafted here is locator
+    field 16 (the canary public key, root-signed), with clients
+    verifying canaries under it and falling back to the home key when
+    absent; that field spans pamp, the client and the TUI, so it waits
+    for the -01 locator revision. Until then a client verifies with the
+    home key and the operator key only protects once clients know it.
 
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
