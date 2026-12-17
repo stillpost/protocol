@@ -22,19 +22,20 @@ fi
 
 # The specs arrive as pages under /spec/v1/ and /spec/v1.1/. Frontmatter
 # first, body verbatim.
-mkdir -p landing/site/v1 landing/site/v1.1
+rm -rf landing/site/v1 landing/site/v1.1
+mkdir -p landing/site/spec/v1 landing/site/spec/v1.1
 {
 	printf '%s\n' '---' 'title: "Stillpost Protocol — SPT/1 Specification"' 'section: "Protocol specification"' '---' ''
 	cat SPECIFICATION.md
-} > landing/site/v1/index.md
+} > landing/site/spec/v1/index.md
 
 if [ -f SPECIFICATION-1.1.md ]; then
 	{
 		printf '%s\n' '---' 'title: "Stillpost Protocol — SPT/1.1 Specification"' 'section: "Protocol specification"' '---' ''
 		cat SPECIFICATION-1.1.md
-	} > landing/site/v1.1/index.md
+	} > landing/site/spec/v1.1/index.md
 else
-	rm -rf landing/site/v1.1
+	rm -rf landing/site/spec/v1.1
 fi
 
 # PAMP drafts: one page per draft under /pamp/drafts/<slug>/.
@@ -76,8 +77,10 @@ done
 # Reproducible build: same input, byte-identical output.
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct -- SPECIFICATION.md 2>/dev/null || date +%s)"
 
-rm -rf landing/public
+rm -rf landing/public landing/.ssg
 (cd landing/site && "$SSG" .)
+[ -f landing/public/style.css ] && mkdir -p landing/public/spec && cp landing/public/style.css landing/public/spec/style.css
+
 # landing/public is the ssg dist, the exact layout the relay's handler has
 # always served: spec pages (v1, v1.1) at the top level under the /spec/
 # prefix, everything else at the root. When SPT/1.1's DNS discovery lets
