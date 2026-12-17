@@ -501,6 +501,21 @@ an appendix.
     gzip over the metadata-stripped file before sealing, with the mime
     `application/gzip`; the original mime is not carried, and a
     receiver decompresses when it saves.
+  - (35) Canary chain (pamp 1.0.11-draft00): the canary map may carry
+    field 3, a sequence from 1, and field 4, the first 32 bytes of
+    SHA-512 over the previous signed statement's canonical encoding.
+    A client that has seen a chained canary refuses an unchained one,
+    a fork (same sequence, another statement) and a skipped step. The
+    default deadline is 7 days (the relay draft leaves it to the
+    profile).
+  - (36) Open, designed but not built: an operator-held canary key, so
+    a seized server cannot sign. It needs locator field 16 (the canary
+    public key, root-signed), a relay public PAMP_CANARY_KEY to verify
+    submitted statements, and operator commands to make the key, sign
+    offline (sequence and previous read from the served canary) and
+    submit the signed statement. Until then the relay holds the signing
+    key, and the chain only stops forks and rollbacks, not a coercer
+    who has the key.
 
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
