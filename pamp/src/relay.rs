@@ -503,9 +503,22 @@ impl BearerCapabilities {
 /// A statement a home signs: relay.cddl `canary` or `seizure-disclosure`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Statement {
-    /// relay.cddl `canary`: `{1: "pamp/canary/1", 2: time-bucket}`, "as
-    /// of this bucket no disclosure has been compelled".
-    Canary { bucket: u64 },
+    /// relay.cddl `canary`: `{1: "pamp/canary/1", 2: time-bucket, ? 3:
+    /// sequence, ? 4: previous}`, "as of this bucket no disclosure has
+    /// been compelled".
+    ///
+    /// Fields 3 and 4 chain one canary to the one before it (pinned for
+    /// -01): `sequence` counts from 1, and `previous` is the first 32
+    /// bytes of SHA-512 over the previous signed statement's canonical
+    /// encoding. They are absent in the first canary and in those of
+    /// homes that do not chain, where `sequence` is 0. A client that has
+    /// seen a chained canary refuses to go back to an unchained one, and
+    /// checks that the next is exactly one step on from the last.
+    Canary {
+        bucket: u64,
+        sequence: u64,
+        previous: [u8; 32],
+    },
     /// relay.cddl `seizure-disclosure`: `{1: "pamp/seizure/1", 2: [+
     /// mailbox-token], 3: time-bucket}`; burns the named mailboxes.
     Seizure { tokens: Vec<[u8; 32]>, bucket: u64 },
@@ -514,10 +527,17 @@ pub enum Statement {
 impl Statement {
     pub fn to_value(&self) -> Value {
         match self {
-            Statement::Canary { bucket } => Value::Map(vec![
-                (Value::Uint(1), Value::Text("pamp/canary/1".into())),
-                (Value::Uint(2), Value::Uint(*bucket)),
-            ]),
+            Statement::Canary { bucket, sequence, previous } => {
+                let mut m = vec![
+                    (Value::Uint(1), Value::Text("pamp/canary/1".into())),
+                    (Value::Uint(2), Value::Uint(*bucket)),
+                ];
+                if *sequence > 0 {
+                    m.push((Value::Uint(3), Value::Uint(*sequence)));
+                    m.push((Value::Uint(4), Value::Bytes(previous.to_vec())));
+                }
+                Value::Map(m)
+            }
             Statement::Seizure { tokens, bucket } => Value::Map(vec![
                 (Value::Uint(1), Value::Text("pamp/seizure/1".into())),
                 (
@@ -531,7 +551,15 @@ impl Statement {
     pub fn from_value(v: &Value) -> Result<Self> {
         let mut r = MapReader::new(v, "statement")?;
         let out = match r.text(1)? {
-            "pamp/canary/1" => Statement::Canary { bucket: r.uint(2)? },
+            "pamp/canary/1" => {
+                let bucket = r.uint(2)?;
+                let sequence = r.opt_uint(3)?.unwrap_or(0);
+                let previous = match r.opt_bytes(4)? {
+                    Some(b) => crate::cbor::fixed_bytes::<32>(&Value::Bytes(b.to_vec()), "canary previous")?,
+                    None => [0u8; 32],
+                };
+                Statement::Canary { bucket, sequence, previous }
+            }
             "pamp/seizure/1" => {
                 let tokens = r
                     .array(2)?
@@ -554,7 +582,7 @@ impl Statement {
     /// The time bucket the statement covers.
     pub fn bucket(&self) -> u64 {
         match self {
-            Statement::Canary { bucket } | Statement::Seizure { bucket, .. } => *bucket,
+            Statement::Canary { bucket, .. } | Statement::Seizure { bucket, .. } => *bucket,
         }
     }
 }
@@ -584,6 +612,56 @@ impl SignedStatement {
         matches!(self.statement, Statement::Canary { .. })
             && now_bucket.saturating_sub(self.statement.bucket()) <= deadline_buckets
     }
+    /// The chain mark of a canary: its sequence and the first 32 bytes of
+    /// SHA-512 over this signed statement's canonical encoding (what the
+    /// next canary's field 4 commits to). `None` for an unchained canary
+    /// or a seizure disclosure.
+    pub fn canary_mark(&self) -> Option<(u64, [u8; 32])> {
+        match self.statement {
+            Statement::Canary { sequence, .. } if sequence > 0 => {
+                let bytes = encode(&self.to_value()).ok()?;
+                use sha2::{Digest, Sha512};
+                let mut h = [0u8; 32];
+                h.copy_from_slice(&Sha512::digest(&bytes)[..32]);
+                Some((sequence, h))
+            }
+            _ => None,
+        }
+    }
+
+    /// Checks a canary against the last mark this client kept for the
+    /// home (relay draft, "Canary and seizure disclosure"; chained
+    /// canaries pinned for -01): the chain only moves forward, by one
+    /// step, and a chained canary is never replaced by an unchained one.
+    pub fn canary_follows(&self, last: Option<(u64, [u8; 32])>) -> Result<()> {
+        let Statement::Canary { sequence, previous, .. } = self.statement else {
+            return Ok(());
+        };
+        let Some((last_seq, last_hash)) = last else {
+            return Ok(());
+        };
+        if sequence == 0 {
+            return Err(Error::new(
+                "canary chain broken: a chained canary was replaced by an unchained one",
+            ));
+        }
+        if sequence == last_seq {
+            let mine = self.canary_mark().map(|m| m.1);
+            if mine == Some(last_hash) {
+                return Ok(());
+            }
+            return Err(Error::new(
+                "canary fork: two canaries at the same sequence differ",
+            ));
+        }
+        if sequence != last_seq + 1 || previous != last_hash {
+            return Err(Error::new(format!(
+                "canary chain broken: sequence {sequence} does not follow {last_seq}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn to_value(&self) -> Value {
         Value::Map(vec![
             (Value::Uint(1), self.statement.to_value()),
@@ -607,9 +685,9 @@ impl SignedStatement {
     }
 }
 
-/// The default canary deadline: 48 hours, in time buckets (relay draft,
-/// "Parameters").
-pub const CANARY_DEADLINE_BUCKETS: u64 = 48 * 60;
+/// The default canary deadline: 7 days, in time buckets (relay draft,
+/// "Parameters"; the draft leaves the deadline to the profile).
+pub const CANARY_DEADLINE_BUCKETS: u64 = 7 * 24 * 60;
 
 // ---------------------------------------------------------------------------
 // Mailbox tokens (relay draft, "Mailbox token")
@@ -940,7 +1018,7 @@ mod tests {
     #[test]
     fn statements_sign_verify_and_round_trip() {
         let (sk, pk) = crate::crypto::root_keygen().unwrap();
-        let canary = SignedStatement::sign(Statement::Canary { bucket: 1000 }, &sk).unwrap();
+        let canary = SignedStatement::sign(Statement::Canary { bucket: 1000, sequence: 0, previous: [0u8; 32] }, &sk).unwrap();
         canary.verify(&pk).unwrap();
         assert_eq!(
             canary,
@@ -963,7 +1041,7 @@ mod tests {
         );
         assert!(!seizure.canary_is_current(1001, CANARY_DEADLINE_BUCKETS));
         let mut forged = canary.clone();
-        forged.statement = Statement::Canary { bucket: 2000 };
+        forged.statement = Statement::Canary { bucket: 2000, sequence: 0, previous: [0u8; 32] };
         assert!(forged.verify(&pk).is_err());
         let empty = Statement::Seizure {
             tokens: Vec::new(),

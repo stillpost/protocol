@@ -66,6 +66,8 @@ ack-input = {
 canary = {
   1: "pamp/canary/1",
   2: uint,                   ; time bucket this statement covers
+  ? 3: uint,                 ; chain sequence, from 1 (absent = unchained)
+  ? 4: bstr .size 32,        ; SHA-512/32 of the previous signed statement
 }
 
 seizure-disclosure = {
