@@ -481,6 +481,18 @@ an appendix.
   - (31) LoRa through RNode modems: RNode firmware fixes the sync word
     (0x12 on SX127x, 0x1424 on SX126x). A link that names another word
     is refused.
+  - (32) BLE advertisement: the 8-byte rotating hint rides as a second
+    128-bit service UUID (a fixed 8-byte prefix and the hint), because
+    CoreBluetooth cannot advertise service data. A scanner reads the
+    service UUID list, and only a contact holding the secret recognises
+    the device.
+  - (33) Pairing session (core draft, "Pairing flow" step 7): the new
+    device encapsulates to the existing device's KEM key and the hello's
+    field 5 carries the hybrid ciphertext; the key schedule runs with
+    `ss_psk` = the PSK and both account identifiers the account's own.
+    The grant's field 7 carries the existing device's epoch
+    announcement for that session, since the new device cannot be
+    deposited to before it has announced itself.
 
 - Compliance pass, 2026-12-15 (pamp 1.0.9-draft00, stillpost-client
   0.22.0, stillpost-relay 0.9.4, stillpost-tui 0.11.0): every MUST in
